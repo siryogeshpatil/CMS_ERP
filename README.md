@@ -2,7 +2,7 @@
 
 Unified College Management, Academic Quality & Administration System: one platform for many institutions, universities and course structures, with one academic record per student.
 
-The design is in the SRS and architecture document reviewed on 17 Dec 2026. This repository has **Phase 1 (foundation)** complete, with the admin web app, and **Phase 2 module 1 (programmes and regulations)**.
+The design is in the SRS and architecture document reviewed on 17 Dec 2026. This repository has **Phase 1 (foundation)** complete, with the admin web app, **Phase 2 module 1 (programmes and regulations)** and **Phase 2 module 2 (curriculum and academic calendar)**.
 
 ## What works today
 
@@ -18,11 +18,12 @@ The design is in the SRS and architecture document reviewed on 17 Dec 2026. This
 | Org masters API | Groups, institutions, campuses, departments, universities and other awarding bodies, affiliations with overlap protection, expiry query and history |
 | Admin web app | Next.js 16: sign-in with MFA, password reset and invite pages, dashboard, screens for every org master, users and invites, role assignment, custom roles, audit log, account security. Menus follow the user's permissions; the server still enforces every check |
 | Programmes and regulations | Group-owned regulations per university with numbered versions whose rules (grade scale, passing, GPA, attendance, grace, ATKT, revaluation, completion) are validated data, plus a rule preview on sample marks. Institution-owned programmes, versions (structure, periods, duration, credits, batches), subjects and curriculum with electives. Publishing freezes a version in the database itself; only retiring is allowed afterwards |
+| Curriculum and calendar | Syllabus units and topics with planned hours per subject. Programme outcomes (PO and PSO) and course outcomes with Bloom's level per programme version, and a CO–PO matrix (strength 1–3); outcomes freeze with the version. Academic years per institution (no overlapping active years), terms that can be tied to a programme period, and calendar events (holidays, exam and internal-assessment windows, registration, results) that must fall inside the year |
 | Local email | Without a mail server, invite and reset emails are written as text files to a local folder (development only; refused in production) |
-| Tests | 66 API integration tests against a real PostgreSQL database, plus 12 browser tests in Chrome against the real API (MFA, CRUD, invite flow, institution isolation, audit, regulation and programme set-up) |
+| Tests | 78 API integration tests against a real PostgreSQL database, plus 15 browser tests in Chrome against the real API (MFA, CRUD, invite flow, institution isolation, audit, regulation and programme set-up, outcomes and CO–PO matrix, syllabus, academic calendar) |
 | Containers | API and web images and a Compose stack, built and run end to end on 17 Dec 2026 |
 
-Not done yet: generated OpenAPI documentation, a Redis-backed rate limiter for running several API instances, syllabus units and course outcomes, and regulation migration of existing batches (needs enrolments, module 4).
+Not done yet: generated OpenAPI documentation, a Redis-backed rate limiter for running several API instances, batches, divisions and teaching plans (with admissions and timetabling), CO attainment calculation (needs marks, module 5), and regulation migration of existing batches (needs enrolments, module 4).
 
 ## Layout
 

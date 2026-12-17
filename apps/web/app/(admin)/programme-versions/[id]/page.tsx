@@ -90,6 +90,12 @@ export default function ProgrammeVersionPage() {
         actions={
           <div className="flex items-center gap-2">
             <VersionBadge status={pv.status} />
+            <Link
+              href={`/programme-versions/${id}/outcomes`}
+              className="rounded-md px-3 py-1.5 text-sm font-medium text-brand hover:bg-brand/10"
+            >
+              Outcomes
+            </Link>
             {draft && can('acad.programme.publish') ? (
               <ConfirmAction
                 label="Publish"

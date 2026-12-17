@@ -33,6 +33,7 @@ const sections: { title: string; items: NavItem[] }[] = [
       { href: '/programme-categories', label: 'Programme categories', permission: 'acad.programme.view' },
       { href: '/programmes', label: 'Programmes', permission: 'acad.programme.view' },
       { href: '/subjects', label: 'Subjects', permission: 'acad.subject.view' },
+      { href: '/academic-years', label: 'Academic calendar', permission: 'acad.calendar.view' },
     ],
   },
   {

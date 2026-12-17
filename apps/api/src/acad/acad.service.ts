@@ -70,7 +70,7 @@ type Row = { id: string; version: number; [k: string]: unknown };
 type ListQuery = { limit: number; cursor?: string };
 
 /** Numeric columns are read as float8 for JSON; writes must target the real column name. */
-function writable(def: TableDef): TableDef {
+export function writable(def: TableDef): TableDef {
   return { ...def, fields: Object.fromEntries(Object.entries(def.fields).map(([k, v]) => [k, v.replace(/::.*$/, '')])) };
 }
 
@@ -576,7 +576,7 @@ export class AcadService {
   }
 }
 
-function targetOf(row: Row, extra: Target = {}): Target {
+export function targetOf(row: Row, extra: Target = {}): Target {
   return {
     groupId: row.groupId as string,
     institutionId: (row.institutionId as string) ?? null,
@@ -585,7 +585,7 @@ function targetOf(row: Row, extra: Target = {}): Target {
   };
 }
 
-function preconditionFailed() {
+export function preconditionFailed() {
   return new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
 }
 
