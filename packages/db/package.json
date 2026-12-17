@@ -1,0 +1,23 @@
+{
+  "name": "@ucmaqs/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { "./migrate": "./src/migrate.ts" },
+  "scripts": {
+    "migrate": "node src/migrate.ts",
+    "seed": "node src/seed-demo.ts",
+    "build": "echo 'db: nothing to build'",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "echo 'db: covered by api integration tests'"
+  },
+  "dependencies": {
+    "pg": "8.23.1",
+    "@node-rs/argon2": "2.2.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/pg": "8.23.1",
+    "typescript": "5.9.3"
+  }
+}
