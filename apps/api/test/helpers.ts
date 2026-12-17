@@ -184,6 +184,14 @@ export class Client {
   put(url: string, body?: object) {
     return this.agent.put(`/api/v1${url}`).set('X-CSRF-Token', this.csrf).send(body ?? {});
   }
+  del(url: string, version?: number | string) {
+    const r = this.agent.delete(`/api/v1${url}`).set('X-CSRF-Token', this.csrf);
+    if (version !== undefined) r.set('If-Match', `"${version}"`);
+    return r.send();
+  }
+  postIf(url: string, version: number | string, body?: object) {
+    return this.agent.post(`/api/v1${url}`).set('X-CSRF-Token', this.csrf).set('If-Match', `"${version}"`).send(body ?? {});
+  }
   patch(url: string, body: object, version?: number | string) {
     const r = this.agent.patch(`/api/v1${url}`).set('X-CSRF-Token', this.csrf);
     if (version !== undefined) r.set('If-Match', `"${version}"`);

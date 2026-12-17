@@ -2,7 +2,7 @@
 
 Unified College Management, Academic Quality & Administration System: one platform for many institutions, universities and course structures, with one academic record per student.
 
-The design is in the SRS and architecture document reviewed on 17 Dec 2026. This repository is at **Phase 1 (foundation)**, with the admin web app (milestone M1.6) in place.
+The design is in the SRS and architecture document reviewed on 17 Dec 2026. This repository has **Phase 1 (foundation)** complete, with the admin web app, and **Phase 2 module 1 (programmes and regulations)**.
 
 ## What works today
 
@@ -17,11 +17,12 @@ The design is in the SRS and architecture document reviewed on 17 Dec 2026. This
 | RBAC | 21 Phase 1 permissions, 20 system roles from SRS section 8, scoped assignments (platform, group, institution, campus, department), custom group roles, no self-grant and no privilege escalation |
 | Org masters API | Groups, institutions, campuses, departments, universities and other awarding bodies, affiliations with overlap protection, expiry query and history |
 | Admin web app | Next.js 16: sign-in with MFA, password reset and invite pages, dashboard, screens for every org master, users and invites, role assignment, custom roles, audit log, account security. Menus follow the user's permissions; the server still enforces every check |
+| Programmes and regulations | Group-owned regulations per university with numbered versions whose rules (grade scale, passing, GPA, attendance, grace, ATKT, revaluation, completion) are validated data, plus a rule preview on sample marks. Institution-owned programmes, versions (structure, periods, duration, credits, batches), subjects and curriculum with electives. Publishing freezes a version in the database itself; only retiring is allowed afterwards |
 | Local email | Without a mail server, invite and reset emails are written as text files to a local folder (development only; refused in production) |
-| Tests | 47 API integration tests against a real PostgreSQL database, plus 9 browser tests in Chrome against the real API (MFA, CRUD, invite flow, institution isolation, audit) |
+| Tests | 66 API integration tests against a real PostgreSQL database, plus 12 browser tests in Chrome against the real API (MFA, CRUD, invite flow, institution isolation, audit, regulation and programme set-up) |
 | Containers | API and web images and a Compose stack, built and run end to end on 17 Dec 2026 |
 
-Not done yet in Phase 1: generated OpenAPI documentation and a Redis-backed rate limiter for running several API instances.
+Not done yet: generated OpenAPI documentation, a Redis-backed rate limiter for running several API instances, syllabus units and course outcomes, and regulation migration of existing batches (needs enrolments, module 4).
 
 ## Layout
 

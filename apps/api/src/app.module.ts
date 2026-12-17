@@ -4,6 +4,11 @@ import { AuditController } from './audit/audit.controller';
 import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
 import { DevMailer, Mailer } from './auth/mailer';
+import {
+  CurriculumSubjectsController, ProgrammeCategoriesController, ProgrammePeriodsController, ProgrammesController,
+  ProgrammeVersionsController, RegulationsController, RegulationVersionsController, SubjectsController,
+} from './acad/acad.controller';
+import { AcadService } from './acad/acad.service';
 import { RateLimiter } from './auth/rate-limit';
 import { SessionGuard } from './auth/session.guard';
 import { APP_CONFIG, type AppConfig } from './common/config';
@@ -38,6 +43,14 @@ export class AppModule {
         AffiliationsController,
         IamController,
         AuditController,
+        ProgrammeCategoriesController,
+        RegulationsController,
+        RegulationVersionsController,
+        ProgrammesController,
+        ProgrammeVersionsController,
+        ProgrammePeriodsController,
+        CurriculumSubjectsController,
+        SubjectsController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
@@ -49,6 +62,7 @@ export class AppModule {
         AuthService,
         OrgService,
         IamService,
+        AcadService,
       ],
     };
   }

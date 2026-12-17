@@ -85,9 +85,28 @@ export class AccessContext {
     return this.assignments.some((a) => a.permissions.has(permission) && covers(a, target));
   }
 
+  /**
+   * True if the user holds `permission` at any scope inside `groupId` (or platform-wide).
+   * Only for reading group-owned masters, such as regulations, that every unit of a group uses.
+   */
+  hasInGroup(permission: string, groupId: string): boolean {
+    return this.assignments.some(
+      (a) => a.permissions.has(permission) && (a.scopeType === 'platform' || a.groupId === groupId),
+    );
+  }
+
+  assertInGroup(permission: string, groupId: string): void {
+    if (!this.hasInGroup(permission, groupId)) throw forbidden(`Missing permission ${permission} for this group`);
+    this.assertMfa(permission);
+  }
+
   /** Throws 403 unless allowed; also enforces MFA step-up for sensitive permissions. */
   assert(permission: string, target?: Target): void {
     if (!this.has(permission, target)) throw forbidden(`Missing permission ${permission} for this scope`);
+    this.assertMfa(permission);
+  }
+
+  private assertMfa(permission: string): void {
     if (this.mfaPermissions.has(permission) && !this.mfaVerified) {
       throw new Problem(
         403,

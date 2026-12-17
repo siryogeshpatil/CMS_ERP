@@ -27,6 +27,15 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Academics',
+    items: [
+      { href: '/regulations', label: 'Regulations', permission: 'acad.regulation.view' },
+      { href: '/programme-categories', label: 'Programme categories', permission: 'acad.programme.view' },
+      { href: '/programmes', label: 'Programmes', permission: 'acad.programme.view' },
+      { href: '/subjects', label: 'Subjects', permission: 'acad.subject.view' },
+    ],
+  },
+  {
     title: 'Access',
     items: [
       { href: '/users', label: 'Users', permission: 'iam.user.view' },
