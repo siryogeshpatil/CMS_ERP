@@ -1,0 +1,27 @@
+@import 'tailwindcss';
+
+/* UCMAQS palette from SRS section 46 */
+@theme {
+  --color-navy: #1b3a7a;
+  --color-brand: #2b5db5;
+  --color-brand-dark: #234c94;
+  --color-accent: #ff9933;
+  --color-success: #138808;
+  --color-danger: #b42318;
+  --color-surface: #f5f7fb;
+  --color-line: #dfe4ee;
+  --color-ink: #1c2434;
+  --color-muted: #5b6478;
+  --font-sans: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
+}
+
+html,
+body {
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}

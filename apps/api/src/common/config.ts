@@ -15,6 +15,11 @@ const schema = z.object({
   LOCKOUT_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
   AUTH_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(10),
   PORT: z.coerce.number().int().default(4000),
+  // Base URL of the web app, used in links inside emails.
+  WEB_BASE_URL: z.string().url().default('http://localhost:3000'),
+  // Development only: when set, outgoing emails are also written here as text files,
+  // so invite and reset links can be opened on a local machine without an email server.
+  MAIL_OUTBOX_DIR: z.string().optional(),
   ENABLE_API_DOCS: z
     .enum(['true', 'false'])
     .default('false')
@@ -28,6 +33,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new Error(`Invalid configuration: ${issues}`);
+  }
+  if (parsed.data.MAIL_OUTBOX_DIR && env.NODE_ENV === 'production') {
+    throw new Error('Invalid configuration: MAIL_OUTBOX_DIR is for development and cannot be used with NODE_ENV=production');
   }
   return parsed.data;
 }

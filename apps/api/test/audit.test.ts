@@ -1,6 +1,6 @@
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { urlFor, TEST_DB } from './global-setup';
+import { superUrlFor, TEST_DB } from './global-setup';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 
 let t: TestApp;
@@ -58,7 +58,7 @@ describe('audit log', () => {
     expect((await platform.get('/audit-logs/verify')).body).toEqual({ intact: true });
 
     // Simulate an attacker with superuser rights who bypasses the append-only trigger.
-    const su = new pg.Client({ connectionString: urlFor('postgres', '', TEST_DB) });
+    const su = new pg.Client({ connectionString: superUrlFor(TEST_DB) });
     await su.connect();
     try {
       const victim = await su.query(`select id from ops.audit_logs where action = 'insert' order by at desc limit 1`);

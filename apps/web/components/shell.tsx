@@ -1,0 +1,122 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { useState } from 'react';
+import { cn } from '@/lib/cn';
+import { useSession } from '@/lib/session';
+import { Alert } from './ui';
+
+interface NavItem {
+  href: string;
+  label: string;
+  permission?: string;
+}
+
+const sections: { title: string; items: NavItem[] }[] = [
+  { title: 'Overview', items: [{ href: '/', label: 'Dashboard' }] },
+  {
+    title: 'Organisation',
+    items: [
+      { href: '/groups', label: 'Groups', permission: 'org.group.view' },
+      { href: '/institutions', label: 'Institutions', permission: 'org.institution.view' },
+      { href: '/campuses', label: 'Campuses', permission: 'org.campus.view' },
+      { href: '/departments', label: 'Departments', permission: 'org.department.view' },
+      { href: '/universities', label: 'Universities and boards', permission: 'org.authority.view' },
+      { href: '/affiliations', label: 'Affiliations', permission: 'org.affiliation.view' },
+    ],
+  },
+  {
+    title: 'Access',
+    items: [
+      { href: '/users', label: 'Users', permission: 'iam.user.view' },
+      { href: '/roles', label: 'Roles', permission: 'iam.role.view' },
+      { href: '/audit', label: 'Audit log', permission: 'ops.audit.view' },
+    ],
+  },
+  { title: 'Me', items: [{ href: '/account', label: 'Account security' }] },
+];
+
+export function Shell({ children }: { children: React.ReactNode }) {
+  const { me, can, signOut } = useSession();
+  const pathname = usePathname();
+  const [open, setOpen] = useState(false);
+  const needsMfa = !me.user.mfaEnabled && me.permissions.some((p) => p.endsWith('.manage') || p === 'org.group.create');
+
+  return (
+    <div className="flex min-h-screen">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:bg-white focus:p-2">
+        Skip to content
+      </a>
+      <aside
+        className={cn(
+          'fixed inset-y-0 left-0 z-40 w-64 transform bg-navy text-white transition md:static md:translate-x-0',
+          open ? 'translate-x-0' : '-translate-x-full',
+        )}
+      >
+        <div className="px-6 py-5">
+          <p className="text-lg font-semibold">UCMAQS</p>
+          <p className="text-xs text-white/60">College management and quality</p>
+        </div>
+        <nav aria-label="Main" className="space-y-6 px-3 pb-6">
+          {sections.map((s) => {
+            const items = s.items.filter((i) => !i.permission || can(i.permission));
+            if (!items.length) return null;
+            return (
+              <div key={s.title}>
+                <p className="px-3 pb-1 text-xs uppercase tracking-wide text-white/50">{s.title}</p>
+                {items.map((i) => {
+                  const active = i.href === '/' ? pathname === '/' : pathname.startsWith(i.href);
+                  return (
+                    <Link
+                      key={i.href}
+                      href={i.href}
+                      onClick={() => setOpen(false)}
+                      aria-current={active ? 'page' : undefined}
+                      className={cn(
+                        'block rounded-md px-3 py-2 text-sm',
+                        active ? 'bg-white/15 font-medium' : 'text-white/80 hover:bg-white/10',
+                      )}
+                    >
+                      {i.label}
+                    </Link>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </nav>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center justify-between border-b border-line bg-white px-4 py-3 md:px-8">
+          <button className="rounded-md border border-line px-3 py-1 text-sm md:hidden" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+            Menu
+          </button>
+          <div className="ml-auto flex items-center gap-4 text-sm">
+            <span className="text-muted">
+              {me.user.displayName} <span className="hidden sm:inline">· {me.user.email}</span>
+            </span>
+            <button className="font-medium text-brand hover:underline" onClick={() => void signOut()}>
+              Sign out
+            </button>
+          </div>
+        </header>
+        <main id="main" className="mx-auto w-full max-w-7xl flex-1 p-4 md:p-8">
+          {needsMfa ? (
+            <div className="mb-6">
+              <Alert tone="warning">
+                Your role needs two-step verification for administrative changes.{' '}
+                <Link href="/account" className="font-medium underline">
+                  Set it up now
+                </Link>
+                , then sign in again.
+              </Alert>
+            </div>
+          ) : null}
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}

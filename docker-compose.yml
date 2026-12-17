@@ -1,39 +1,79 @@
-# Local development stack. Credentials here are for development only.
+# Local stack: PostgreSQL, migrations, API and web app.
+#   docker compose up --build            then open http://localhost:3000
+#   docker compose --profile demo up seed   loads demo data once (needs SEED_ADMIN_PASSWORD in .env)
+# Credentials here are for a local machine only. For a cloud deployment, supply real
+# secrets through the platform's secret store and do not reuse these passwords.
+name: ucmaqs
+
+x-db-owner: &db-owner postgres://ucmaqs_owner:ucmaqs_owner_dev@postgres:5432/ucmaqs
+
 services:
   postgres:
     image: postgres:17
     environment:
       POSTGRES_PASSWORD: postgres_dev
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./packages/db/bootstrap.sql:/bootstrap/bootstrap.sql:ro
       - ./docker/postgres-init.sh:/docker-entrypoint-initdb.d/10-ucmaqs.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ucmaqs"]
       interval: 5s
-      retries: 20
+      retries: 30
 
   migrate:
-    image: node:22-bookworm-slim
-    working_dir: /repo/packages/db
-    command: ["sh", "-c", "corepack enable && pnpm install --frozen-lockfile --filter @ucmaqs/db && node src/migrate.ts"]
+    image: ucmaqs-api:local
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    command: ["node", "db/src/migrate.ts"]
     environment:
-      DATABASE_OWNER_URL: postgres://ucmaqs_owner:ucmaqs_owner_dev@postgres:5432/ucmaqs
-    volumes: [".:/repo"]
+      DATABASE_OWNER_URL: *db-owner
     depends_on:
       postgres: { condition: service_healthy }
 
-  api:
-    build: { context: ., dockerfile: apps/api/Dockerfile }
+  seed:
+    image: ucmaqs-api:local
+    profiles: [demo]
+    command: ["node", "db/src/seed-demo.ts"]
     environment:
+      NODE_ENV: development
+      DATABASE_OWNER_URL: *db-owner
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@demo.test}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  api:
+    image: ucmaqs-api:local
+    environment:
+      NODE_ENV: development
       DATABASE_URL: postgres://ucmaqs_app:ucmaqs_app_dev@postgres:5432/ucmaqs
       FIELD_ENCRYPTION_KEY: ${FIELD_ENCRYPTION_KEY:?set FIELD_ENCRYPTION_KEY in .env}
       COOKIE_SECURE: "false"
       PORT: "4000"
-    ports: ["4000:4000"]
+      WEB_BASE_URL: http://localhost:${WEB_HOST_PORT:-3000}
+      # Invite and password-reset emails are written here instead of being sent.
+      MAIL_OUTBOX_DIR: /outbox
+    volumes:
+      - mail:/outbox
+    ports: ["127.0.0.1:${API_HOST_PORT:-4000}:4000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      retries: 30
+
+  web:
+    image: ucmaqs-web:local
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args: { API_URL: "http://api:4000" }
+    ports: ["127.0.0.1:${WEB_HOST_PORT:-3000}:3000"]
+    depends_on:
+      api: { condition: service_healthy }
 
 volumes:
   pgdata:
+  mail:
