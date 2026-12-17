@@ -1,0 +1,53 @@
+import os from 'node:os';
+import path from 'node:path';
+import { defineConfig } from '@playwright/test';
+import { E2E } from './e2e/fixtures';
+
+// End-to-end tests run the real API against a throwaway database (ucmaqs_e2e)
+// and the production build of the web app. Needs PGSUPER_URL (a PostgreSQL superuser URL).
+const API_PORT = 4200;
+const WEB_PORT = 3200;
+export const OUTBOX = path.join(os.tmpdir(), 'ucmaqs-e2e-outbox');
+const db = (role: string) => `postgres://ucmaqs_${role}:ucmaqs_${role}_dev@localhost:5432/ucmaqs_e2e`;
+
+export default defineConfig({
+  testDir: './e2e',
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  timeout: 60_000,
+  reporter: [['list']],
+  use: {
+    baseURL: `http://localhost:${WEB_PORT}`,
+    channel: process.env.PW_CHANNEL ?? 'chrome',
+    trace: 'retain-on-failure',
+  },
+  webServer: [
+    {
+      command: 'node e2e/prepare-db.mts && node ../api/dist/main.js',
+      url: `http://localhost:${API_PORT}/api/v1/health`,
+      env: {
+        DATABASE_URL: db('app'),
+        DATABASE_OWNER_URL: db('owner'),
+        FIELD_ENCRYPTION_KEY: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=',
+        COOKIE_SECURE: 'false',
+        PORT: String(API_PORT),
+        WEB_BASE_URL: `http://localhost:${WEB_PORT}`,
+        MAIL_OUTBOX_DIR: OUTBOX,
+        PGSUPER_URL: process.env.PGSUPER_URL ?? 'postgres://postgres@localhost:5432/postgres',
+        SEED_ADMIN_EMAIL: E2E.admin.email,
+        SEED_ADMIN_PASSWORD: E2E.admin.password,
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      // Rewrites are fixed at build time, so the app is built with API_URL pointing at the test API.
+      command: `next build && next start -p ${WEB_PORT}`,
+      url: `http://localhost:${WEB_PORT}/login`,
+      env: { API_URL: `http://localhost:${API_PORT}`, NEXT_TELEMETRY_DISABLED: '1' },
+      reuseExistingServer: false,
+      timeout: 240_000,
+    },
+  ],
+});

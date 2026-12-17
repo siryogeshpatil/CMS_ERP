@@ -3,3 +3,9 @@ dist
 coverage
 .env
 *.log
+.next
+apps/web/test-results
+apps/web/playwright-report
+*.tsbuildinfo
+local-mail
+apps/web/AGENTS.md

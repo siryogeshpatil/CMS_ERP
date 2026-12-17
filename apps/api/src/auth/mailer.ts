@@ -1,4 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { APP_CONFIG, type AppConfig } from '../common/config';
 
 export interface OutgoingMessage {
   to: string;
@@ -15,13 +18,42 @@ export abstract class Mailer {
   abstract send(message: OutgoingMessage): Promise<void>;
 }
 
+const SUBJECTS: Record<OutgoingMessage['template'], string> = {
+  password_reset: 'Reset your UCMAQS password',
+  account_invite: 'You have been invited to UCMAQS',
+};
+
+/** Renders the plain-text body. Links point at the web app's password page. */
+export function renderMessage(m: OutgoingMessage, webBaseUrl: string): { subject: string; body: string } {
+  const link = `${webBaseUrl.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(m.data.token ?? '')}`;
+  const body =
+    m.template === 'account_invite'
+      ? `An account has been created for you.\n\nSet your password within 72 hours:\n${link}\n`
+      : `Someone asked to reset the password for this account.\n\nIf it was you, open this link within 30 minutes:\n${link}\n\nIf not, ignore this message.\n`;
+  return { subject: SUBJECTS[m.template], body };
+}
+
 @Injectable()
 export class DevMailer extends Mailer {
   private readonly logger = new Logger('DevMailer');
   readonly outbox: OutgoingMessage[] = [];
 
+  constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {
+    super();
+  }
+
   async send(message: OutgoingMessage): Promise<void> {
     this.outbox.push(message);
-    this.logger.log(`queued ${message.template} for ${message.to}`);
+    const dir = this.config.MAIL_OUTBOX_DIR;
+    if (!dir) {
+      this.logger.log(`queued ${message.template} for ${message.to}`);
+      return;
+    }
+    const { subject, body } = renderMessage(message, this.config.WEB_BASE_URL);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const safeTo = message.to.replace(/[^a-zA-Z0-9@._-]/g, '_');
+    const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${message.template}-${safeTo}.txt`);
+    await writeFile(file, `To: ${message.to}\nSubject: ${subject}\n\n${body}`, { mode: 0o600 });
+    this.logger.log(`wrote ${message.template} for ${message.to} to ${file}`);
   }
 }

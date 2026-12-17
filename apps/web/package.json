@@ -1,0 +1,35 @@
+{
+  "name": "@ucmaqs/web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "echo 'web: run pnpm e2e with the API and database running'",
+    "e2e": "playwright test",
+    "local": "next dev -p 3000"
+  },
+  "dependencies": {
+    "clsx": "2.1.1",
+    "lucide-react": "1.94.0",
+    "next": "16.5.3",
+    "qrcode": "1.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwind-merge": "3.7.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "^22",
+    "@types/pg": "8.23.1",
+    "@types/qrcode": "^1.5",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "pg": "8.23.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3"
+  }
+}

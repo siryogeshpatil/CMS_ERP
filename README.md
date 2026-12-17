@@ -2,7 +2,7 @@
 
 Unified College Management, Academic Quality & Administration System: one platform for many institutions, universities and course structures, with one academic record per student.
 
-The design is in the SRS and architecture document reviewed on 17 Dec 2026. This repository is at **Phase 1 (foundation)**.
+The design is in the SRS and architecture document reviewed on 17 Dec 2026. This repository is at **Phase 1 (foundation)**, with the admin web app (milestone M1.6) in place.
 
 ## What works today
 
@@ -16,48 +16,85 @@ The design is in the SRS and architecture document reviewed on 17 Dec 2026. This
 | Passwords | Reset by one-time link, change, invite-to-set-password; other sessions revoked on change |
 | RBAC | 21 Phase 1 permissions, 20 system roles from SRS section 8, scoped assignments (platform, group, institution, campus, department), custom group roles, no self-grant and no privilege escalation |
 | Org masters API | Groups, institutions, campuses, departments, universities and other awarding bodies, affiliations with overlap protection, expiry query and history |
-| Tests | 44 integration tests against a real PostgreSQL database (auth, isolation, RLS without the app, org masters, RBAC, audit tamper detection) |
+| Admin web app | Next.js 16: sign-in with MFA, password reset and invite pages, dashboard, screens for every org master, users and invites, role assignment, custom roles, audit log, account security. Menus follow the user's permissions; the server still enforces every check |
+| Local email | Without a mail server, invite and reset emails are written as text files to a local folder (development only; refused in production) |
+| Tests | 47 API integration tests against a real PostgreSQL database, plus 9 browser tests in Chrome against the real API (MFA, CRUD, invite flow, institution isolation, audit) |
+| Containers | API and web images and a Compose stack, built and run end to end on 17 Dec 2026 |
 
-Not done yet in Phase 1: the Next.js admin shell (milestone M1.6), generated OpenAPI documentation, a Redis-backed rate limiter for multiple API instances, and a verified Docker build (the Dockerfile and Compose file are written but have not been run).
+Not done yet in Phase 1: generated OpenAPI documentation and a Redis-backed rate limiter for running several API instances.
 
 ## Layout
 
 ```
 apps/api           NestJS 12 API (TypeScript, SWC build, Vitest + Supertest)
-packages/db        SQL migrations, migration runner, bootstrap and demo seed
-scripts/dev-db.sh  Creates roles and database, runs migrations
+apps/web           Next.js 16 admin app (Tailwind 4, Playwright browser tests)
+packages/db        SQL migrations, migration runner, local setup, demo seed
 docker/            Container init script for PostgreSQL
 ```
 
-## Run locally
+## Run on your own computer
 
-Requirements: Node.js 22, pnpm 10, PostgreSQL 16 or later (17 recommended) with a superuser.
+There are two ways. Both give you the app at http://localhost:3000. Everything is configured through environment variables, so the same code moves to a cloud server later without changes.
+
+### Option A: Docker (easiest)
+
+Needs Docker Desktop (Windows or macOS) or Docker Engine with the Compose plugin (Linux).
+
+1. Create a file named `.env` in the repository folder:
+
+   ```
+   FIELD_ENCRYPTION_KEY=<paste a key from the command below>
+   SEED_ADMIN_PASSWORD=<choose a password of 12+ characters>
+   ```
+
+   Make a key with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`, or any 32 random bytes in base64.
+
+2. Start everything and load the demo data once:
+
+   ```bash
+   docker compose up --build -d
+   docker compose --profile demo run --rm seed
+   ```
+
+3. Open http://localhost:3000 and sign in as `admin@demo.test` with your `SEED_ADMIN_PASSWORD`. Turn on two-step verification under **Account security**, then sign out and in again to unlock admin actions.
+
+Invite and password-reset emails are saved inside the API container. To read them: `docker compose exec api sh -c 'cat /outbox/*'`.
+
+PostgreSQL is published on port 5433 (to avoid clashing with a local install). Stop with `docker compose down`; add `-v` to delete the data too.
+
+### Option B: without Docker (Windows, macOS or Linux)
+
+Needs Node.js 22 or later, pnpm 10 (`corepack enable`), and PostgreSQL 16 or later. On Windows use the PostgreSQL installer from postgresql.org and run the commands below in PowerShell; no bash or psql is needed.
 
 ```bash
 pnpm install
-PGSUPER_URL=postgres://postgres@localhost:5432/postgres scripts/dev-db.sh ucmaqs
 
-# demo data (fictional group, two colleges, a platform admin)
-cd packages/db
-DATABASE_OWNER_URL=postgres://ucmaqs_owner:ucmaqs_owner_dev@localhost:5432/ucmaqs \
-SEED_ADMIN_PASSWORD='choose-a-long-password' node src/seed-demo.ts
-cd ../..
+# creates the roles and database, runs migrations, writes .env, loads demo data
+# macOS / Linux:
+PGSUPER_URL=postgres://postgres:<postgres-password>@localhost:5432/postgres SEED_ADMIN_PASSWORD='<12+ characters>' pnpm setup:local
+# Windows PowerShell:
+#   $env:PGSUPER_URL="postgres://postgres:<postgres-password>@localhost:5432/postgres"; $env:SEED_ADMIN_PASSWORD="<12+ characters>"; pnpm setup:local
 
-# API on http://localhost:4000/api/v1
-cp .env.example .env   # then set FIELD_ENCRYPTION_KEY
-pnpm --filter @ucmaqs/api build
-set -a; . ./.env; set +a; pnpm --filter @ucmaqs/api start
+pnpm local    # starts the API on :4000 and the web app on :3000
 ```
 
-The demo admin must enrol MFA (`POST /api/v1/auth/mfa/enroll`, then `/mfa/confirm`) before creating groups or managing users and roles.
+Invite and reset emails appear as text files in the `local-mail` folder. The setup is safe to run again: it keeps an existing `.env` and skips work already done.
+
+### Moving to a cloud server later
+
+- Run the same two images (`apps/api/Dockerfile`, `apps/web/Dockerfile`) on any container platform, with a managed PostgreSQL 17.
+- Replace the development role passwords from `packages/db/bootstrap.sql`, keep secrets in the platform's secret store, set `COOKIE_SECURE=true` behind HTTPS, and set `WEB_BASE_URL` to the public address.
+- Do not set `MAIL_OUTBOX_DIR` in production (the API refuses to start with it); a real email adapter arrives with the notification module.
+- Run migrations with `node db/src/migrate.ts` from the API image before starting a new version.
 
 ## Tests
 
 ```bash
-PGSUPER_URL=postgres://postgres@localhost:5432/postgres pnpm test
+PGSUPER_URL=postgres://postgres@localhost:5432/postgres pnpm test   # API, recreates database ucmaqs_test
+PGSUPER_URL=postgres://postgres@localhost:5432/postgres pnpm e2e    # browser tests, recreates ucmaqs_e2e
 ```
 
-The test run drops and recreates a database named `ucmaqs_test`.
+The browser tests use the installed Google Chrome; set `PW_CHANNEL=chromium` after `npx playwright install chromium` to use Playwright's own browser instead. CI runs both suites and builds both images.
 
 ## Defaults adopted while the SRS questions are open
 
