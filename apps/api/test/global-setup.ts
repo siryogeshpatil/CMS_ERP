@@ -20,7 +20,7 @@ export default async function setup() {
   } finally {
     await admin.end();
   }
-  const db = new pg.Client({ connectionString: urlFor('postgres', '', TEST_DB) });
+  const db = new pg.Client({ connectionString: superUrlFor(TEST_DB) });
   await db.connect();
   await db.query('create extension pgcrypto; create extension btree_gist; create extension citext');
   await db.query(`grant connect on database ${TEST_DB} to ucmaqs_app`);
@@ -32,6 +32,13 @@ export function urlFor(user: string, password: string, db: string): string {
   const base = new URL(SUPER);
   base.username = user;
   base.password = password;
+  base.pathname = `/${db}`;
+  return base.toString();
+}
+
+/** The superuser from PGSUPER_URL, with its password, connected to another database. */
+export function superUrlFor(db: string): string {
+  const base = new URL(SUPER);
   base.pathname = `/${db}`;
   return base.toString();
 }
