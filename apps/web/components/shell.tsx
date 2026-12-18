@@ -10,7 +10,8 @@ import { Alert } from './ui';
 interface NavItem {
   href: string;
   label: string;
-  permission?: string;
+  /** Shown when the user holds any of these. */
+  permission?: string | string[];
 }
 
 const sections: { title: string; items: NavItem[] }[] = [
@@ -51,6 +52,18 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Teaching',
+    items: [
+      { href: '/lectures', label: 'Lectures', permission: ['tt.timetable.view', 'att.mark.own', 'att.mark.any'] },
+      { href: '/timetable', label: 'Timetable', permission: 'tt.timetable.view' },
+      { href: '/attendance', label: 'Attendance', permission: 'att.report.view' },
+      { href: '/attendance-corrections', label: 'Attendance corrections', permission: ['att.correction.request', 'att.correction.approve'] },
+      { href: '/rooms', label: 'Rooms', permission: ['tt.room.manage', 'tt.timetable.manage'] },
+      { href: '/attendance-statuses', label: 'Attendance statuses', permission: 'att.settings.manage' },
+      { href: '/attendance-settings', label: 'Attendance settings', permission: 'att.settings.manage' },
+    ],
+  },
+  {
     title: 'Access',
     items: [
       { href: '/users', label: 'Users', permission: 'iam.user.view' },
@@ -84,7 +97,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </div>
         <nav aria-label="Main" className="space-y-6 px-3 pb-6">
           {sections.map((s) => {
-            const items = s.items.filter((i) => !i.permission || can(i.permission));
+            const items = s.items.filter((i) => !i.permission || [i.permission].flat().some((p) => can(p)));
             if (!items.length) return null;
             return (
               <div key={s.title}>

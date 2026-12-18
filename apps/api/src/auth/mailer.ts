@@ -5,7 +5,7 @@ import { APP_CONFIG, type AppConfig } from '../common/config';
 
 export interface OutgoingMessage {
   to: string;
-  template: 'password_reset' | 'account_invite' | 'application_received';
+  template: 'password_reset' | 'account_invite' | 'application_received' | 'attendance_shortage';
   data: Record<string, string>;
 }
 
@@ -22,6 +22,7 @@ const SUBJECTS: Record<OutgoingMessage['template'], string> = {
   password_reset: 'Reset your UCMAQS password',
   account_invite: 'You have been invited to UCMAQS',
   application_received: 'Your admission application was received',
+  attendance_shortage: 'Attendance below the required level',
 };
 
 /** Renders the plain-text body. Links point at the web app's password page. */
@@ -32,6 +33,14 @@ export function renderMessage(m: OutgoingMessage, webBaseUrl: string): { subject
     return {
       subject: SUBJECTS[m.template],
       body: `Your application ${m.data.applicationNo} was received.\n\nFollow its progress here (keep this link private):\n${status}\n`,
+    };
+  }
+  if (m.template === 'attendance_shortage') {
+    return {
+      subject: SUBJECTS[m.template],
+      body:
+        `Attendance for ${m.data.name} (${m.data.enrolmentNo}) in ${m.data.term} is ${m.data.percent}%. ` +
+        `The regulation requires at least ${m.data.minimum}%.\n\nPlease contact the college if you have questions.\n`,
     };
   }
   const body =
