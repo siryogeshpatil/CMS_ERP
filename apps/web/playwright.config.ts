@@ -22,6 +22,7 @@ export default defineConfig({
   projects: [
     { name: 'admin', testMatch: 'admin.spec.ts' },
     { name: 'academics', testMatch: 'academics.spec.ts', dependencies: ['admin'] },
+    { name: 'students', testMatch: 'students.spec.ts', dependencies: ['academics'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
