@@ -47,7 +47,8 @@ const RUNS: TableDef = {
 
 type Row = { id: string; version: number; [k: string]: unknown };
 type ListQuery = { limit: number; cursor?: string };
-const ON_ROLL = ['admitted', 'active', 'detained'];
+/** Detained students are barred from the period's exams, as they are from the class list. */
+const ON_ROLL = ['admitted', 'active'];
 
 @Injectable()
 export class ExamsService {

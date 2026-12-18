@@ -64,6 +64,16 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Exams',
+    items: [
+      { href: '/marks', label: 'Marks', permission: ['exm.marks.enter_own', 'exm.marks.enter_any', 'exm.marks.review', 'exm.marks.approve'] },
+      { href: '/results', label: 'Results', permission: 'exm.result.view' },
+      { href: '/assessment-schemes', label: 'Assessment schemes', permission: 'exm.scheme.view' },
+      { href: '/exam-types', label: 'Exam types', permission: 'exm.config.manage' },
+      { href: '/exam-settings', label: 'Exam settings', permission: 'exm.config.manage' },
+    ],
+  },
+  {
     title: 'Access',
     items: [
       { href: '/users', label: 'Users', permission: 'iam.user.view' },

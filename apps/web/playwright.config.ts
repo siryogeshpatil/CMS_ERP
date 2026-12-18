@@ -25,6 +25,7 @@ export default defineConfig({
     { name: 'students', testMatch: 'students.spec.ts', dependencies: ['academics'] },
     { name: 'admissions', testMatch: 'admissions.spec.ts', dependencies: ['students'] },
     { name: 'attendance', testMatch: 'attendance.spec.ts', dependencies: ['admissions'] },
+    { name: 'exams', testMatch: 'exams.spec.ts', dependencies: ['attendance'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

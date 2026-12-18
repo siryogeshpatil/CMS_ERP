@@ -207,7 +207,7 @@ begin
   if old.status = 'open' and new.status = 'submitted' then
     if exists (
       select 1 from stu.enrolments e
-       where e.batch_id = new.batch_id and e.status in ('admitted', 'active', 'detained')
+       where e.batch_id = new.batch_id and e.status in ('admitted', 'active')
          and not exists (select 1 from exm.marks m where m.sheet_id = new.id and m.enrolment_id = e.id)
     ) then
       raise exception 'every student in the batch needs marks or an absent or exempt entry before submitting' using errcode = '55000';
