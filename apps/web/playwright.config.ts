@@ -22,6 +22,7 @@ export default defineConfig({
   projects: [
     { name: 'admin', testMatch: 'admin.spec.ts' },
     { name: 'academics', testMatch: 'academics.spec.ts', dependencies: ['admin'] },
+    { name: 'students', testMatch: 'students.spec.ts', dependencies: ['academics'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
@@ -40,6 +41,8 @@ export default defineConfig({
         PORT: String(API_PORT),
         WEB_BASE_URL: `http://localhost:${WEB_PORT}`,
         MAIL_OUTBOX_DIR: OUTBOX,
+        // The stories sign in far more often than a person would; keep the limiter on but roomier.
+        AUTH_RATE_LIMIT_PER_MINUTE: '60',
         PGSUPER_URL: process.env.PGSUPER_URL ?? 'postgres://postgres@localhost:5432/postgres',
         SEED_ADMIN_EMAIL: E2E.admin.email,
         SEED_ADMIN_PASSWORD: E2E.admin.password,

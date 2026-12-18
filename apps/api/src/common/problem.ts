@@ -13,6 +13,8 @@ export class Problem extends HttpException {
     readonly title: string,
     readonly detail?: string,
     readonly errors?: FieldError[],
+    /** Extra, non-sensitive members added to the problem body (RFC 9457 extensions). */
+    readonly extra?: Record<string, unknown>,
   ) {
     super({ slug, title, detail, errors }, status);
   }

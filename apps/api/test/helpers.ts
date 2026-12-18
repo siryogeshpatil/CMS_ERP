@@ -127,6 +127,8 @@ export async function seedWorld() {
     await assign(groupAdmin, 'group_admin', 'group', { group: g1 });
     const instAdminA = await user('instadmin-a', { mfa: true });
     await assign(instAdminA, 'institution_admin', 'institution', { group: g1, inst: a });
+    const instAdminB = await user('instadmin-b', { mfa: true });
+    await assign(instAdminB, 'institution_admin', 'institution', { group: g1, inst: b });
     const instAdminC = await user('instadmin-c', { mfa: true });
     await assign(instAdminC, 'institution_admin', 'institution', { group: g2, inst: cInst });
     const facultyA = await user('faculty-a');
@@ -141,7 +143,7 @@ export async function seedWorld() {
       institutions: { a, b, c: cInst },
       campuses: { a1: campusA1 },
       departments: { a: deptA, b: deptB },
-      users: { platform, platformNoMfa, groupAdmin, instAdminA, instAdminC, facultyA, hodA, noRoles },
+      users: { platform, platformNoMfa, groupAdmin, instAdminA, instAdminB, instAdminC, facultyA, hodA, noRoles },
       roleId,
     };
   });
@@ -189,8 +191,10 @@ export class Client {
     if (version !== undefined) r.set('If-Match', `"${version}"`);
     return r.send();
   }
-  postIf(url: string, version: number | string, body?: object) {
-    return this.agent.post(`/api/v1${url}`).set('X-CSRF-Token', this.csrf).set('If-Match', `"${version}"`).send(body ?? {});
+  postIf(url: string, version: number | string, body?: object, reason?: string) {
+    const r = this.agent.post(`/api/v1${url}`).set('X-CSRF-Token', this.csrf).set('If-Match', `"${version}"`);
+    if (reason) r.set('X-Reason', encodeURIComponent(reason));
+    return r.send(body ?? {});
   }
   patch(url: string, body: object, version?: number | string) {
     const r = this.agent.patch(`/api/v1${url}`).set('X-CSRF-Token', this.csrf);

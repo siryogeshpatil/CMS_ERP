@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ConfirmAction, errorText, structureLabels, useResource, VersionBadge } from '@/components/academics';
+import { FormDialog } from '@/components/form-dialog';
+import { StatusBadge } from '@/components/resource';
 import { Alert, Button, Dialog, Field, Input, PageHeader, Select } from '@/components/ui';
 import { api, get, type Page, post } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -52,6 +54,10 @@ export default function ProgrammeVersionPage() {
   const s = useResource<Structure>(`/programme-versions/${id}/structure`);
   const [adding, setAdding] = useState<Period | null>(null);
   const [addingPeriod, setAddingPeriod] = useState(false);
+  const [addingBatch, setAddingBatch] = useState(false);
+  const batches = useResource<Page<{ id: string; code: string; name: string; admissionYear: number; status: string }>>(
+    `/batches?programmeVersionId=${id}&limit=200`,
+  );
   const [error, setError] = useState<string | null>(null);
 
   if (s.error) return <Alert>{s.error.status === 404 ? 'This programme version does not exist or is outside your access.' : errorText(s.error)}</Alert>;
@@ -90,6 +96,12 @@ export default function ProgrammeVersionPage() {
         actions={
           <div className="flex items-center gap-2">
             <VersionBadge status={pv.status} />
+            <Link
+              href={`/programme-versions/${id}/outcomes`}
+              className="rounded-md px-3 py-1.5 text-sm font-medium text-brand hover:bg-brand/10"
+            >
+              Outcomes
+            </Link>
             {draft && can('acad.programme.publish') ? (
               <ConfirmAction
                 label="Publish"
@@ -178,6 +190,57 @@ export default function ProgrammeVersionPage() {
           </section>
         ))}
       </div>
+      {pv.status !== 'draft' ? (
+        <section aria-label="Batches" className="mt-6 rounded-lg border border-line bg-white">
+          <div className="flex items-center justify-between border-b border-line px-4 py-3">
+            <h2 className="font-semibold text-navy">Batches</h2>
+            {pv.status === 'published' && can('acad.batch.manage') ? (
+              <Button variant="secondary" onClick={() => setAddingBatch(true)}>
+                New batch
+              </Button>
+            ) : null}
+          </div>
+          {!batches.data?.data.length ? (
+            <p className="px-4 py-3 text-sm text-muted">No batches yet. Add one for each admission year.</p>
+          ) : (
+            <table className="w-full text-sm">
+              <tbody>
+                {batches.data.data.map((b) => (
+                  <tr key={b.id} className="border-t border-line first:border-0">
+                    <td className="px-4 py-2">
+                      <Link href={`/batches/${b.id}`} className="font-medium text-brand hover:underline">
+                        {b.code}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-2">{b.name}</td>
+                    <td className="px-4 py-2">Admitted {b.admissionYear}</td>
+                    <td className="w-28 px-4 py-2">
+                      <StatusBadge value={b.status} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      ) : null}
+      <FormDialog
+        open={addingBatch}
+        title="New batch"
+        submitLabel="Create"
+        initial={{ admissionYear: String(new Date().getFullYear()) }}
+        fields={[
+          { name: 'code', label: 'Code', required: true, hint: 'e.g. BCOM-2026' },
+          { name: 'name', label: 'Name', required: true },
+          { name: 'admissionYear', label: 'Admission year', type: 'number', required: true },
+        ]}
+        submit={(v) => post('/batches', { programmeVersionId: id, code: v.code.trim(), name: v.name.trim(), admissionYear: Number(v.admissionYear) })}
+        onClose={() => setAddingBatch(false)}
+        onDone={() => {
+          setAddingBatch(false);
+          batches.reload();
+        }}
+      />
       <AddSubjectDialog
         period={adding}
         institutionId={programme.institutionId}

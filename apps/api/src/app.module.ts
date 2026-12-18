@@ -9,6 +9,14 @@ import {
   ProgrammeVersionsController, RegulationsController, RegulationVersionsController, SubjectsController,
 } from './acad/acad.controller';
 import { AcadService } from './acad/acad.service';
+import {
+  AcademicTermsController, AcademicYearsController, CalendarEventsController, OutcomesController, SyllabusController,
+} from './acad/curriculum.controller';
+import { CurriculumService } from './acad/curriculum.service';
+import {
+  BatchesController, CategoriesController, EnrolmentsController, StudentsController,
+} from './stu/students.controller';
+import { StudentsService } from './stu/students.service';
 import { RateLimiter } from './auth/rate-limit';
 import { SessionGuard } from './auth/session.guard';
 import { APP_CONFIG, type AppConfig } from './common/config';
@@ -51,6 +59,15 @@ export class AppModule {
         ProgrammePeriodsController,
         CurriculumSubjectsController,
         SubjectsController,
+        SyllabusController,
+        OutcomesController,
+        AcademicYearsController,
+        AcademicTermsController,
+        CalendarEventsController,
+        CategoriesController,
+        BatchesController,
+        StudentsController,
+        EnrolmentsController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
@@ -63,6 +80,8 @@ export class AppModule {
         OrgService,
         IamService,
         AcadService,
+        CurriculumService,
+        StudentsService,
       ],
     };
   }

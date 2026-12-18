@@ -11,6 +11,8 @@ export class ApiError extends Error {
     readonly title: string,
     readonly detail?: string,
     readonly errors: FieldError[] = [],
+    /** The whole problem body, for extension members such as existingStudentId. */
+    readonly body: Record<string, unknown> = {},
   ) {
     super(detail ? `${title}: ${detail}` : title);
   }
@@ -62,7 +64,7 @@ export async function api<T>(method: string, path: string, opts: RequestOptions 
   const text = await res.text();
   const json = text ? JSON.parse(text) : {};
   if (!res.ok) {
-    throw new ApiError(res.status, json.type ?? 'unknown', json.title ?? res.statusText, json.detail, json.errors ?? []);
+    throw new ApiError(res.status, json.type ?? 'unknown', json.title ?? res.statusText, json.detail, json.errors ?? [], json);
   }
   const etag = res.headers.get('ETag');
   if (etag && json && typeof json === 'object') json._etag = Number(etag.replaceAll('"', '').replace('W/', ''));

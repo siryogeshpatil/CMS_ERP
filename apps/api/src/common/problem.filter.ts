@@ -22,7 +22,7 @@ export class ProblemFilter implements ExceptionFilter {
 
     if (err instanceof Problem) {
       status = err.getStatus();
-      body = { type: `${TYPE_BASE}${err.slug}`, title: err.title, detail: err.detail, errors: err.errors };
+      body = { ...err.extra, type: `${TYPE_BASE}${err.slug}`, title: err.title, detail: err.detail, errors: err.errors };
       const retry = (err as Problem & { retryAfter?: number }).retryAfter;
       if (retry) res.setHeader('Retry-After', String(retry));
     } else if (err instanceof HttpException) {

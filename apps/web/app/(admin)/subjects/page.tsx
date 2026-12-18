@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { subjectTypes } from '@/components/academics';
 import { ResourcePage, statusOptions, StatusBadge } from '@/components/resource';
 
@@ -24,6 +25,11 @@ export default function SubjectsPage() {
           { key: 'institutionId', label: 'Institution', render: (r, l) => l.institutions?.get(String(r.institutionId)) ?? '—' },
           { key: 'status', label: 'Status', render: (r) => <StatusBadge value={r.status} /> },
         ],
+        rowActions: (r) => (
+          <Link className="rounded-md px-3 py-1.5 text-sm font-medium text-brand hover:bg-brand/10" href={`/subjects/${r.id}`}>
+            Syllabus
+          </Link>
+        ),
         fields: [
           { name: 'institutionId', label: 'Institution', type: 'ref', ref: { path: '/institutions' }, required: true, createOnly: true },
           {

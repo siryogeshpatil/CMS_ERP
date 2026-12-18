@@ -65,6 +65,8 @@ test('the admin creates a regulation, checks a sample and publishes it', async (
   // A rule the server refuses is explained, not saved.
   await page.getByRole('button', { name: 'Edit rules' }).click();
   const editor = page.getByRole('dialog').getByLabel('Rules (JSON)');
+  // The dialog fills the editor after it opens; wait for the rules before reading them.
+  await expect(editor).toHaveValue(/"attendance"/);
   const json = JSON.parse(await editor.inputValue());
   json.attendance.condonationPercent = 90;
   await editor.fill(JSON.stringify(json, null, 2));
@@ -113,8 +115,128 @@ test('the admin builds a six-semester programme, adds subjects and publishes it'
   }
   await expect(sem1).toContainText('8 core credits');
 
+  // Outcomes are set while the version is a draft.
+  await page.getByRole('link', { name: 'Outcomes', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Outcomes · BCOM 2026' })).toBeVisible();
+  for (const [code, statement] of [['PO1', 'Apply accounting principles to business decisions'], ['PO2', 'Communicate financial information clearly']]) {
+    await page.getByRole('button', { name: 'Add programme outcome' }).click();
+    const d = page.getByRole('dialog');
+    await d.getByLabel('Code').fill(code);
+    await d.getByLabel('Statement').fill(statement);
+    await d.getByRole('button', { name: 'Add' }).click();
+    await expect(d).toBeHidden();
+  }
+  await page.getByRole('button', { name: 'Add course outcome' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Subject').selectOption({ label: 'COM101 · Financial Accounting (Semester 1)' });
+  await d.getByLabel('Code').fill('CO1');
+  await d.getByLabel('Statement').fill('Prepare final accounts of a sole trader');
+  await d.getByLabel("Bloom's level").selectOption({ label: 'Apply' });
+  await d.getByRole('button', { name: 'Add' }).click();
+  await expect(d).toBeHidden();
+  // A duplicate code is refused by the server, and the reason is shown.
+  await page.getByRole('button', { name: 'Add course outcome' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Subject').selectOption({ label: 'COM101 · Financial Accounting (Semester 1)' });
+  await d.getByLabel('Code').fill('CO1');
+  await d.getByLabel('Statement').fill('A second outcome with the same code');
+  await d.getByRole('button', { name: 'Add' }).click();
+  await expect(d.getByRole('alert')).toBeVisible();
+  await d.getByRole('button', { name: 'Cancel' }).click();
+
+  const matrix = page.getByRole('region', { name: 'CO-PO matrix' });
+  await matrix.getByLabel('COM101 CO1 to PO1').selectOption('3');
+  await expect(matrix.getByLabel('COM101 CO1 to PO1')).toBeEnabled();
+  await matrix.getByLabel('COM101 CO1 to PO2').selectOption('1');
+  await expect(matrix.getByLabel('COM101 CO1 to PO2')).toBeEnabled();
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'CO-PO matrix' }).getByLabel('COM101 CO1 to PO1')).toHaveValue('3');
+  await expect(page.getByRole('region', { name: 'CO-PO matrix' }).getByLabel('COM101 CO1 to PO2')).toHaveValue('1');
+  await page.getByRole('link', { name: 'Version 2026' }).click();
+
   await page.getByRole('button', { name: 'Publish' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
   await expect(page.getByText('This version is published.')).toBeVisible();
   await expect(sem1.getByRole('button', { name: 'Add subject' })).toHaveCount(0);
+});
+
+test('published outcomes are read-only', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Programmes', exact: true }).click();
+  await page.getByRole('link', { name: 'Versions' }).first().click();
+  await page.getByRole('link', { name: 'Structure' }).first().click();
+  await page.getByRole('link', { name: 'Outcomes', exact: true }).click();
+  await expect(page.getByText('This version is published.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add programme outcome' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'CO-PO matrix' }).getByLabel('COM101 CO1 to PO1')).toHaveText('3');
+});
+
+test('the admin writes a syllabus with units and topics', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Subjects', exact: true }).click();
+  await page.getByRole('row', { name: /COM101/ }).getByRole('link', { name: 'Syllabus' }).click();
+  await expect(page.getByRole('heading', { name: 'COM101 · Financial Accounting' })).toBeVisible();
+  for (const [title, hours] of [['Accounting concepts', '12'], ['Final accounts', '15']]) {
+    await page.getByRole('button', { name: 'Add unit' }).click();
+    const d = page.getByRole('dialog');
+    await d.getByLabel('Title').fill(title);
+    await d.getByLabel('Planned hours').fill(hours);
+    await d.getByRole('button', { name: 'Add' }).click();
+    await expect(d).toBeHidden();
+  }
+  const unit1 = page.getByRole('region', { name: 'Unit 1' });
+  await unit1.getByRole('button', { name: 'Add topic' }).click();
+  await page.getByRole('dialog').getByLabel('Title').fill('Double-entry system');
+  await page.getByRole('dialog').getByRole('button', { name: 'Add' }).click();
+  await expect(unit1.getByText('1.1 Double-entry system')).toBeVisible();
+  await expect(page.getByText('2 units · 27 planned hours')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Delete unit 2' }).click();
+  await expect(page.getByRole('region', { name: 'Unit 2' })).toHaveCount(0);
+});
+
+test('the admin sets up an academic year with a term and holidays', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Academic calendar', exact: true }).click();
+  await page.getByRole('button', { name: 'New academic year' }).click();
+  const y = page.getByRole('dialog');
+  await y.getByLabel('Institution').selectOption({ label: 'Demo Arts and Commerce College' });
+  await y.getByLabel('Label').fill('2026-27');
+  await y.getByLabel('Start date').fill('2026-06-01');
+  await y.getByLabel('End date').fill('2027-05-31');
+  await y.getByRole('button', { name: 'Create' }).click();
+  await expect(y).toBeHidden();
+  await page.getByRole('row', { name: /2026-27/ }).getByRole('link', { name: 'Calendar' }).click();
+  await expect(page.getByRole('heading', { name: 'Academic year 2026-27' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add term' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Name').fill('Semester 1');
+  await d.getByLabel('Start date').fill('2026-06-15');
+  await d.getByLabel('End date').fill('2026-11-15');
+  await d.getByLabel('Programme').selectOption({ label: 'BCOM 2026' });
+  await d.getByLabel('Period').selectOption('1');
+  await d.getByRole('button', { name: 'Add' }).click();
+  await expect(d).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Terms' })).toContainText('BCOM 2026 · period 1');
+
+  // Dates outside the year are refused by the server, and the reason is shown.
+  await page.getByRole('button', { name: 'Add event' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Type').selectOption({ label: 'Holiday' });
+  await d.getByLabel('Title').fill('Too early');
+  await d.getByLabel('Start date').evaluate((el: HTMLInputElement) => el.removeAttribute('min'));
+  await d.getByLabel('Start date').fill('2026-05-01');
+  await d.getByRole('button', { name: 'Add' }).click();
+  await expect(d.getByText(/within the academic year/i)).toBeVisible();
+
+  await d.getByLabel('Title').fill('Independence Day');
+  await d.getByLabel('Start date').fill('2026-08-15');
+  await d.getByRole('button', { name: 'Add' }).click();
+  await expect(d).toBeHidden();
+  const cal = page.getByRole('region', { name: 'Calendar' });
+  await expect(cal.getByRole('cell', { name: 'Independence Day', exact: true })).toBeVisible();
+
+  await cal.getByRole('button', { name: 'Cancel Independence Day' }).click();
+  await expect(cal.getByRole('button', { name: 'Cancel Independence Day' })).toHaveCount(0);
 });
