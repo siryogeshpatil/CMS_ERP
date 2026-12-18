@@ -19,6 +19,10 @@ import {
 import { StudentsService } from './stu/students.service';
 import { AdmissionCyclesController, ApplicationsController, PublicAdmissionsController } from './adm/admissions.controller';
 import { AdmissionsService } from './adm/admissions.service';
+import { LecturesController, RoomsController, TimetableController } from './tt/timetable.controller';
+import { TimetableService } from './tt/timetable.service';
+import { AttendanceController, StatusCodesController } from './att/attendance.controller';
+import { AttendanceService } from './att/attendance.service';
 import { RateLimiter } from './auth/rate-limit';
 import { SessionGuard } from './auth/session.guard';
 import { APP_CONFIG, type AppConfig } from './common/config';
@@ -73,6 +77,11 @@ export class AppModule {
         AdmissionCyclesController,
         ApplicationsController,
         PublicAdmissionsController,
+        RoomsController,
+        TimetableController,
+        LecturesController,
+        StatusCodesController,
+        AttendanceController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
@@ -88,6 +97,8 @@ export class AppModule {
         CurriculumService,
         StudentsService,
         AdmissionsService,
+        TimetableService,
+        AttendanceService,
       ],
     };
   }
