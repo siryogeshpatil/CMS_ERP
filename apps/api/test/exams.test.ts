@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RULES_TEMPLATE, type RulesV1 } from '../src/acad/rules';
 import { renderMessage } from '../src/auth/mailer';
-import { headScore, periodOutcome, periodSubjects, schemeProblems } from '../src/exm/compute';
+import { headScore, periodOutcome, periodSubjects, roundTo, schemeProblems } from '../src/exm/compute';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 
 let t: TestApp;
@@ -94,6 +94,26 @@ describe('result rules (pure)', () => {
     expect(headScore({ formula: 'weighted', outOf: 100 }, [sc(50, 50, 'present', 25), sc(50, 0, 'present', 75)]).obtained).toBe(25);
     expect(headScore({ formula: 'sum', outOf: 20 }, [sc(10, 8), sc(10, null, 'exempt')]).obtained).toBe(16);
     expect(headScore({ formula: 'sum', outOf: 20 }, [sc(20, null, 'absent')])).toMatchObject({ obtained: 0, absent: true });
+  });
+
+  it('does the arithmetic in exact decimals and rounds only as the regulation says', () => {
+    expect(headScore({ formula: 'sum', outOf: 0.3 }, [sc(0.1, 0.1), sc(0.2, 0.2)]).obtained).toBe(0.3);
+    expect(schemeProblems({ internal: { formula: 'sum', outOf: 40 } }, [13.3, 13.3, 13.4].map((max, i) => ({ head: 'internal', name: `T${i}`, max, weight: null })))).toEqual([]);
+    expect(roundTo(2.675, 2, 'half_up')).toBe(2.68);
+    expect(roundTo(1.005, 2, 'half_up')).toBe(1.01);
+    expect(roundTo(0.125, 2, 'half_even')).toBe(0.12);
+    expect(roundTo(0.135, 2, 'half_even')).toBe(0.14);
+    expect(roundTo(39.001, 0, 'up')).toBe(40);
+    expect(roundTo(39.999, 0, 'down')).toBe(39);
+    // 33.3% of an external out of 60 is 19.98: exactly the shortfall the grace rule sees.
+    const r = periodSubjects({ ...RULES, rounding: { ...RULES.rounding, marksDecimals: 2 } }, [
+      {
+        subjectId: 'X', code: 'X', name: 'X', credits: 4, missing: false,
+        heads: { internal: { rule: { formula: 'sum', outOf: 40 }, scores: [sc(40, 30)] }, external: { rule: { formula: 'scaled', outOf: 60 }, scores: [sc(100, 33.3)] } },
+      },
+    ]);
+    expect(r[0]).toMatchObject({ total: 49.98, grace: 4.02, passed: true });
+    expect(r[0].heads.external.obtained).toBe(19.98);
   });
 
   it('lists what stops a scheme from being approved', () => {
