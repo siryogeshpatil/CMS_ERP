@@ -36,6 +36,8 @@ import { FeedbackController, MyFeedbackController } from './fbk/feedback.control
 import { AnnouncementsController, MyNotificationsController } from './ntf/notifications.controller';
 import { NotificationsService } from './ntf/notifications.service';
 import { FeedbackService } from './fbk/feedback.service';
+import { GrievanceCategoriesController, GrievancesController, MyGrievancesController } from './grv/grievances.controller';
+import { GrievancesService } from './grv/grievances.service';
 import { MyOnlineExamsController, OnlineExamsController } from './onl/online-exams.controller';
 import { OnlineExamsService } from './onl/online-exams.service';
 import { RateLimiter } from './auth/rate-limit';
@@ -109,6 +111,9 @@ export class AppModule {
         FeedbackController,
         MyFeedbackController,
         MyNotificationsController,
+        GrievanceCategoriesController,
+        GrievancesController,
+        MyGrievancesController,
         AnnouncementsController,
       ],
       providers: [
@@ -135,6 +140,7 @@ export class AppModule {
         OnlineExamsService,
         FeedbackService,
         NotificationsService,
+        GrievancesService,
       ],
     };
   }
