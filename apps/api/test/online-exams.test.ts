@@ -196,6 +196,12 @@ describe('setting an online exam', () => {
     const p = await faculty.postIf(`/online-exams/${ids.exam}/publish`, e.body.version);
     expect(p.status).toBe(200);
     expect(p.body.status).toBe('published');
+    // Both students on the roll are told, with a link to the exam.
+    for (const k of ['s1', 's2']) {
+      const n = (await students[k].get('/me/notifications')).body.data.find((x: { kind: string }) => x.kind === 'exam.published');
+      expect(n).toMatchObject({ link: `/portal/exams/${ids.exam}` });
+      expect(n.body).toMatch(/^COM101 · open from /);
+    }
     expect((await faculty.patch(`/online-exams/${ids.exam}`, { durationMinutes: 60 }, p.body.version)).status).toBe(409);
   });
 });
@@ -318,6 +324,8 @@ describe('marking and results', () => {
     expect(e.body.status).toBe('closed');
     const r = await faculty.postIf(`/online-exams/${ids.exam}/release`, e.body.version);
     expect(r.status).toBe(200);
+    const told = (await students.s1.get('/me/notifications')).body.data.map((x: { kind: string }) => x.kind);
+    expect(told).toContain('exam.results');
     const mine = await students.s1.get(`/me/enrolments/${ids.s1}/attempts/${ids.a1}`);
     expect(mine.body.totalMarks).toBe(9.5);
     const desc = mine.body.questions.find((q: { id: string }) => q.id === qid.desc);
