@@ -65,6 +65,8 @@ test('the admin creates a regulation, checks a sample and publishes it', async (
   // A rule the server refuses is explained, not saved.
   await page.getByRole('button', { name: 'Edit rules' }).click();
   const editor = page.getByRole('dialog').getByLabel('Rules (JSON)');
+  // The dialog fills the editor after it opens; wait for the rules before reading them.
+  await expect(editor).toHaveValue(/"attendance"/);
   const json = JSON.parse(await editor.inputValue());
   json.attendance.condonationPercent = 90;
   await editor.fill(JSON.stringify(json, null, 2));
