@@ -37,6 +37,14 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Students',
+    items: [
+      { href: '/students', label: 'Students', permission: 'stu.student.view' },
+      { href: '/batches', label: 'Batches', permission: 'acad.programme.view' },
+      { href: '/reservation-categories', label: 'Reservation categories', permission: 'stu.student.view' },
+    ],
+  },
+  {
     title: 'Access',
     items: [
       { href: '/users', label: 'Users', permission: 'iam.user.view' },

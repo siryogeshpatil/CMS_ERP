@@ -30,6 +30,14 @@ export interface Target {
   departmentId?: string | null;
 }
 
+export interface PermissionScope {
+  all: boolean;
+  groupIds: string[];
+  institutionIds: string[];
+  campusIds: string[];
+  departmentIds: string[];
+}
+
 export interface UserSummary {
   id: string;
   email: string;
@@ -98,6 +106,23 @@ export class AccessContext {
   assertInGroup(permission: string, groupId: string): void {
     if (!this.hasInGroup(permission, groupId)) throw forbidden(`Missing permission ${permission} for this group`);
     this.assertMfa(permission);
+  }
+
+  /**
+   * Where the user holds `permission`, for filtering lists of records that sit below the
+   * institution level (such as students) more tightly than row-level security does.
+   */
+  scopeOf(permission: string): PermissionScope {
+    const held = this.assignments.filter((a) => a.permissions.has(permission));
+    const ids = (t: ScopeType, key: 'groupId' | 'institutionId' | 'scopeId') =>
+      unique(held.filter((a) => a.scopeType === t).map((a) => a[key]).filter(isString));
+    return {
+      all: held.some((a) => a.scopeType === 'platform'),
+      groupIds: ids('group', 'groupId'),
+      institutionIds: ids('institution', 'institutionId'),
+      campusIds: ids('campus', 'scopeId'),
+      departmentIds: ids('department', 'scopeId'),
+    };
   }
 
   /** Throws 403 unless allowed; also enforces MFA step-up for sensitive permissions. */
