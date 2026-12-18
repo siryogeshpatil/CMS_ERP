@@ -47,6 +47,8 @@ test('the admin sets up exam types, the approval chain and approved schemes for 
   // This college has no separate reviewer: the teacher submits and the examination office approves.
   await nav(page).getByRole('link', { name: 'Exam settings', exact: true }).click();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await expect(page.getByLabel('Approval chain')).toBeEnabled();
+  await expect(page.getByLabel('Approval chain')).toHaveValue('true');
   await page.getByLabel('Approval chain').selectOption('false');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Saved.')).toBeVisible();
