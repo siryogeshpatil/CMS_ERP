@@ -65,9 +65,18 @@ export class AccessContext {
     return this.assignments.some((a) => a.scopeType === 'platform');
   }
 
+  /**
+   * Assignments that reach org data. A 'self' assignment (a student's own portal access) reaches
+   * none: it is left out of the row-level security context, and the portal reads the student's
+   * own records only through the portal.* database functions.
+   */
+  private get orgAssignments(): Assignment[] {
+    return this.assignments.filter((a) => a.scopeType !== 'self');
+  }
+
   /** Groups the user belongs to at any level. */
   get groupIds(): string[] {
-    return unique(this.assignments.map((a) => a.groupId).filter(isString));
+    return unique(this.orgAssignments.map((a) => a.groupId).filter(isString));
   }
 
   /** Groups where the user has a group-wide scope. */
@@ -77,7 +86,7 @@ export class AccessContext {
 
   /** Institutions reached through institution-level or narrower scopes. */
   get institutionIds(): string[] {
-    return unique(this.assignments.map((a) => a.institutionId).filter(isString));
+    return unique(this.orgAssignments.map((a) => a.institutionId).filter(isString));
   }
 
   /** All permission codes the user holds anywhere. */

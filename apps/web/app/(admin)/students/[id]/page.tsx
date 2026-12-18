@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ConfirmAction, errorText, useResource } from '@/components/academics';
+import { PortalAccess } from '@/components/portal-access';
 import { EnrolDialog } from '@/components/enrol-dialog';
 import { FormDialog, numOrNull, orNull } from '@/components/form-dialog';
 import { StatusBadge } from '@/components/resource';
@@ -189,6 +190,8 @@ export default function StudentPage() {
           ))}
         </dl>
       </section>
+
+      {can('stu.portal.manage') || can('stu.student.view') ? <PortalAccess key={st.email ?? ''} studentId={id} /> : null}
 
       <section aria-label="Enrolments" className="mb-6">
         <h2 className="mb-2 font-semibold text-navy">Enrolments</h2>

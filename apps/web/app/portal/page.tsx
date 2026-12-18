@@ -1,0 +1,87 @@
+'use client';
+
+import Link from 'next/link';
+import { errorText, useResource } from '@/components/academics';
+import { type Slot, SlotRow, Standing, todayWeekday, useEnrolment, weekdays } from '@/components/portal';
+import { Alert } from '@/components/ui';
+
+const statusLabel: Record<string, string> = {
+  admitted: 'Admitted', active: 'Active', detained: 'Detained', transferred: 'Transferred', withdrawn: 'Withdrawn', completed: 'Completed', alumni: 'Alumni',
+};
+
+export default function PortalHome() {
+  const e = useEnrolment()!;
+  const tt = useResource<{ data: Slot[] }>(`/me/enrolments/${e.enrolmentId}/timetable`);
+  const att = useResource<{ terms: { termLabel: string; percent: number | null; standing: string | null }[] }>(`/me/enrolments/${e.enrolmentId}/attendance`);
+  const today = todayWeekday();
+  const todays = tt.data?.data.filter((s) => s.weekday === today) ?? [];
+  const term = att.data?.terms.at(-1);
+  const name = [e.firstName, e.middleName, e.lastName].filter(Boolean).join(' ');
+
+  return (
+    <div className="space-y-4">
+      <section aria-label="My details" className="rounded-lg border border-line bg-white p-4">
+        <h1 className="text-lg font-semibold text-navy">{name}</h1>
+        <p className="text-sm text-muted">
+          {e.programmeLabel} · {e.batchCode}
+          {e.divisionCode ? ` · Division ${e.divisionCode}` : ''}
+        </p>
+        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+          {[
+            ['Enrolment no.', e.enrolmentNo],
+            ['Status', statusLabel[e.status] ?? e.status],
+            ['College', e.institutionName],
+            ['Admitted on', e.admittedOn],
+            ['Email', e.email ?? '—'],
+            ['Mobile', e.mobile ?? '—'],
+          ].map(([k, v]) => (
+            <div key={k} className="min-w-0">
+              <dt className="text-muted">{k}</dt>
+              <dd className="truncate font-medium">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-3 text-xs text-muted">If any of this is wrong, ask your college office to correct it.</p>
+      </section>
+
+      <section aria-label="Today's classes" className="rounded-lg border border-line bg-white p-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold text-navy">Today · {weekdays[today]}</h2>
+          <Link href="/portal/timetable" className="text-sm text-brand hover:underline">
+            Full week
+          </Link>
+        </div>
+        {tt.error ? (
+          <Alert>{errorText(tt.error)}</Alert>
+        ) : !tt.data ? (
+          <p className="text-sm text-muted">Loading…</p>
+        ) : todays.length ? (
+          <ul className="divide-y divide-line">
+            {todays.map((s, i) => (
+              <SlotRow key={i} s={s} />
+            ))}
+          </ul>
+        ) : (
+          <p className="py-2 text-sm text-muted">No classes today.</p>
+        )}
+      </section>
+
+      <section aria-label="Attendance this term" className="rounded-lg border border-line bg-white p-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold text-navy">Attendance{term ? ` · ${term.termLabel}` : ''}</h2>
+          <Link href="/portal/attendance" className="text-sm text-brand hover:underline">
+            By subject
+          </Link>
+        </div>
+        {term ? (
+          <div className="mt-2 flex items-center gap-3">
+            <p className="text-2xl font-semibold tabular-nums">{term.percent === null ? '—' : `${term.percent}%`}</p>
+            <Standing value={term.standing} />
+          </div>
+        ) : (
+          <p className="py-2 text-sm text-muted">{att.data ? 'No attendance recorded yet.' : 'Loading…'}</p>
+        )}
+      </section>
+    </div>
+  );
+}
