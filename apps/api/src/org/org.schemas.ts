@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { code, name, uuid } from '../common/validation';
+import { code, name, updateOf, uuid } from '../common/validation';
 
 const status = z.enum(['active', 'inactive']);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date as YYYY-MM-DD');
@@ -29,12 +29,12 @@ export const institutionCreate = z.strictObject({
   address,
   timezone: z.string().max(64).default('Asia/Kolkata'),
 });
-export const institutionUpdate = institutionCreate.omit({ groupId: true, code: true }).partial().extend({ status: status.optional() });
+export const institutionUpdate = updateOf(institutionCreate.omit({ groupId: true, code: true })).extend({ status: status.optional() });
 export const institutionListQuery = z.object({ groupId: uuid.optional(), status: status.optional(), q: search });
 
 const childCode = z.string().trim().regex(/^[A-Za-z0-9_-]{1,32}$/, 'letters, digits, _ or -, up to 32 characters');
 export const campusCreate = z.strictObject({ institutionId: uuid, code: childCode, name, address });
-export const campusUpdate = z.strictObject({ name: name.optional(), address: address.optional(), status: status.optional() });
+export const campusUpdate = z.strictObject({ name: name.optional(), address: address.unwrap().optional(), status: status.optional() });
 export const childListQuery = z.object({ institutionId: uuid.optional(), status: status.optional(), q: search });
 
 export const departmentCreate = z.strictObject({ institutionId: uuid, campusId: uuid.optional(), code: childCode, name });

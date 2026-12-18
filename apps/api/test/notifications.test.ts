@@ -139,6 +139,8 @@ describe('announcements', () => {
     expect(await kinds(students.s1)).not.toContain('announcement: Practical exam schedule');
     const edited = await instA.patch(`/announcements/${d.body.id}`, { body: 'Practicals start on Tuesday at 10:00 in Lab 2.' }, d.body.version);
     expect(edited.status).toBe(200);
+    // Editing the message alone keeps the batch it is addressed to.
+    expect(edited.body).toMatchObject({ batchId: ids.batch, batchCode: 'BCOM-26' });
     expect((await instB.get(`/announcements/${d.body.id}`)).status).toBe(404);
 
     const pub = await instA.postIf(`/announcements/${d.body.id}/publish`, edited.body.version);

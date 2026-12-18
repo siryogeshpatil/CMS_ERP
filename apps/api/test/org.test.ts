@@ -41,6 +41,12 @@ describe('institutions, campuses and departments', () => {
     expect(inst.status).toBe(201);
     expect(inst.body).toMatchObject({ groupId: w.groups.g1, timezone: 'Asia/Kolkata', status: 'active' });
 
+    // Renaming changes only the name: the address, type and time zone stay as they were.
+    const tz = await c.patch(`/institutions/${inst.body.id}`, { timezone: 'Asia/Dubai', institutionType: 'university' }, inst.body.version);
+    const renamed = await c.patch(`/institutions/${inst.body.id}`, { name: 'College D (Autonomous)' }, tz.body.version);
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    expect(renamed.body).toMatchObject({ name: 'College D (Autonomous)', timezone: 'Asia/Dubai', institutionType: 'university', address: { city: 'Pune' } });
+
     const campus = await c.post('/campuses', { institutionId: inst.body.id, code: 'MAIN', name: 'Main campus' });
     expect(campus.status).toBe(201);
     expect(campus.body.groupId).toBe(w.groups.g1);

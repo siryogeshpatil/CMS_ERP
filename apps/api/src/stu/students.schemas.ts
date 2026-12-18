@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { code, name, uuid } from '../common/validation';
+import { code, name, updateOf, uuid } from '../common/validation';
 import { normaliseAadhaar } from './identity';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date as YYYY-MM-DD');
@@ -106,7 +106,7 @@ export const guardianCreate = z.strictObject({
   occupation: z.string().trim().max(100).nullable().optional(),
   isPrimary: z.boolean().default(false),
 });
-export const guardianUpdate = guardianCreate.partial();
+export const guardianUpdate = updateOf(guardianCreate);
 
 export const educationCreate = z
   .strictObject({

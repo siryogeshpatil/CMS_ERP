@@ -4,7 +4,7 @@ import type { AccessContext } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
 import { toPage } from '../common/pagination';
 import { conflict, notFound, Problem } from '../common/problem';
-import { uuid } from '../common/validation';
+import { updateOf, uuid } from '../common/validation';
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
 
@@ -15,7 +15,7 @@ export const announcementFields = z.strictObject({
   audience: z.enum(['students', 'staff', 'everyone']),
   batchId: uuid.nullable().default(null),
 });
-export const announcementUpdate = announcementFields.omit({ institutionId: true }).partial();
+export const announcementUpdate = updateOf(announcementFields.omit({ institutionId: true }));
 type Fields = z.infer<typeof announcementFields>;
 type Update = z.infer<typeof announcementUpdate>;
 

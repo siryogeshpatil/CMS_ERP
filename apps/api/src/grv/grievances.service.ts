@@ -18,7 +18,17 @@ export const categoryFields = z.strictObject({
   handlerUserId: uuid.nullable().default(null),
   escalateToUserId: uuid.nullable().default(null),
 });
-export const categoryUpdate = categoryFields.omit({ institutionId: true, code: true }).partial().extend({ active: z.boolean().optional() });
+// Listed without defaults, so a partial update never resets what it leaves out.
+export const categoryUpdate = z.strictObject({
+  name: z.string().trim().min(2).max(120).optional(),
+  description: z.string().trim().max(2000).optional(),
+  slaHours: z.number().int().min(1).max(2160).optional(),
+  reopenDays: z.number().int().min(0).max(90).optional(),
+  allowConfidential: z.boolean().optional(),
+  handlerUserId: uuid.nullable().optional(),
+  escalateToUserId: uuid.nullable().optional(),
+  active: z.boolean().optional(),
+});
 
 export const listQuery = z.object({
   institutionId: uuid.optional(),
