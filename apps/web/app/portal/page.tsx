@@ -53,6 +53,10 @@ export default function PortalHome() {
           <Link href="/portal/feedback" className="text-brand hover:underline">
             My feedback
           </Link>
+          {' · '}
+          <Link href="/portal/grievances" className="text-brand hover:underline">
+            My grievances
+          </Link>
         </p>
       </section>
 
