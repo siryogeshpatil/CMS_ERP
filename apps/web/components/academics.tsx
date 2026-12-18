@@ -35,6 +35,7 @@ export function errorText(e: unknown): string {
     const fields = e.errors.map((f) => `${f.path || 'request'}: ${f.message}`);
     return [e.detail ?? e.title, ...fields].join('\n');
   }
+  if (e instanceof Error && e.message) return e.message;
   return 'Something went wrong. Try again.';
 }
 

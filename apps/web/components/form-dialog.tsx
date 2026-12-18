@@ -2,12 +2,12 @@
 
 import { useState } from 'react';
 import { errorText } from './academics';
-import { Alert, Button, Dialog, Field, Input, Select } from './ui';
+import { Alert, Button, Dialog, Field, Input, Select, Textarea } from './ui';
 
 export interface FormField {
   name: string;
   label: string;
-  type?: 'text' | 'number' | 'date' | 'select' | 'checkbox';
+  type?: 'text' | 'number' | 'date' | 'select' | 'checkbox' | 'textarea';
   required?: boolean;
   hint?: string;
   options?: { value: string; label: string }[];
@@ -73,40 +73,7 @@ export function FormDialog({
           </Alert>
         ) : null}
         {intro}
-        {fields
-          .filter((f) => !f.when || f.when(values))
-          .map((f) =>
-            f.type === 'checkbox' ? (
-              <label key={f.name} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={values[f.name] === 'true'} onChange={(e) => set(f.name, String(e.target.checked))} />
-                {f.label}
-              </label>
-            ) : (
-              <Field key={f.name} label={f.label} required={f.required} hint={f.hint}>
-                {(id) =>
-                  f.type === 'select' ? (
-                    <Select id={id} required={f.required} value={values[f.name] ?? ''} onChange={(e) => set(f.name, e.target.value)}>
-                      <option value="">{f.required ? 'Select…' : 'Not set'}</option>
-                      {f.options?.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </Select>
-                  ) : (
-                    <Input
-                      id={id}
-                      type={f.type ?? 'text'}
-                      step={f.type === 'number' ? 'any' : undefined}
-                      required={f.required}
-                      value={values[f.name] ?? ''}
-                      onChange={(e) => set(f.name, e.target.value)}
-                    />
-                  )
-                }
-              </Field>
-            ),
-          )}
+        <FormFields fields={fields} values={values} set={set} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel
@@ -117,6 +84,58 @@ export function FormDialog({
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/** The inputs of a FormField list, for forms that are not in a dialog. */
+export function FormFields({ fields, values, set }: { fields: FormField[]; values: Record<string, string>; set: (k: string, v: string) => void }) {
+  return (
+    <>
+      {fields
+      .filter((f) => !f.when || f.when(values))
+      .map((f) =>
+        f.type === 'checkbox' ? (
+          <label key={f.name} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={values[f.name] === 'true'} onChange={(e) => set(f.name, String(e.target.checked))} />
+            {f.label}
+          </label>
+        ) : (
+          <Field key={f.name} label={f.label} required={f.required} hint={f.hint}>
+            {(id) =>
+              f.type === 'select' ? (
+                <Select id={id} required={f.required} value={values[f.name] ?? ''} onChange={(e) => set(f.name, e.target.value)}>
+                  <option value="">{f.required ? 'Select…' : 'Not set'}</option>
+                  {f.options?.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </Select>
+              ) : f.type === 'textarea' ? (
+                <Textarea
+                  id={id}
+                  rows={14}
+                  spellCheck={false}
+                  className="font-mono text-xs"
+                  required={f.required}
+                  value={values[f.name] ?? ''}
+                  onChange={(e) => set(f.name, e.target.value)}
+                />
+              ) : (
+                <Input
+                  id={id}
+                  type={f.type ?? 'text'}
+                  step={f.type === 'number' ? 'any' : undefined}
+                  required={f.required}
+                  value={values[f.name] ?? ''}
+                  onChange={(e) => set(f.name, e.target.value)}
+                />
+              )
+            }
+          </Field>
+        ),
+      )}
+    </>
   );
 }
 

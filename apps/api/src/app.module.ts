@@ -17,6 +17,8 @@ import {
   BatchesController, CategoriesController, EnrolmentsController, StudentsController,
 } from './stu/students.controller';
 import { StudentsService } from './stu/students.service';
+import { AdmissionCyclesController, ApplicationsController, PublicAdmissionsController } from './adm/admissions.controller';
+import { AdmissionsService } from './adm/admissions.service';
 import { RateLimiter } from './auth/rate-limit';
 import { SessionGuard } from './auth/session.guard';
 import { APP_CONFIG, type AppConfig } from './common/config';
@@ -68,6 +70,9 @@ export class AppModule {
         BatchesController,
         StudentsController,
         EnrolmentsController,
+        AdmissionCyclesController,
+        ApplicationsController,
+        PublicAdmissionsController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
@@ -82,6 +87,7 @@ export class AppModule {
         AcadService,
         CurriculumService,
         StudentsService,
+        AdmissionsService,
       ],
     };
   }

@@ -290,7 +290,12 @@ export class StudentsService {
   }
 
   createStudent(access: AccessContext, input: S.StudentCreate) {
-    return this.db.tx(access, async (tx) => {
+    return this.db.tx(access, (tx) => this.createStudentIn(tx, access, input));
+  }
+
+  /** Creates a student and their first consent inside the caller's transaction (also used by admissions). */
+  async createStudentIn(tx: Tx, access: AccessContext, input: S.StudentCreate) {
+    {
       const inst = await tx.query('select group_id, status from org.institutions where id = $1', [input.institutionId]);
       if (!inst.rows[0]) throw notFound('Institution');
       const groupId = inst.rows[0].group_id as string;
@@ -308,7 +313,7 @@ export class StudentsService {
       );
       await insertRow(tx, CONSENTS, { ...consent, groupId, studentId: student.id }, access.user.id);
       return withMask(await getRow<Row>(tx, STUDENTS, student.id, 'Student'));
-    });
+    }
   }
 
   updateStudent(access: AccessContext, id: string, version: number, input: S.StudentUpdate, reason?: string) {
@@ -420,7 +425,12 @@ export class StudentsService {
   }
 
   createEnrolment(access: AccessContext, input: S.EnrolmentCreate) {
-    return this.db.tx(access, async (tx) => {
+    return this.db.tx(access, (tx) => this.createEnrolmentIn(tx, access, input));
+  }
+
+  /** Enrols inside the caller's transaction (also used by admissions). */
+  async createEnrolmentIn(tx: Tx, access: AccessContext, input: S.EnrolmentCreate) {
+    {
       const t = await this.programmeTarget(tx, input.programmeVersionId);
       access.assert('stu.enrolment.manage', t);
       const student = await this.studentForEnrolment(tx, t.groupId as string, input.studentId, input.aadhaar);
@@ -446,7 +456,7 @@ export class StudentsService {
         { ...rest, categoryId, enrolmentNo, studentId: student.id, groupId: t.groupId, institutionId: t.institutionId, regulationVersionId: null },
         access.user.id,
       );
-    });
+    }
   }
 
   updateEnrolment(access: AccessContext, id: string, version: number, input: S.EnrolmentUpdate, reason?: string) {
@@ -513,7 +523,8 @@ export class StudentsService {
   }
 
   /** Encrypts the Aadhaar number and refuses a second record for the same person in the group. */
-  private async identity(tx: Tx, groupId: string, aadhaar: string, selfId?: string) {
+  /** Public so admissions can link an existing person. */
+  async identity(tx: Tx, groupId: string, aadhaar: string, selfId?: string) {
     const hash = aadhaarHash(aadhaar, this.config.FIELD_ENCRYPTION_KEY);
     const { rows } = await tx.query('select id, student_no from stu.find_by_identity($1, $2)', [groupId, hash]);
     if (rows[0] && rows[0].id !== selfId) {

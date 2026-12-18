@@ -45,6 +45,12 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Admissions',
+    items: [
+      { href: '/admission-cycles', label: 'Admission cycles', permission: 'adm.cycle.view' },
+    ],
+  },
+  {
     title: 'Access',
     items: [
       { href: '/users', label: 'Users', permission: 'iam.user.view' },
