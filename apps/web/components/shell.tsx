@@ -68,6 +68,8 @@ const sections: { title: string; items: NavItem[] }[] = [
     items: [
       { href: '/marks', label: 'Marks', permission: ['exm.marks.enter_own', 'exm.marks.enter_any', 'exm.marks.review', 'exm.marks.approve'] },
       { href: '/results', label: 'Results', permission: 'exm.result.view' },
+      { href: '/question-bank', label: 'Question bank', permission: ['qbk.question.view', 'qbk.question.manage_own', 'qbk.question.manage_any'] },
+      { href: '/online-exams', label: 'Online exams', permission: ['exm.scheme.view', 'exm.marks.enter_own', 'exm.marks.enter_any'] },
       { href: '/assignments', label: 'Assignments', permission: ['asg.assignment.view', 'asg.assignment.manage_own', 'asg.assignment.manage_any'] },
       { href: '/assessment-schemes', label: 'Assessment schemes', permission: 'exm.scheme.view' },
       { href: '/exam-types', label: 'Exam types', permission: 'exm.config.manage' },

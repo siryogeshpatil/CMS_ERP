@@ -30,6 +30,10 @@ import { PortalService } from './portal/portal.service';
 import { AssignmentsController, MyAssignmentsController } from './asg/assignments.controller';
 import { AssignmentsService } from './asg/assignments.service';
 import { FileStore } from './files/file-store';
+import { QuestionsController } from './qbk/questions.controller';
+import { QuestionsService } from './qbk/questions.service';
+import { MyOnlineExamsController, OnlineExamsController } from './onl/online-exams.controller';
+import { OnlineExamsService } from './onl/online-exams.service';
 import { RateLimiter } from './auth/rate-limit';
 import { SessionGuard } from './auth/session.guard';
 import { APP_CONFIG, type AppConfig } from './common/config';
@@ -95,6 +99,9 @@ export class AppModule {
         PortalController,
         AssignmentsController,
         MyAssignmentsController,
+        QuestionsController,
+        OnlineExamsController,
+        MyOnlineExamsController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
@@ -116,6 +123,8 @@ export class AppModule {
         PortalService,
         AssignmentsService,
         FileStore,
+        QuestionsService,
+        OnlineExamsService,
       ],
     };
   }

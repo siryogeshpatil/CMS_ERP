@@ -15,7 +15,7 @@ export const examTypeCreate = z.strictObject({
 export const examTypeUpdate = z.strictObject({ name: z.string().trim().min(2).max(100).optional(), status: status.optional() });
 export const examTypeListQuery = z.object({ groupId: uuid.optional(), status: status.optional() });
 
-export const settingsPut = z.strictObject({ reviewRequired: z.boolean() });
+export const settingsPut = z.strictObject({ reviewRequired: z.boolean(), questionApprovalRequired: z.boolean().optional() });
 
 export const schemeCreate = z.strictObject({ programmeVersionId: uuid, subjectId: uuid, academicYearId: uuid, heads: schemeHeads });
 export const schemeUpdate = z.strictObject({ heads: schemeHeads });

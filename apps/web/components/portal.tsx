@@ -34,6 +34,7 @@ const tabs = [
   { href: '/portal', label: 'Home' },
   { href: '/portal/timetable', label: 'Timetable' },
   { href: '/portal/assignments', label: 'Assignments' },
+  { href: '/portal/exams', label: 'Exams' },
   { href: '/portal/attendance', label: 'Attendance' },
   { href: '/portal/results', label: 'Results' },
 ];
@@ -121,11 +122,11 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
 
 function TabLinks({ pathname, className }: { pathname: string; className?: string }) {
   return (
-    <ul className={cn('grid grid-cols-5', className)}>
+    <ul className={cn('flex overflow-x-auto', className)}>
       {tabs.map((t) => {
         const active = t.href === '/portal' ? pathname === '/portal' : pathname.startsWith(t.href);
         return (
-          <li key={t.href}>
+          <li key={t.href} className="min-w-[4.25rem] flex-1">
             <Link
               href={t.href}
               aria-current={active ? 'page' : undefined}
