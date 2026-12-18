@@ -55,6 +55,7 @@ test('the admin sets up statuses, the marking window, a room and the weekly time
 
   await nav(page).getByRole('link', { name: 'Attendance settings', exact: true }).click();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await expect(page.getByLabel(/Marking window/)).toBeEnabled();
   await page.getByLabel(/Marking window/).fill('48');
   await page.getByLabel(/Alert margin/).fill('5');
   await page.getByRole('button', { name: 'Save' }).click();

@@ -11,6 +11,8 @@ export default function ExamSettingsPage() {
   const [institutions, setInstitutions] = useState<{ id: string; name: string }[]>([]);
   const [inst, setInst] = useState('');
   const [review, setReview] = useState('true');
+  // The current setting must load before it can be changed, or the load would overwrite the change.
+  const [loaded, setLoaded] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -25,9 +27,13 @@ export default function ExamSettingsPage() {
   }, []);
   useEffect(() => {
     setNotice(null);
+    setLoaded('');
     if (!inst) return;
     get<{ reviewRequired: boolean }>(`/exam-settings/${inst}`)
-      .then((s) => setReview(String(s.reviewRequired)))
+      .then((s) => {
+        setReview(String(s.reviewRequired));
+        setLoaded(inst);
+      })
       .catch((e) => setError(errorText(e)));
   }, [inst]);
 
@@ -73,14 +79,14 @@ export default function ExamSettingsPage() {
         </Field>
         <Field label="Approval chain" required>
           {(id) => (
-            <Select id={id} value={review} onChange={(e) => setReview(e.target.value)} disabled={!inst || !can('exm.config.manage')}>
+            <Select id={id} value={review} onChange={(e) => setReview(e.target.value)} disabled={!inst || loaded !== inst || !can('exm.config.manage')}>
               <option value="true">Teacher submits, reviewer checks, examination office approves</option>
               <option value="false">Teacher submits, examination office approves</option>
             </Select>
           )}
         </Field>
         {can('exm.config.manage') ? (
-          <Button type="submit" busy={busy} disabled={!inst}>
+          <Button type="submit" busy={busy} disabled={!inst || loaded !== inst}>
             Save
           </Button>
         ) : null}
