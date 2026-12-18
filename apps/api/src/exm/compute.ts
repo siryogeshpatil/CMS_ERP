@@ -1,3 +1,4 @@
+import Decimal from 'decimal.js';
 import { z } from 'zod';
 import type { RulesV1 } from '../acad/rules';
 
@@ -5,6 +6,9 @@ import type { RulesV1 } from '../acad/rules';
  * IAS-02 and RES-01 as pure functions: how a head is worked out from its components, and how a
  * student's period result follows from the heads and the regulation version. No limit, weight or
  * grade lives here; everything comes from the scheme or the regulation.
+ *
+ * All arithmetic is exact decimal (SRS NFR-15): marks never pass through binary floating point,
+ * and rounding happens only where the regulation says, in the mode it names.
  */
 
 const headKey = z.string().regex(/^[a-z][a-z0-9_]{0,30}$/);
@@ -18,6 +22,14 @@ export const headRule = z
 export const schemeHeads = z.record(headKey, headRule).refine((h) => Object.keys(h).length >= 1 && Object.keys(h).length <= 10, 'one to ten heads');
 export type HeadRule = z.infer<typeof headRule>;
 export type SchemeHeads = z.infer<typeof schemeHeads>;
+
+/** Exact decimals, with far more precision than any marks scheme needs. */
+const D = Decimal.clone({ precision: 40, rounding: Decimal.ROUND_HALF_UP });
+type Dec = InstanceType<typeof D>;
+const dec = (x: number | Dec) => new D(x);
+const ZERO = dec(0);
+const HUNDRED = dec(100);
+const sum = (xs: Dec[]) => xs.reduce((t, x) => t.plus(x), ZERO);
 
 export interface ComponentScore {
   max: number;
@@ -37,60 +49,68 @@ export function schemeProblems(heads: SchemeHeads, components: { head: string; n
       continue;
     }
     if (rule.formula === 'sum') {
-      const total = list.reduce((t, c) => t + c.max, 0);
-      if (Math.abs(total - rule.outOf) > 1e-9) out.push(`"${head}" adds its components, so their maximums must total ${rule.outOf} (they total ${total})`);
+      const total = sum(list.map((c) => dec(c.max)));
+      if (!total.eq(rule.outOf)) out.push(`"${head}" adds its components, so their maximums must total ${rule.outOf} (they total ${total.toString()})`);
     }
     if (rule.formula === 'weighted') {
       if (list.some((c) => c.weight === null)) out.push(`"${head}" is weighted, so every component needs a weight`);
-      else if (Math.abs(list.reduce((t, c) => t + (c.weight ?? 0), 0) - 100) > 1e-9) out.push(`the weights in "${head}" must add up to 100`);
+      else if (!sum(list.map((c) => dec(c.weight!))).eq(100)) out.push(`the weights in "${head}" must add up to 100`);
     }
     if (rule.formula === 'best_n' && rule.n! > list.length) out.push(`"${head}" takes the best ${rule.n} but has only ${list.length} components`);
   }
   return out;
 }
 
-/** A head's marks out of `outOf`. Exempt components are left out; absent counts as zero. */
-export function headScore(rule: HeadRule, scores: ComponentScore[]): { obtained: number; absent: boolean; counted: number } {
+function headScoreExact(rule: HeadRule, scores: ComponentScore[]): { obtained: Dec; absent: boolean; counted: number } {
   const used = scores.filter((s) => s.attendance !== 'exempt');
-  if (!used.length) return { obtained: 0, absent: false, counted: 0 };
+  if (!used.length) return { obtained: ZERO, absent: false, counted: 0 };
   const absent = used.every((s) => s.attendance === 'absent');
-  const value = (s: ComponentScore) => (s.attendance === 'absent' ? 0 : (s.marks ?? 0));
-  const ratio = (list: ComponentScore[]) => list.reduce((t, s) => t + value(s), 0) / list.reduce((t, s) => t + s.max, 0);
-  let fraction: number;
+  const value = (s: ComponentScore) => dec(s.attendance === 'absent' ? 0 : (s.marks ?? 0));
+  const share = (s: ComponentScore) => value(s).div(s.max);
+  const ratio = (list: ComponentScore[]) => sum(list.map(value)).div(sum(list.map((s) => dec(s.max))));
+  let fraction: Dec;
   switch (rule.formula) {
     case 'sum':
     case 'scaled':
       fraction = ratio(used);
       break;
     case 'weighted': {
-      const w = used.reduce((t, s) => t + (s.weight ?? 0), 0);
-      fraction = used.reduce((t, s) => t + (value(s) / s.max) * (s.weight ?? 0), 0) / w;
+      const w = sum(used.map((s) => dec(s.weight ?? 0)));
+      fraction = w.isZero() ? ZERO : sum(used.map((s) => share(s).times(s.weight ?? 0))).div(w);
       break;
     }
     case 'best_n': {
-      const best = [...used].sort((a, b) => value(b) / b.max - value(a) / a.max).slice(0, rule.n);
+      const best = [...used].sort((a, b) => share(b).comparedTo(share(a))).slice(0, rule.n);
       fraction = ratio(best);
       break;
     }
     case 'average':
-      fraction = used.reduce((t, s) => t + value(s) / s.max, 0) / used.length;
+      fraction = sum(used.map(share)).div(used.length);
       break;
   }
-  return { obtained: fraction * rule.outOf, absent, counted: used.length };
+  return { obtained: fraction.times(rule.outOf), absent, counted: used.length };
 }
 
+/** A head's marks out of `outOf`, before rounding. Exempt components are left out; absent counts as zero. */
+export function headScore(rule: HeadRule, scores: ComponentScore[]): { obtained: number; absent: boolean; counted: number } {
+  const h = headScoreExact(rule, scores);
+  return { ...h, obtained: h.obtained.toNumber() };
+}
+
+const MODES = {
+  half_up: Decimal.ROUND_HALF_UP,
+  half_even: Decimal.ROUND_HALF_EVEN,
+  up: Decimal.ROUND_UP,
+  down: Decimal.ROUND_DOWN,
+} as const;
+
+function round(x: Dec, decimals: number, mode: RulesV1['rounding']['marks']): Dec {
+  return x.toDecimalPlaces(decimals, MODES[mode]);
+}
+
+/** Rounds as the regulation says, exactly (2.675 to 2 places half-up is 2.68). */
 export function roundTo(x: number, decimals: number, mode: RulesV1['rounding']['marks']): number {
-  const f = 10 ** decimals;
-  const v = x * f;
-  let r: number;
-  if (mode === 'up') r = Math.ceil(v - 1e-9);
-  else if (mode === 'down') r = Math.floor(v + 1e-9);
-  else if (mode === 'half_even') {
-    const fl = Math.floor(v);
-    const diff = v - fl;
-    r = Math.abs(diff - 0.5) < 1e-9 ? (fl % 2 === 0 ? fl : fl + 1) : Math.round(v);
-  } else r = Math.floor(v + 0.5 + 1e-9);
-  return r / f;
+  return round(dec(x), decimals, mode).toNumber();
 }
 
 export interface SubjectInput {
@@ -121,79 +141,92 @@ export interface SubjectResult {
   points: number;
 }
 
-const pctOf = (a: number, b: number) => (b > 0 ? (a / b) * 100 : 0);
+const pctOf = (a: Dec, b: Dec) => (b.gt(0) ? a.div(b).times(HUNDRED) : ZERO);
 
 /** One period's subjects for one student, including grace within the regulation's limits. */
 export function periodSubjects(rules: RulesV1, subjects: SubjectInput[]): SubjectResult[] {
   const r = rules.rounding;
-  const round = (x: number) => roundTo(x, r.marksDecimals, r.marks);
-  const failBand = rules.gradeScale.bands[rules.gradeScale.bands.length - 1];
+  const marks = (x: Dec) => round(x, r.marksDecimals, r.marks);
+  const bands = rules.gradeScale.bands;
+  const failBand = bands[bands.length - 1];
   const absentGrade = rules.gradeScale.special.includes('AB') ? 'AB' : failBand.grade;
 
-  const results: (SubjectResult & { need: number | null })[] = subjects.map((s) => {
-    const heads: SubjectResult['heads'] = {};
+  type Head = { obtained: Dec; outOf: Dec; percent: Dec; minimum: number | null; passed: boolean; absent: boolean };
+  const results = subjects.map((s) => {
+    const heads: Record<string, Head> = {};
     let taken = false;
     for (const [head, { rule, scores }] of Object.entries(s.heads)) {
-      const h = headScore(rule, scores);
+      const h = headScoreExact(rule, scores);
       if (h.counted) taken = true;
-      const obtained = round(h.obtained);
+      const obtained = marks(h.obtained);
+      const outOf = dec(rule.outOf);
       const minimum = rules.passing.perHead[head] ?? null;
-      const percent = pctOf(obtained, rule.outOf);
-      heads[head] = { obtained, outOf: rule.outOf, percent: round(percent), minimum, passed: minimum === null || percent >= minimum - 1e-9, absent: h.absent };
+      const percent = pctOf(obtained, outOf);
+      heads[head] = { obtained, outOf, percent, minimum, passed: minimum === null || percent.gte(minimum), absent: h.absent };
     }
-    const total = Object.values(heads).reduce((t, h) => t + h.obtained, 0);
-    const max = Object.values(heads).reduce((t, h) => t + h.outOf, 0);
-    const percent = pctOf(total, max);
-    const passed = Object.values(heads).every((h) => h.passed) && percent >= rules.passing.aggregate - 1e-9;
+    const list = Object.values(heads);
+    const total = sum(list.map((h) => h.obtained));
+    const max = sum(list.map((h) => h.outOf));
+    const passed = list.every((h) => h.passed) && pctOf(total, max).gte(rules.passing.aggregate);
     // Marks needed to pass: each failing head's shortfall, or the aggregate shortfall if larger.
-    let need: number | null = null;
-    if (!passed && !Object.values(heads).some((h) => h.absent)) {
-      const headNeed = Object.values(heads).reduce((t, h) => t + (h.passed ? 0 : (h.minimum! / 100) * h.outOf - h.obtained), 0);
-      const aggNeed = (rules.passing.aggregate / 100) * max - total;
-      need = roundTo(Math.max(headNeed, aggNeed, 0), r.marksDecimals, 'up');
+    let need: Dec | null = null;
+    if (!passed && !list.some((h) => h.absent)) {
+      const headNeed = sum(list.filter((h) => !h.passed).map((h) => dec(h.minimum!).div(HUNDRED).times(h.outOf).minus(h.obtained)));
+      const aggNeed = dec(rules.passing.aggregate).div(HUNDRED).times(max).minus(total);
+      need = round(Decimal.max(headNeed, aggNeed, ZERO) as Dec, r.marksDecimals, 'up');
     }
-    return {
-      subjectId: s.subjectId, code: s.code, name: s.name, credits: s.credits, taken, withheld: s.missing,
-      heads, total: round(total), max, grace: 0, percent: round(percent), passed, grade: '', points: 0, need,
-    };
+    return { s, heads, taken, total, max, passed, need, grace: ZERO };
   });
 
   // Grace goes to the subjects that need the least first, within the per-subject and per-period limits.
-  let budget = rules.grace.maxPerPeriod;
-  for (const s of [...results].filter((x) => x.taken && !x.withheld && x.need !== null).sort((a, b) => a.need! - b.need!)) {
-    if (s.need! <= rules.grace.maxPerSubject && s.need! <= budget) {
-      budget -= s.need!;
-      s.grace = s.need!;
-      s.passed = true;
-      for (const h of Object.values(s.heads)) if (!h.passed) h.passed = true;
+  let budget = dec(rules.grace.maxPerPeriod);
+  for (const x of results.filter((x) => x.taken && !x.s.missing && x.need !== null).sort((a, b) => a.need!.comparedTo(b.need!))) {
+    if (x.need!.lte(rules.grace.maxPerSubject) && x.need!.lte(budget)) {
+      budget = budget.minus(x.need!);
+      x.grace = x.need!;
+      x.passed = true;
+      for (const h of Object.values(x.heads)) h.passed = true;
     }
   }
 
-  return results.map(({ need: _n, ...s }) => {
-    const allAbsent = Object.values(s.heads).length > 0 && Object.values(s.heads).some((h) => h.absent);
-    const percent = pctOf(s.total + s.grace, s.max);
+  return results.map((x) => {
+    const percent = pctOf(x.total.plus(x.grace), x.max);
     let grade = failBand.grade;
     let points = failBand.points;
-    if (s.passed) {
-      const b = rules.gradeScale.bands.find((x) => percent >= x.min - 1e-9) ?? failBand;
+    if (x.passed) {
+      const b = bands.find((band) => percent.gte(band.min)) ?? failBand;
       grade = b.grade;
       points = b.points;
-    } else if (allAbsent) grade = absentGrade;
-    return { ...s, percent: round(percent), grade, points };
+    } else if (Object.values(x.heads).some((h) => h.absent)) grade = absentGrade;
+    return {
+      subjectId: x.s.subjectId, code: x.s.code, name: x.s.name, credits: x.s.credits, taken: x.taken, withheld: x.s.missing,
+      heads: Object.fromEntries(
+        Object.entries(x.heads).map(([k, h]) => [
+          k,
+          { obtained: h.obtained.toNumber(), outOf: h.outOf.toNumber(), percent: marks(h.percent).toNumber(), minimum: h.minimum, passed: h.passed, absent: h.absent },
+        ]),
+      ),
+      total: marks(x.total).toNumber(),
+      max: x.max.toNumber(),
+      grace: x.grace.toNumber(),
+      percent: marks(percent).toNumber(),
+      passed: x.passed,
+      grade,
+      points,
+    };
   });
 }
 
 export function gpa(rules: RulesV1, subjects: { credits: number; points: number; passed: boolean }[], decimals: number): number | null {
   const used = rules.gpa.includeFailedInSgpa ? subjects : subjects.filter((s) => s.passed);
   if (!used.length) return null;
-  const value =
-    rules.gpa.method === 'credit_weighted'
-      ? (() => {
-          const c = used.reduce((t, s) => t + s.credits, 0);
-          return c > 0 ? used.reduce((t, s) => t + s.points * s.credits, 0) / c : null;
-        })()
-      : used.reduce((t, s) => t + s.points, 0) / used.length;
-  return value === null ? null : roundTo(value, decimals, 'half_up');
+  let value: Dec;
+  if (rules.gpa.method === 'credit_weighted') {
+    const credits = sum(used.map((s) => dec(s.credits)));
+    if (credits.isZero()) return null;
+    value = sum(used.map((s) => dec(s.points).times(s.credits))).div(credits);
+  } else value = sum(used.map((s) => dec(s.points))).div(used.length);
+  return round(value, decimals, 'half_up').toNumber();
 }
 
 export interface PeriodOutcome {
@@ -223,7 +256,7 @@ export function periodOutcome(
   let cgpa: number | null;
   if (rules.gpa.cgpa === 'average_of_sgpa') {
     const all = [...earlier.map((e) => e.sgpa), sgpa].filter((x): x is number => x !== null);
-    cgpa = all.length ? roundTo(all.reduce((t, x) => t + x, 0) / all.length, rules.rounding.cgpaDecimals, 'half_up') : null;
+    cgpa = all.length ? round(sum(all.map((x) => dec(x))).div(all.length), rules.rounding.cgpaDecimals, 'half_up').toNumber() : null;
   } else {
     cgpa = gpa(rules, [...earlier.flatMap((e) => e.subjects).filter((s) => s.taken && !s.withheld), ...taken], rules.rounding.cgpaDecimals);
   }
@@ -236,8 +269,8 @@ export function periodOutcome(
     status,
     sgpa,
     cgpa,
-    creditsAttempted: taken.reduce((t, s) => t + s.credits, 0),
-    creditsEarned: taken.filter((s) => s.passed).reduce((t, s) => t + s.credits, 0),
+    creditsAttempted: sum(taken.map((s) => dec(s.credits))).toNumber(),
+    creditsEarned: sum(taken.filter((s) => s.passed).map((s) => dec(s.credits))).toNumber(),
     backlogs,
   };
 }

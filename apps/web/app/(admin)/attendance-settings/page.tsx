@@ -12,6 +12,8 @@ export default function AttendanceSettingsPage() {
   const [inst, setInst] = useState('');
   const [hours, setHours] = useState('');
   const [margin, setMargin] = useState('');
+  // The current settings must load before they can be changed, or the load would overwrite the change.
+  const [loaded, setLoaded] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -26,11 +28,13 @@ export default function AttendanceSettingsPage() {
   }, []);
   useEffect(() => {
     setNotice(null);
+    setLoaded('');
     if (!inst) return;
     get<{ markingWindowHours: number | null; warningMarginPercent: number | null }>(`/attendance-settings/${inst}`)
       .then((s) => {
         setHours(s.markingWindowHours === null ? '' : String(s.markingWindowHours));
         setMargin(s.warningMarginPercent === null ? '' : String(s.warningMarginPercent));
+        setLoaded(inst);
       })
       .catch((e) => setError(errorText(e)));
   }, [inst]);
@@ -76,13 +80,13 @@ export default function AttendanceSettingsPage() {
           )}
         </Field>
         <Field label="Marking window (hours after the lecture ends)" required hint="0 to 720. After this, changes need an approved correction request">
-          {(id) => <Input id={id} type="number" min={0} max={720} required value={hours} onChange={(e) => setHours(e.target.value)} disabled={!inst} />}
+          {(id) => <Input id={id} type="number" min={0} max={720} required value={hours} onChange={(e) => setHours(e.target.value)} disabled={loaded !== inst} />}
         </Field>
         <Field label="Alert margin (percentage points above the minimum)" required hint="Students below the regulation minimum plus this margin get a shortage alert">
-          {(id) => <Input id={id} type="number" min={0} max={50} step="any" required value={margin} onChange={(e) => setMargin(e.target.value)} disabled={!inst} />}
+          {(id) => <Input id={id} type="number" min={0} max={50} step="any" required value={margin} onChange={(e) => setMargin(e.target.value)} disabled={loaded !== inst} />}
         </Field>
         {can('att.settings.manage') ? (
-          <Button type="submit" busy={busy} disabled={!inst}>
+          <Button type="submit" busy={busy} disabled={loaded !== inst}>
             Save
           </Button>
         ) : null}

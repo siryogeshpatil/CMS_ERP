@@ -19,13 +19,15 @@ async function pickOption(select: ReturnType<Page['getByLabel']>, text: string) 
   await select.selectOption((await select.locator('option', { hasText: text }).getAttribute('value'))!);
 }
 
-async function chooseBatchYear(page: Page) {
-  // A choice made while the page is still loading its lists can be lost; choose again until it sticks.
+async function chooseBatchYear(page: Page, path: '/marks' | '/results') {
+  // Wait for the new page first: picking on the page being left would send its own address change after the navigation.
+  await expect(page).toHaveURL(new RegExp(`${path}(\\?|$)`));
+  // The choice is kept in the address, so a page that re-renders while loading keeps it.
   await expect(async () => {
-    await page.getByLabel('Batch').selectOption({ label: BATCH });
-    await expect(page.getByLabel('Academic year')).toBeEnabled({ timeout: 1000 });
+    await page.getByLabel('Batch').selectOption({ label: BATCH }, { timeout: 2000 });
+    await page.getByLabel('Academic year').selectOption({ label: '2026-27' }, { timeout: 2000 });
+    await expect(page).toHaveURL(new RegExp(`${path}\\?batchId=.+&academicYearId=.+`), { timeout: 2000 });
   }).toPass();
-  await page.getByLabel('Academic year').selectOption({ label: '2026-27' });
 }
 
 test('the admin sets up exam types, the approval chain and approved schemes for semester 1', async ({ page }) => {
@@ -47,6 +49,8 @@ test('the admin sets up exam types, the approval chain and approved schemes for 
   // This college has no separate reviewer: the teacher submits and the examination office approves.
   await nav(page).getByRole('link', { name: 'Exam settings', exact: true }).click();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await expect(page.getByLabel('Approval chain')).toBeEnabled();
+  await expect(page.getByLabel('Approval chain')).toHaveValue('true');
   await page.getByLabel('Approval chain').selectOption('false');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Saved.')).toBeVisible();
@@ -97,7 +101,7 @@ test('the admin sets up exam types, the approval chain and approved schemes for 
 test('the teacher enters and submits marks for the subjects they teach', async ({ page }) => {
   await signIn(page, faculty.email, faculty.password);
   await nav(page).getByRole('link', { name: 'Marks', exact: true }).click();
-  await chooseBatchYear(page);
+  await chooseBatchYear(page, '/marks');
 
   const marks: [string, string][] = [
     ['COM101 Unit test 1', '32'],
@@ -121,14 +125,14 @@ test('the teacher enters and submits marks for the subjects they teach', async (
     // The teacher who entered the marks cannot approve them.
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     await page.getByRole('link', { name: 'Marks', exact: true }).first().click();
-    await chooseBatchYear(page);
+    await chooseBatchYear(page, '/marks');
   }
 });
 
 test('the examination office approves the marks, computes and publishes the results', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Marks', exact: true }).click();
-  await chooseBatchYear(page);
+  await chooseBatchYear(page, '/marks');
   for (const exam of ['COM101 Unit test 1', 'COM101 End-semester theory', 'COM102 Unit test 1', 'COM102 End-semester theory']) {
     await page.getByRole('link', { name: `Open sheet for ${exam}` }).click();
     await page.getByRole('button', { name: 'Approve' }).click();
@@ -136,11 +140,11 @@ test('the examination office approves the marks, computes and publishes the resu
     await expect(page.getByText('Approved', { exact: true })).toBeVisible();
     await expect(page.getByRole('region', { name: 'History' })).toContainText('Faculty One');
     await page.getByRole('link', { name: 'Marks', exact: true }).first().click();
-    await chooseBatchYear(page);
+    await chooseBatchYear(page, '/marks');
   }
 
   await nav(page).getByRole('link', { name: 'Results', exact: true }).click();
-  await chooseBatchYear(page);
+  await chooseBatchYear(page, '/results');
   await page.getByLabel('Period (semester or year)').fill('1');
   await page.getByRole('button', { name: 'Compute results' }).click();
   await expect(page.getByRole('heading', { name: 'BCOM-2026 · Period 1 results' })).toBeVisible();
