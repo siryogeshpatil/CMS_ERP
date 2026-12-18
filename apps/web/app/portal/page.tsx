@@ -17,9 +17,16 @@ export default function PortalHome() {
   const todays = tt.data?.data.filter((s) => s.weekday === today) ?? [];
   const term = att.data?.terms.at(-1);
   const name = [e.firstName, e.middleName, e.lastName].filter(Boolean).join(' ');
+  const fb = useResource<{ data: { id: string; submittedAt: string | null; closesAt: string }[] }>(`/me/enrolments/${e.enrolmentId}/feedback`);
+  const toGive = fb.data?.data.filter((f) => !f.submittedAt && Date.parse(f.closesAt) > Date.now()).length ?? 0;
 
   return (
     <div className="space-y-4">
+      {toGive ? (
+        <Link href="/portal/feedback" className="block rounded-lg border border-brand bg-brand/5 p-4 text-sm font-medium text-brand">
+          Feedback to give: {toGive} form{toGive === 1 ? '' : 's'} open
+        </Link>
+      ) : null}
       <section aria-label="My details" className="rounded-lg border border-line bg-white p-4">
         <h1 className="text-lg font-semibold text-navy">{name}</h1>
         <p className="text-sm text-muted">
@@ -42,6 +49,11 @@ export default function PortalHome() {
           ))}
         </dl>
         <p className="mt-3 text-xs text-muted">If any of this is wrong, ask your college office to correct it.</p>
+        <p className="mt-2 text-sm">
+          <Link href="/portal/feedback" className="text-brand hover:underline">
+            My feedback
+          </Link>
+        </p>
       </section>
 
       <section aria-label="Today's classes" className="rounded-lg border border-line bg-white p-4">

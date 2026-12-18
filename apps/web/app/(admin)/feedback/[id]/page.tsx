@@ -1,0 +1,115 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useState } from 'react';
+import { errorText, useResource } from '@/components/academics';
+import { when } from '@/components/exams';
+import { type Instance, type Summary, SummaryView, WindowBadge } from '@/components/feedback';
+import { Alert, Button, PageHeader } from '@/components/ui';
+import { api } from '@/lib/api';
+import { useSession } from '@/lib/session';
+
+export default function FeedbackInstancePage() {
+  const { id } = useParams<{ id: string }>();
+  const { can } = useSession();
+  const r = useResource<Instance & { summary: Summary | null }>(`/feedback/instances/${id}`);
+  const [pooled, setPooled] = useState(false);
+  const x = r.data;
+  const pool = useResource<Summary & { instances: number }>(
+    pooled && x ? `/feedback/report?formId=${x.formId}${x.subjectId ? `&subjectId=${x.subjectId}` : ''}${x.facultyUserId ? `&facultyUserId=${x.facultyUserId}` : ''}` : null,
+  );
+  const [error, setError] = useState<string | null>(null);
+  if (r.error) return <Alert>{errorText(r.error)}</Alert>;
+  if (!x) return <p className="text-sm text-muted">Loading…</p>;
+  const open = Date.now() < Date.parse(x.closesAt);
+  const closeNow = async () => {
+    setError(null);
+    try {
+      await api('PATCH', `/feedback/instances/${id}`, { body: { closesAt: new Date().toISOString() }, ifMatch: x.version });
+      r.reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  return (
+    <div>
+      <p className="mb-2 text-sm">
+        <Link href="/feedback" className="text-brand hover:underline">
+          Feedback
+        </Link>
+      </p>
+      <PageHeader
+        title={x.title}
+        description={`${x.formName} (version ${x.versionNo}) · ${x.batchCode}${x.divisionCode ? ` · ${x.divisionCode}` : ''}${x.subjectCode ? ` · ${x.subjectCode} ${x.subjectName}` : ''}${x.facultyName ? ` · ${x.facultyName}` : ''}`}
+        actions={
+          open && can('fbk.form.manage') ? (
+            <Button variant="secondary" onClick={closeNow}>
+              Close now
+            </Button>
+          ) : null
+        }
+      />
+      {error ? (
+        <div className="mb-4">
+          <Alert>{error}</Alert>
+        </div>
+      ) : null}
+      <section aria-label="Details" className="mb-6 flex flex-wrap gap-6 rounded-lg border border-line bg-white p-4 text-sm">
+        <div>
+          <p className="text-muted">Status</p>
+          <WindowBadge i={x} />
+        </div>
+        <div>
+          <p className="text-muted">Open</p>
+          <p>
+            {when(x.opensAt)} to {when(x.closesAt)}
+          </p>
+        </div>
+        <div>
+          <p className="text-muted">Answered</p>
+          <p className="tabular-nums">
+            {x.received} of {x.eligible}
+          </p>
+        </div>
+        <div>
+          <p className="text-muted">Privacy</p>
+          <p>{x.confidential ? 'Confidential' : 'Not confidential'}</p>
+        </div>
+      </section>
+      <section aria-label="Results" className="mb-6">
+        <h2 className="mb-2 text-lg font-semibold">Results</h2>
+        {x.summary ? <SummaryView s={x.summary} /> : <p className="text-sm text-muted">You can see how many have answered, but not the results.</p>}
+      </section>
+      {x.canReport && x.lectureId ? (
+        <section aria-label="All lectures" className="mb-6">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">
+              All lectures{x.subjectCode ? ` of ${x.subjectCode}` : ''}
+              {x.facultyName ? ` by ${x.facultyName}` : ''}
+            </h2>
+            {!pooled ? (
+              <Button variant="secondary" onClick={() => setPooled(true)}>
+                Show combined results
+              </Button>
+            ) : null}
+          </div>
+          {pooled ? (
+            pool.error ? (
+              <Alert>{errorText(pool.error)}</Alert>
+            ) : !pool.data ? (
+              <p className="text-sm text-muted">Loading…</p>
+            ) : (
+              <>
+                <p className="mb-2 text-sm text-muted">
+                  {pool.data.instances} lecture{pool.data.instances === 1 ? '' : 's'} combined. Lectures with too few answers on their own count here.
+                </p>
+                <SummaryView s={pool.data} />
+              </>
+            )
+          ) : null}
+        </section>
+      ) : null}
+    </div>
+  );
+}

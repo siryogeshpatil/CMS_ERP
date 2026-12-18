@@ -32,6 +32,8 @@ import { AssignmentsService } from './asg/assignments.service';
 import { FileStore } from './files/file-store';
 import { QuestionsController } from './qbk/questions.controller';
 import { QuestionsService } from './qbk/questions.service';
+import { FeedbackController, MyFeedbackController } from './fbk/feedback.controller';
+import { FeedbackService } from './fbk/feedback.service';
 import { MyOnlineExamsController, OnlineExamsController } from './onl/online-exams.controller';
 import { OnlineExamsService } from './onl/online-exams.service';
 import { RateLimiter } from './auth/rate-limit';
@@ -102,6 +104,8 @@ export class AppModule {
         QuestionsController,
         OnlineExamsController,
         MyOnlineExamsController,
+        FeedbackController,
+        MyFeedbackController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
@@ -125,6 +129,7 @@ export class AppModule {
         FileStore,
         QuestionsService,
         OnlineExamsService,
+        FeedbackService,
       ],
     };
   }

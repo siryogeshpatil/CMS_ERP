@@ -29,6 +29,7 @@ export default defineConfig({
     { name: 'portal', testMatch: 'portal.spec.ts', dependencies: ['exams'] },
     { name: 'assignments', testMatch: 'assignments.spec.ts', dependencies: ['portal'] },
     { name: 'online-exams', testMatch: 'online-exams.spec.ts', dependencies: ['assignments'] },
+    { name: 'feedback', testMatch: 'feedback.spec.ts', dependencies: ['online-exams'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
