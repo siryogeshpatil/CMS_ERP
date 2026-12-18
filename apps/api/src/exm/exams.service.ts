@@ -89,21 +89,27 @@ export class ExamsService {
       if (!access.hasInInstitution('exm.config.manage', groupId, institutionId) && !access.hasInInstitution('exm.scheme.view', groupId, institutionId)) {
         throw forbidden('Missing permission exm.scheme.view for this scope');
       }
-      const { rows } = await tx.query('select review_required as "reviewRequired" from exm.settings where institution_id = $1', [institutionId]);
-      return { institutionId, reviewRequired: rows[0]?.reviewRequired ?? true };
+      const { rows } = await tx.query(
+        'select review_required as "reviewRequired", question_approval_required as "questionApprovalRequired" from exm.settings where institution_id = $1',
+        [institutionId],
+      );
+      return { institutionId, reviewRequired: rows[0]?.reviewRequired ?? true, questionApprovalRequired: rows[0]?.questionApprovalRequired ?? true };
     });
   }
 
-  putSettings(access: AccessContext, institutionId: string, reviewRequired: boolean) {
+  putSettings(access: AccessContext, institutionId: string, input: { reviewRequired: boolean; questionApprovalRequired?: boolean }) {
     return this.db.tx(access, async (tx) => {
       const groupId = await this.groupOf(tx, institutionId);
       access.assert('exm.config.manage', { groupId, institutionId });
-      await tx.query(
-        `insert into exm.settings (group_id, institution_id, review_required, created_by, updated_by) values ($1, $2, $3, $4, $4)
-         on conflict (institution_id) do update set review_required = excluded.review_required`,
-        [groupId, institutionId, reviewRequired, access.user.id],
+      const { rows } = await tx.query(
+        `insert into exm.settings (group_id, institution_id, review_required, question_approval_required, created_by, updated_by)
+         values ($1, $2, $3, coalesce($5, true), $4, $4)
+         on conflict (institution_id) do update set review_required = excluded.review_required,
+           question_approval_required = coalesce($5, exm.settings.question_approval_required)
+         returning review_required as "reviewRequired", question_approval_required as "questionApprovalRequired"`,
+        [groupId, institutionId, input.reviewRequired, access.user.id, input.questionApprovalRequired ?? null],
       );
-      return { institutionId, reviewRequired };
+      return { institutionId, ...rows[0] };
     });
   }
 

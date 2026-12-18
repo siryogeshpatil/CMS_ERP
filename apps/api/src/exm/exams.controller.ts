@@ -45,7 +45,7 @@ export class ExamsController {
 
   @Put('exam-settings/:institutionId') @RequirePermission('exm.config.manage')
   putSettings(@Access() a: AccessContext, @Param('institutionId') id: string, @Body() b: unknown) {
-    return this.s.putSettings(a, parseId(id), parse(S.settingsPut, b).reviewRequired);
+    return this.s.putSettings(a, parseId(id), parse(S.settingsPut, b));
   }
 
   @Get('assessment-schemes') @RequirePermission('exm.scheme.view')

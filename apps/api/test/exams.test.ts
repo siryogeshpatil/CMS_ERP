@@ -178,7 +178,7 @@ describe('exam setup', () => {
   });
 
   it('requires review by default, and lets the institution turn it off', async () => {
-    expect((await hod.get(`/exam-settings/${w.institutions.a}`)).body).toEqual({ institutionId: w.institutions.a, reviewRequired: true });
+    expect((await hod.get(`/exam-settings/${w.institutions.a}`)).body).toEqual({ institutionId: w.institutions.a, reviewRequired: true, questionApprovalRequired: true });
     expect((await hod.put(`/exam-settings/${w.institutions.a}`, { reviewRequired: false })).status).toBe(403);
     expect((await instB.put(`/exam-settings/${w.institutions.a}`, { reviewRequired: false })).status).toBe(404);
     expect((await instA.post('/exam-types', { groupId: w.groups.g1, code: 'X3', name: 'Exam X3', head: 'internal' })).status).toBe(403);

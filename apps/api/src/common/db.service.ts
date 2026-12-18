@@ -83,6 +83,7 @@ export function mapPgError(err: unknown): unknown {
   const e = err as Error & { code: string; constraint?: string; detail?: string };
   switch (e.code) {
     case '23505':
+      if (e.constraint === 'questions_no_duplicates') return conflict('The same question (subject, type and wording) is already in the bank');
       return conflict(`A record with the same ${describeConstraint(e.constraint)} already exists`);
     case '23P01':
       return conflict('This overlaps an existing record for the same period');
