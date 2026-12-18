@@ -30,6 +30,14 @@ export interface Target {
   departmentId?: string | null;
 }
 
+export interface PermissionScope {
+  all: boolean;
+  groupIds: string[];
+  institutionIds: string[];
+  campusIds: string[];
+  departmentIds: string[];
+}
+
 export interface UserSummary {
   id: string;
   email: string;
@@ -85,9 +93,45 @@ export class AccessContext {
     return this.assignments.some((a) => a.permissions.has(permission) && covers(a, target));
   }
 
+  /**
+   * True if the user holds `permission` at any scope inside `groupId` (or platform-wide).
+   * Only for reading group-owned masters, such as regulations, that every unit of a group uses.
+   */
+  hasInGroup(permission: string, groupId: string): boolean {
+    return this.assignments.some(
+      (a) => a.permissions.has(permission) && (a.scopeType === 'platform' || a.groupId === groupId),
+    );
+  }
+
+  assertInGroup(permission: string, groupId: string): void {
+    if (!this.hasInGroup(permission, groupId)) throw forbidden(`Missing permission ${permission} for this group`);
+    this.assertMfa(permission);
+  }
+
+  /**
+   * Where the user holds `permission`, for filtering lists of records that sit below the
+   * institution level (such as students) more tightly than row-level security does.
+   */
+  scopeOf(permission: string): PermissionScope {
+    const held = this.assignments.filter((a) => a.permissions.has(permission));
+    const ids = (t: ScopeType, key: 'groupId' | 'institutionId' | 'scopeId') =>
+      unique(held.filter((a) => a.scopeType === t).map((a) => a[key]).filter(isString));
+    return {
+      all: held.some((a) => a.scopeType === 'platform'),
+      groupIds: ids('group', 'groupId'),
+      institutionIds: ids('institution', 'institutionId'),
+      campusIds: ids('campus', 'scopeId'),
+      departmentIds: ids('department', 'scopeId'),
+    };
+  }
+
   /** Throws 403 unless allowed; also enforces MFA step-up for sensitive permissions. */
   assert(permission: string, target?: Target): void {
     if (!this.has(permission, target)) throw forbidden(`Missing permission ${permission} for this scope`);
+    this.assertMfa(permission);
+  }
+
+  private assertMfa(permission: string): void {
     if (this.mfaPermissions.has(permission) && !this.mfaVerified) {
       throw new Problem(
         403,

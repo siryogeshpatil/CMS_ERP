@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { OUTBOX } from '../playwright.config';
+import { writeFileSync } from 'node:fs';
+import { MFA_FILE, OUTBOX } from '../playwright.config';
 import { E2E, linkFromOutbox, signIn, totp } from './fixtures';
 
 // One story, in order: the platform admin secures the account, builds masters,
@@ -34,6 +35,7 @@ test('the admin turns on two-step verification', async ({ page }) => {
   await page.getByLabel('Code from the app').fill(totp(mfaSecret));
   await page.getByRole('button', { name: 'Turn on' }).click();
   await expect(page.getByText('Two-step verification is on').first()).toBeVisible();
+  writeFileSync(MFA_FILE, mfaSecret, { mode: 0o600 });
 });
 
 test('the admin signs in again with a code and creates a campus', async ({ page }) => {

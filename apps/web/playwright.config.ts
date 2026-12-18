@@ -8,6 +8,8 @@ import { E2E } from './e2e/fixtures';
 const API_PORT = 4200;
 const WEB_PORT = 3200;
 export const OUTBOX = path.join(os.tmpdir(), 'ucmaqs-e2e-outbox');
+/** The admin's TOTP secret, handed from the admin story to the stories that run after it. */
+export const MFA_FILE = path.join(os.tmpdir(), 'ucmaqs-e2e-mfa.txt');
 const db = (role: string) => `postgres://ucmaqs_${role}:ucmaqs_${role}_dev@localhost:5432/ucmaqs_e2e`;
 
 export default defineConfig({
@@ -17,6 +19,11 @@ export default defineConfig({
   retries: 0,
   timeout: 60_000,
   reporter: [['list']],
+  projects: [
+    { name: 'admin', testMatch: 'admin.spec.ts' },
+    { name: 'academics', testMatch: 'academics.spec.ts', dependencies: ['admin'] },
+    { name: 'students', testMatch: 'students.spec.ts', dependencies: ['academics'] },
+  ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
     channel: process.env.PW_CHANNEL ?? 'chrome',
@@ -34,6 +41,8 @@ export default defineConfig({
         PORT: String(API_PORT),
         WEB_BASE_URL: `http://localhost:${WEB_PORT}`,
         MAIL_OUTBOX_DIR: OUTBOX,
+        // The stories sign in far more often than a person would; keep the limiter on but roomier.
+        AUTH_RATE_LIMIT_PER_MINUTE: '60',
         PGSUPER_URL: process.env.PGSUPER_URL ?? 'postgres://postgres@localhost:5432/postgres',
         SEED_ADMIN_EMAIL: E2E.admin.email,
         SEED_ADMIN_PASSWORD: E2E.admin.password,
