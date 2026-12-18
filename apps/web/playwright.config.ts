@@ -32,6 +32,7 @@ export default defineConfig({
     { name: 'feedback', testMatch: 'feedback.spec.ts', dependencies: ['online-exams'] },
     { name: 'notifications', testMatch: 'notifications.spec.ts', dependencies: ['feedback'] },
     { name: 'grievances', testMatch: 'grievances.spec.ts', dependencies: ['notifications'] },
+    { name: 'fees', testMatch: 'fees.spec.ts', dependencies: ['grievances'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

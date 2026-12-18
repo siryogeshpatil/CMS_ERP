@@ -78,6 +78,17 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Finance',
+    items: [
+      { href: '/fee-invoices', label: 'Invoices', permission: 'fin.invoice.view' },
+      { href: '/fee-approvals', label: 'Fee approvals', permission: ['fin.concession.approve', 'fin.refund.approve'] },
+      { href: '/fee-report', label: 'Fee report', permission: 'fin.report.view' },
+      { href: '/fee-structures', label: 'Fee structures', permission: ['fin.config.manage', 'fin.invoice.view'] },
+      { href: '/fee-schemes', label: 'Scholarships and discounts', permission: ['fin.config.manage', 'fin.invoice.view'] },
+      { href: '/fee-heads', label: 'Fee heads', permission: 'fin.config.manage' },
+    ],
+  },
+  {
     title: 'Communication',
     items: [
       { href: '/announcements', label: 'Announcements', permission: 'ntf.announcement.manage' },

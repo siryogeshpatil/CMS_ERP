@@ -24,7 +24,7 @@ test('the admin sets up a category, a batch and a division', async ({ page }) =>
 
   await nav(page).getByRole('link', { name: 'Programmes', exact: true }).click();
   await page.getByRole('link', { name: 'Versions' }).first().click();
-  await page.getByRole('link', { name: 'Structure' }).first().click();
+  await page.getByRole('main').getByRole('link', { name: 'Structure', exact: true }).first().click();
   const batches = page.getByRole('region', { name: 'Batches' });
   await batches.getByRole('button', { name: 'New batch' }).click();
   d = page.getByRole('dialog');
