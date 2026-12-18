@@ -5,7 +5,7 @@ import { APP_CONFIG, type AppConfig } from '../common/config';
 
 export interface OutgoingMessage {
   to: string;
-  template: 'password_reset' | 'account_invite' | 'application_received' | 'attendance_shortage';
+  template: 'password_reset' | 'account_invite' | 'application_received' | 'attendance_shortage' | 'result_published';
   data: Record<string, string>;
 }
 
@@ -23,6 +23,7 @@ const SUBJECTS: Record<OutgoingMessage['template'], string> = {
   account_invite: 'You have been invited to UCMAQS',
   application_received: 'Your admission application was received',
   attendance_shortage: 'Attendance below the required level',
+  result_published: 'Your result has been published',
 };
 
 /** Renders the plain-text body. Links point at the web app's password page. */
@@ -33,6 +34,15 @@ export function renderMessage(m: OutgoingMessage, webBaseUrl: string): { subject
     return {
       subject: SUBJECTS[m.template],
       body: `Your application ${m.data.applicationNo} was received.\n\nFollow its progress here (keep this link private):\n${status}\n`,
+    };
+  }
+  if (m.template === 'result_published') {
+    const revised = m.data.revision !== '1';
+    return {
+      subject: revised ? 'Your result has been revised' : SUBJECTS[m.template],
+      body:
+        `${m.data.name}: the ${revised ? `revised result (revision ${m.data.revision})` : 'result'} for period ${m.data.period} of ${m.data.batch} ` +
+        `is published. Status: ${m.data.status}. SGPA: ${m.data.sgpa}.\n\nSign in or contact the college to see the details.\n`,
     };
   }
   if (m.template === 'attendance_shortage') {
