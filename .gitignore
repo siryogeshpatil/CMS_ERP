@@ -9,3 +9,4 @@ apps/web/playwright-report
 *.tsbuildinfo
 local-mail
 apps/web/AGENTS.md
+local-files

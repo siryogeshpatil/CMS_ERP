@@ -27,6 +27,9 @@ import { ExamsController, ExamTypesController } from './exm/exams.controller';
 import { ExamsService } from './exm/exams.service';
 import { PortalAccessController, PortalController } from './portal/portal.controller';
 import { PortalService } from './portal/portal.service';
+import { AssignmentsController, MyAssignmentsController } from './asg/assignments.controller';
+import { AssignmentsService } from './asg/assignments.service';
+import { FileStore } from './files/file-store';
 import { RateLimiter } from './auth/rate-limit';
 import { SessionGuard } from './auth/session.guard';
 import { APP_CONFIG, type AppConfig } from './common/config';
@@ -90,6 +93,8 @@ export class AppModule {
         ExamsController,
         PortalAccessController,
         PortalController,
+        AssignmentsController,
+        MyAssignmentsController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
@@ -109,6 +114,8 @@ export class AppModule {
         AttendanceService,
         ExamsService,
         PortalService,
+        AssignmentsService,
+        FileStore,
       ],
     };
   }

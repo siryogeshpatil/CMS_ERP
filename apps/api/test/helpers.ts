@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
 import type { INestApplication } from '@nestjs/common';
 import pg from 'pg';
 import request from 'supertest';
@@ -13,6 +15,7 @@ process.env.NODE_ENV = 'test';
 
 export const PASSWORD = 'Correct-Horse-Battery-9';
 const KEY = randomBytes(32).toString('base64');
+export const FILES_DIR = path.join(os.tmpdir(), `ucmaqs-files-${process.pid}`);
 
 export const ownerUrl = () => urlFor('ucmaqs_owner', 'ucmaqs_owner_dev', TEST_DB);
 export const appUrl = () => urlFor('ucmaqs_app', 'ucmaqs_app_dev', TEST_DB);
@@ -23,6 +26,7 @@ export function testConfig(overrides: Partial<Record<string, string>> = {}): App
     FIELD_ENCRYPTION_KEY: KEY,
     COOKIE_SECURE: 'false',
     AUTH_RATE_LIMIT_PER_MINUTE: '1000',
+    FILE_STORAGE_DIR: FILES_DIR,
     ...overrides,
   });
 }
