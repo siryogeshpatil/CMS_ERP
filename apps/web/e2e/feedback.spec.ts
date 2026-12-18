@@ -1,0 +1,105 @@
+import { readFileSync } from 'node:fs';
+import { expect, type Page, test } from '@playwright/test';
+import { MFA_FILE } from '../playwright.config';
+import { E2E, signIn } from './fixtures';
+
+// Runs after the online exam stories: Faculty One teaches COM101 to BCOM-2026, where Rohan
+// Deshmukh is the one admitted student and uses the portal.
+test.describe.configure({ mode: 'serial' });
+
+const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
+const asAdmin = (page: Page) => signIn(page, E2E.admin.email, E2E.admin.password, readFileSync(MFA_FILE, 'utf8').trim());
+const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026!' };
+const rohan = { email: 'rohan.deshmukh@student.test', password: 'Rohan-studies-2026!' };
+const COLLEGE = 'Demo Arts and Commerce College';
+const TITLE = 'COM101 end of term';
+const COMMENT = 'More solved examples before the unit test, please.';
+
+async function pickOption(select: ReturnType<Page['getByLabel']>, text: string) {
+  await expect(select.locator('option', { hasText: text })).toHaveCount(1);
+  await select.selectOption((await select.locator('option', { hasText: text }).getAttribute('value'))!);
+}
+
+test('the admin builds an end-of-term form, previews, publishes and sends it to a class', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Feedback forms', exact: true }).click();
+  await page.getByRole('button', { name: 'New form' }).click();
+  const d = page.getByRole('dialog');
+  await d.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await d.getByLabel('Code').fill('END');
+  await d.getByLabel('Name').fill('End of term feedback');
+  await d.getByLabel('Kind').selectOption('subject');
+  await d.getByLabel('Fewest answers before results show').fill('1');
+  await d.getByLabel('And at least this % of the class').fill('0');
+  await d.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('heading', { name: 'End of term feedback' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add question' }).click();
+  const q1 = page.getByRole('group', { name: 'Question 1' });
+  await q1.getByRole('textbox', { name: 'Question 1 text' }).fill('The subject was taught well');
+  await page.getByRole('button', { name: 'Add question' }).click();
+  const q2 = page.getByRole('group', { name: 'Question 2' });
+  await q2.getByRole('textbox', { name: 'Question 2 text' }).fill('What should change?');
+  await q2.getByLabel('Type').selectOption('long');
+  await q2.getByLabel('Required').uncheck();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await expect(page.getByRole('radio', { name: 'Excellent' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to editing' }).click();
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await expect(page.getByText('Version 1 is published.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Change the form' })).toBeVisible();
+
+  await nav(page).getByRole('link', { name: 'Feedback', exact: true }).click();
+  await page.getByRole('button', { name: 'Send a form' }).click();
+  const s = page.getByRole('dialog');
+  await pickOption(s.getByLabel('Form'), 'End of term feedback');
+  await pickOption(s.getByLabel('Class'), 'BCOM-2026');
+  await pickOption(s.getByLabel('About'), 'COM101 · Faculty One');
+  await s.getByLabel('Title').fill(TITLE);
+  await s.getByRole('button', { name: 'Send' }).click();
+  await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Details' })).toContainText('0 of 1');
+  await expect(page.getByRole('region', { name: 'Results' })).toContainText('0 of 1 students have answered');
+});
+
+test('the student gives feedback once, in confidence, from a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto('/login');
+  await page.getByLabel('Email').fill(rohan.email);
+  await page.getByLabel('Password').fill(rohan.password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('link', { name: 'Feedback to give: 1 form open' }).click();
+  await page.getByRole('region', { name: 'To give' }).getByRole('link', { name: new RegExp(TITLE) }).click();
+  await expect(page.getByText('Your teachers cannot see who answered')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Answer 1 more required question' })).toBeDisabled();
+  await page.getByRole('radio', { name: 'Excellent' }).check();
+  await page.getByRole('textbox', { name: 'What should change?' }).fill(COMMENT);
+  await page.getByRole('button', { name: 'Send feedback' }).click();
+  await expect(page.getByRole('region', { name: 'Receipt' })).toContainText('Thank you');
+  await page.getByRole('link', { name: 'Feedback', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Given and closed' })).toContainText('Given');
+});
+
+test('the admin approves the comment without seeing who wrote it', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Feedback comments', exact: true }).click();
+  const c = page.getByRole('listitem', { name: COMMENT });
+  await expect(c).toContainText(TITLE);
+  await expect(c).not.toContainText('Rohan');
+  await c.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.getByRole('listitem', { name: COMMENT })).toHaveCount(0);
+});
+
+test('the teacher sees the results of their own feedback', async ({ page }) => {
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'Feedback', exact: true }).click();
+  await page.getByRole('link', { name: TITLE }).click();
+  const results = page.getByRole('region', { name: 'Results' });
+  await expect(results).toContainText('1 of 1 students answered (100%)');
+  await expect(results.getByRole('listitem', { name: 'The subject was taught well' })).toContainText('Average 5');
+  await expect(results.getByRole('region', { name: 'Comments' })).toContainText(COMMENT);
+  await expect(page.getByRole('button', { name: 'Close now' })).toHaveCount(0);
+});

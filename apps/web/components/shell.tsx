@@ -77,6 +77,15 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Feedback',
+    items: [
+      { href: '/feedback', label: 'Feedback', permission: ['fbk.form.view', 'fbk.form.manage', 'fbk.report.view', 'fbk.report.own'] },
+      { href: '/feedback-forms', label: 'Feedback forms', permission: ['fbk.form.view', 'fbk.form.manage'] },
+      { href: '/feedback-comments', label: 'Feedback comments', permission: 'fbk.comment.moderate' },
+      { href: '/feedback-settings', label: 'Feedback settings', permission: 'fbk.form.manage' },
+    ],
+  },
+  {
     title: 'Access',
     items: [
       { href: '/users', label: 'Users', permission: 'iam.user.view' },
