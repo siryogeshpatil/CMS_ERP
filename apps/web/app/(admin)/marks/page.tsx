@@ -2,9 +2,9 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
-import { BatchYearPicker, type ClassValue, SheetBadge } from '@/components/exams';
+import { BatchYearPicker, SheetBadge, useClassFromUrl } from '@/components/exams';
 import { Alert, Button, EmptyState, PageHeader } from '@/components/ui';
 import { post } from '@/lib/api';
 
@@ -24,8 +24,16 @@ interface ClassComponent {
 }
 
 export default function MarksPage() {
+  return (
+    <Suspense>
+      <Marks />
+    </Suspense>
+  );
+}
+
+function Marks() {
   const router = useRouter();
-  const [cls, setCls] = useState<ClassValue>({ batchId: '', academicYearId: '' });
+  const [cls, setCls] = useClassFromUrl();
   const ready = cls.batchId && cls.academicYearId;
   const list = useResource<{ data: ClassComponent[] }>(ready ? `/mark-sheets?batchId=${cls.batchId}&academicYearId=${cls.academicYearId}` : null);
   const [error, setError] = useState<string | null>(null);

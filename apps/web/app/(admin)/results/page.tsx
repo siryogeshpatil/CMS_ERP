@@ -2,9 +2,9 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
-import { BatchYearPicker, type ClassValue, RunBadge, when } from '@/components/exams';
+import { BatchYearPicker, RunBadge, useClassFromUrl, when } from '@/components/exams';
 import { Alert, Button, EmptyState, Field, Input, PageHeader } from '@/components/ui';
 import { type Page, post } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -20,9 +20,17 @@ interface Run {
 }
 
 export default function ResultsPage() {
+  return (
+    <Suspense>
+      <Results />
+    </Suspense>
+  );
+}
+
+function Results() {
   const { can } = useSession();
   const router = useRouter();
-  const [cls, setCls] = useState<ClassValue>({ batchId: '', academicYearId: '' });
+  const [cls, setCls] = useClassFromUrl();
   const [period, setPeriod] = useState('1');
   const runs = useResource<Page<Run>>(cls.batchId ? `/result-runs?batchId=${cls.batchId}&limit=100` : null);
   const [busy, setBusy] = useState(false);
