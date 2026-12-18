@@ -20,6 +20,11 @@ const schema = z.object({
   // Development only: when set, outgoing emails are also written here as text files,
   // so invite and reset links can be opened on a local machine without an email server.
   MAIL_OUTBOX_DIR: z.string().optional(),
+  // Where uploaded files are kept (a directory on this server). Required in production; point it at
+  // durable, backed-up storage.
+  FILE_STORAGE_DIR: z.string().min(1).default('local-files'),
+  // The largest upload the server reads at all; each assignment sets its own lower limit.
+  UPLOAD_MAX_MB: z.coerce.number().int().min(1).max(200).default(50),
   ENABLE_API_DOCS: z
     .enum(['true', 'false'])
     .default('false')
@@ -36,6 +41,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   if (parsed.data.MAIL_OUTBOX_DIR && env.NODE_ENV === 'production') {
     throw new Error('Invalid configuration: MAIL_OUTBOX_DIR is for development and cannot be used with NODE_ENV=production');
+  }
+  if (env.NODE_ENV === 'production' && !env.FILE_STORAGE_DIR) {
+    throw new Error('Invalid configuration: FILE_STORAGE_DIR must be set in production');
   }
   return parsed.data;
 }

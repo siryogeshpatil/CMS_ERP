@@ -33,6 +33,7 @@ export const useEnrolment = () => useContext(EnrolmentContext);
 const tabs = [
   { href: '/portal', label: 'Home' },
   { href: '/portal/timetable', label: 'Timetable' },
+  { href: '/portal/assignments', label: 'Assignments' },
   { href: '/portal/attendance', label: 'Attendance' },
   { href: '/portal/results', label: 'Results' },
 ];
@@ -120,7 +121,7 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
 
 function TabLinks({ pathname, className }: { pathname: string; className?: string }) {
   return (
-    <ul className={cn('grid grid-cols-4', className)}>
+    <ul className={cn('grid grid-cols-5', className)}>
       {tabs.map((t) => {
         const active = t.href === '/portal' ? pathname === '/portal' : pathname.startsWith(t.href);
         return (
@@ -129,7 +130,7 @@ function TabLinks({ pathname, className }: { pathname: string; className?: strin
               href={t.href}
               aria-current={active ? 'page' : undefined}
               className={cn(
-                'block border-b-2 px-2 py-3 text-center text-sm',
+                'block border-b-2 px-1 py-3 text-center text-xs sm:text-sm',
                 active ? 'border-brand font-semibold text-brand' : 'border-transparent text-muted hover:text-ink',
               )}
             >
