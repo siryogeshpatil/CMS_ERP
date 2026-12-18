@@ -97,7 +97,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const needsMfa = !me.user.mfaEnabled && me.permissions.some((p) => p.endsWith('.manage') || p === 'org.group.create');
   const router = useRouter();
   // Someone who is only a student goes straight to the portal.
-  const studentOnly = isStudentOnly(me.permissions);
+  const studentOnly = isStudentOnly(me);
   useEffect(() => {
     if (studentOnly && pathname !== '/account') router.replace('/portal');
   }, [studentOnly, pathname, router]);
@@ -181,6 +181,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Permissions a student holds; anyone with only these has no staff work to do. */
-const STUDENT_PERMISSIONS = new Set(['portal.self.view', 'org.institution.view']);
-export const isStudentOnly = (permissions: string[]) => permissions.includes('portal.self.view') && permissions.every((p) => STUDENT_PERMISSIONS.has(p));
+/** Someone whose only roles are their own student portal access (the 'self' scope) has no staff work to do. */
+export const isStudentOnly = (me: { permissions: string[]; assignments: { scopeType: string }[] }) =>
+  me.permissions.includes('portal.self.view') && me.assignments.every((a) => a.scopeType === 'self');

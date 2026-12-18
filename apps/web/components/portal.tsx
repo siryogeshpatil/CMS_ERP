@@ -7,6 +7,7 @@ import { cn } from '@/lib/cn';
 import { errorText, useResource } from './academics';
 import { Alert, Badge, Select } from './ui';
 import { useSession } from '@/lib/session';
+import { isStudentOnly } from './shell';
 
 export interface MyEnrolment {
   enrolmentId: string;
@@ -61,7 +62,7 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
             <p className="truncate text-xs text-white/70">{me.user.displayName}</p>
           </div>
           <div className="flex shrink-0 items-center gap-3 text-sm">
-            {me.permissions.some((p) => p !== 'portal.self.view' && p !== 'org.institution.view') ? (
+            {!isStudentOnly(me) ? (
               <Link href="/" className="underline">
                 Staff workspace
               </Link>
