@@ -25,6 +25,8 @@ import { AttendanceController, StatusCodesController } from './att/attendance.co
 import { AttendanceService } from './att/attendance.service';
 import { ExamsController, ExamTypesController } from './exm/exams.controller';
 import { ExamsService } from './exm/exams.service';
+import { PortalAccessController, PortalController } from './portal/portal.controller';
+import { PortalService } from './portal/portal.service';
 import { RateLimiter } from './auth/rate-limit';
 import { SessionGuard } from './auth/session.guard';
 import { APP_CONFIG, type AppConfig } from './common/config';
@@ -86,6 +88,8 @@ export class AppModule {
         AttendanceController,
         ExamTypesController,
         ExamsController,
+        PortalAccessController,
+        PortalController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
@@ -104,6 +108,7 @@ export class AppModule {
         TimetableService,
         AttendanceService,
         ExamsService,
+        PortalService,
       ],
     };
   }
