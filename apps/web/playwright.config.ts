@@ -27,6 +27,7 @@ export default defineConfig({
     { name: 'attendance', testMatch: 'attendance.spec.ts', dependencies: ['admissions'] },
     { name: 'exams', testMatch: 'exams.spec.ts', dependencies: ['attendance'] },
     { name: 'portal', testMatch: 'portal.spec.ts', dependencies: ['exams'] },
+    { name: 'assignments', testMatch: 'assignments.spec.ts', dependencies: ['portal'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
@@ -45,6 +46,7 @@ export default defineConfig({
         PORT: String(API_PORT),
         WEB_BASE_URL: `http://localhost:${WEB_PORT}`,
         MAIL_OUTBOX_DIR: OUTBOX,
+        FILE_STORAGE_DIR: path.join(os.tmpdir(), 'ucmaqs-e2e-files'),
         // The stories sign in far more often than a person would; keep the limiter on but roomier.
         AUTH_RATE_LIMIT_PER_MINUTE: '60',
         PGSUPER_URL: process.env.PGSUPER_URL ?? 'postgres://postgres@localhost:5432/postgres',
