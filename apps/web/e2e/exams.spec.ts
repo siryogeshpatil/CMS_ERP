@@ -20,12 +20,12 @@ async function pickOption(select: ReturnType<Page['getByLabel']>, text: string) 
 }
 
 async function chooseBatchYear(page: Page) {
-  // A choice made while the page is still loading its lists can be lost; choose again until it sticks.
+  // The choice is kept in the address, so a page that re-renders while loading keeps it.
   await expect(async () => {
-    await page.getByLabel('Batch').selectOption({ label: BATCH });
-    await expect(page.getByLabel('Academic year')).toBeEnabled({ timeout: 1000 });
+    await page.getByLabel('Batch').selectOption({ label: BATCH }, { timeout: 2000 });
+    await page.getByLabel('Academic year').selectOption({ label: '2026-27' }, { timeout: 2000 });
+    await expect(page).toHaveURL(/batchId=.+&academicYearId=.+/, { timeout: 2000 });
   }).toPass();
-  await page.getByLabel('Academic year').selectOption({ label: '2026-27' });
 }
 
 test('the admin sets up exam types, the approval chain and approved schemes for semester 1', async ({ page }) => {

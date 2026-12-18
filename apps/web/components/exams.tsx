@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
 import { get, type Page } from '@/lib/api';
 import { Badge, Field, Select } from './ui';
 
@@ -69,9 +70,32 @@ export function useBatchesAndYears() {
   return { batches, years };
 }
 
-export interface ClassValue {
+export type ClassValue = {
   batchId: string;
   academicYearId: string;
+};
+
+/**
+ * The chosen batch and year, kept in the address (?batchId=…&academicYearId=…) so the choice
+ * survives a reload, the back button and a re-render of the page. Use inside <Suspense>.
+ */
+export function useClassFromUrl(extra: string[] = []): [ClassValue & Record<string, string>, (v: Partial<ClassValue> & Record<string, string>) => void] {
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const value = Object.fromEntries(['batchId', 'academicYearId', ...extra].map((k) => [k, params.get(k) ?? ''])) as ClassValue & Record<string, string>;
+  const set = useCallback(
+    (v: Partial<ClassValue> & Record<string, string>) => {
+      const q = new URLSearchParams(params.toString());
+      for (const [k, x] of Object.entries(v)) {
+        if (x) q.set(k, x);
+        else q.delete(k);
+      }
+      router.replace(`${pathname}${q.size ? `?${q}` : ''}`, { scroll: false });
+    },
+    [params, router, pathname],
+  );
+  return [value, set];
 }
 
 /** Batch, then an academic year of the same institution. */
