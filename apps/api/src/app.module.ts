@@ -23,6 +23,8 @@ import { LecturesController, RoomsController, TimetableController } from './tt/t
 import { TimetableService } from './tt/timetable.service';
 import { AttendanceController, StatusCodesController } from './att/attendance.controller';
 import { AttendanceService } from './att/attendance.service';
+import { ExamsController, ExamTypesController } from './exm/exams.controller';
+import { ExamsService } from './exm/exams.service';
 import { RateLimiter } from './auth/rate-limit';
 import { SessionGuard } from './auth/session.guard';
 import { APP_CONFIG, type AppConfig } from './common/config';
@@ -82,6 +84,8 @@ export class AppModule {
         LecturesController,
         StatusCodesController,
         AttendanceController,
+        ExamTypesController,
+        ExamsController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
@@ -99,6 +103,7 @@ export class AppModule {
         AdmissionsService,
         TimetableService,
         AttendanceService,
+        ExamsService,
       ],
     };
   }

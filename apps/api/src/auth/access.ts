@@ -103,6 +103,18 @@ export class AccessContext {
     );
   }
 
+  /**
+   * True if the user holds `permission` at any scope inside the institution (or above it).
+   * Only for reading institution-wide settings that department staff also work under.
+   */
+  hasInInstitution(permission: string, groupId: string, institutionId: string): boolean {
+    return this.assignments.some(
+      (a) =>
+        a.permissions.has(permission) &&
+        (a.scopeType === 'platform' || (a.scopeType === 'group' && a.groupId === groupId) || a.institutionId === institutionId),
+    );
+  }
+
   assertInGroup(permission: string, groupId: string): void {
     if (!this.hasInGroup(permission, groupId)) throw forbidden(`Missing permission ${permission} for this group`);
     this.assertMfa(permission);
