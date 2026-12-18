@@ -38,6 +38,11 @@ import { NotificationsService } from './ntf/notifications.service';
 import { FeedbackService } from './fbk/feedback.service';
 import { GrievanceCategoriesController, GrievancesController, MyGrievancesController } from './grv/grievances.controller';
 import { GrievancesService } from './grv/grievances.service';
+import {
+  FeeConcessionsController, FeeHeadsController, FeeInvoicesController, FeePaymentsController, FeeRefundsController, FeeSchemesController,
+  FeesReportController, FeeStructuresController, MyFeesController,
+} from './fin/fees.controller';
+import { FeesService } from './fin/fees.service';
 import { MyOnlineExamsController, OnlineExamsController } from './onl/online-exams.controller';
 import { OnlineExamsService } from './onl/online-exams.service';
 import { RateLimiter } from './auth/rate-limit';
@@ -114,6 +119,15 @@ export class AppModule {
         GrievanceCategoriesController,
         GrievancesController,
         MyGrievancesController,
+        FeeHeadsController,
+        FeeSchemesController,
+        FeeStructuresController,
+        FeeInvoicesController,
+        FeePaymentsController,
+        FeeConcessionsController,
+        FeeRefundsController,
+        FeesReportController,
+        MyFeesController,
         AnnouncementsController,
       ],
       providers: [
@@ -141,6 +155,7 @@ export class AppModule {
         FeedbackService,
         NotificationsService,
         GrievancesService,
+        FeesService,
       ],
     };
   }
