@@ -1,0 +1,192 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { createContext, useContext, useEffect, useState } from 'react';
+import { cn } from '@/lib/cn';
+import { errorText, useResource } from './academics';
+import { Alert, Badge, Select } from './ui';
+import { useSession } from '@/lib/session';
+
+export interface MyEnrolment {
+  enrolmentId: string;
+  institutionName: string;
+  enrolmentNo: string;
+  status: string;
+  admittedOn: string;
+  programmeLabel: string;
+  periodCount: number;
+  batchCode: string;
+  divisionCode: string | null;
+  firstName: string;
+  middleName: string | null;
+  lastName: string | null;
+  email: string | null;
+  mobile: string | null;
+  dateOfBirth: string;
+}
+
+const EnrolmentContext = createContext<MyEnrolment | null>(null);
+export const useEnrolment = () => useContext(EnrolmentContext);
+
+const tabs = [
+  { href: '/portal', label: 'Home' },
+  { href: '/portal/timetable', label: 'Timetable' },
+  { href: '/portal/attendance', label: 'Attendance' },
+  { href: '/portal/results', label: 'Results' },
+];
+
+/** Phone-first frame for the student portal: a header, the enrolment choice and tabs at the bottom. */
+export function PortalShell({ children }: { children: React.ReactNode }) {
+  const { me, can, signOut } = useSession();
+  const pathname = usePathname();
+  const allowed = can('portal.self.view');
+  const list = useResource<{ data: MyEnrolment[] }>(allowed ? '/me/enrolments' : null);
+  const [chosen, setChosen] = useState('');
+  const data = list.data?.data;
+  useEffect(() => {
+    if (data?.length && !data.some((e) => e.enrolmentId === chosen)) setChosen(data[0].enrolmentId);
+  }, [data, chosen]);
+  const enrolment = data?.find((e) => e.enrolmentId === chosen) ?? null;
+
+  return (
+    <div className="flex min-h-screen flex-col bg-surface">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:bg-white focus:p-2">
+        Skip to content
+      </a>
+      <header className="bg-navy px-4 py-3 text-white">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">UCMAQS · Student portal</p>
+            <p className="truncate text-xs text-white/70">{me.user.displayName}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-3 text-sm">
+            {me.permissions.some((p) => p !== 'portal.self.view' && p !== 'org.institution.view') ? (
+              <Link href="/" className="underline">
+                Staff workspace
+              </Link>
+            ) : (
+              <Link href="/account" className="underline">
+                Account
+              </Link>
+            )}
+            <button className="font-medium underline" onClick={() => void signOut()}>
+              Sign out
+            </button>
+          </div>
+        </div>
+      </header>
+      <nav aria-label="Portal" className="sticky top-0 z-10 hidden border-b border-line bg-white md:block">
+        <TabLinks pathname={pathname} className="mx-auto max-w-3xl px-4" />
+      </nav>
+      <main id="main" className="mx-auto w-full max-w-3xl flex-1 p-4 pb-24 md:pb-8">
+        {!allowed ? (
+          <Alert>
+            Your account has no student portal access. <Link href="/" className="underline">Go to the staff workspace</Link>.
+          </Alert>
+        ) : list.error ? (
+          <Alert>{errorText(list.error)}</Alert>
+        ) : !data ? (
+          <p className="text-sm text-muted">Loading…</p>
+        ) : !data.length ? (
+          <Alert tone="info">No enrolment is linked to your account yet. Please contact your college office.</Alert>
+        ) : (
+          <>
+            {data.length > 1 ? (
+              <div className="mb-4">
+                <label className="mb-1 block text-sm font-medium" htmlFor="enrolment">
+                  Enrolment
+                </label>
+                <Select id="enrolment" value={chosen} onChange={(e) => setChosen(e.target.value)}>
+                  {data.map((e) => (
+                    <option key={e.enrolmentId} value={e.enrolmentId}>
+                      {e.programmeLabel} · {e.enrolmentNo} · {e.institutionName}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            ) : null}
+            <EnrolmentContext.Provider value={enrolment}>{enrolment ? children : null}</EnrolmentContext.Provider>
+          </>
+        )}
+      </main>
+      <nav aria-label="Portal sections" className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-white md:hidden">
+        <TabLinks pathname={pathname} className="px-2" />
+      </nav>
+    </div>
+  );
+}
+
+function TabLinks({ pathname, className }: { pathname: string; className?: string }) {
+  return (
+    <ul className={cn('grid grid-cols-4', className)}>
+      {tabs.map((t) => {
+        const active = t.href === '/portal' ? pathname === '/portal' : pathname.startsWith(t.href);
+        return (
+          <li key={t.href}>
+            <Link
+              href={t.href}
+              aria-current={active ? 'page' : undefined}
+              className={cn(
+                'block border-b-2 px-2 py-3 text-center text-sm',
+                active ? 'border-brand font-semibold text-brand' : 'border-transparent text-muted hover:text-ink',
+              )}
+            >
+              {t.label}
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export const standingLabel: Record<string, [string, 'good' | 'warn' | 'bad']> = {
+  eligible: ['Eligible', 'good'],
+  needs_condonation: ['Needs condonation', 'warn'],
+  not_eligible: ['Below the minimum', 'bad'],
+};
+export function Standing({ value }: { value: string | null }) {
+  if (!value) return <Badge>No lectures yet</Badge>;
+  const [label, tone] = standingLabel[value] ?? [value, 'neutral' as const];
+  return <Badge tone={tone}>{label}</Badge>;
+}
+
+export const weekdays = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+/** ISO weekday (1 = Monday) of today on this device. */
+export const todayWeekday = () => {
+  const d = new Date().getDay();
+  return d === 0 ? 7 : d;
+};
+
+export interface Slot {
+  termLabel: string;
+  weekday: number;
+  startTime: string;
+  endTime: string;
+  subjectCode: string;
+  subjectName: string;
+  kind: string;
+  facultyName: string;
+  roomCode: string | null;
+}
+export const kindLabel: Record<string, string> = { lecture: 'Lecture', tutorial: 'Tutorial', practical: 'Practical' };
+
+export function SlotRow({ s }: { s: Slot }) {
+  return (
+    <li className="flex gap-3 py-3">
+      <div className="w-24 shrink-0 text-sm font-medium tabular-nums">
+        {s.startTime}–{s.endTime}
+      </div>
+      <div className="min-w-0 text-sm">
+        <p className="font-medium">
+          {s.subjectCode} · {s.subjectName}
+        </p>
+        <p className="text-muted">
+          {kindLabel[s.kind] ?? s.kind} · {s.facultyName}
+          {s.roomCode ? ` · Room ${s.roomCode}` : ''}
+        </p>
+      </div>
+    </li>
+  );
+}

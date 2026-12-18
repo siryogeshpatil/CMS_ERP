@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { useSession } from '@/lib/session';
 import { Alert } from './ui';
@@ -81,7 +81,13 @@ const sections: { title: string; items: NavItem[] }[] = [
       { href: '/audit', label: 'Audit log', permission: 'ops.audit.view' },
     ],
   },
-  { title: 'Me', items: [{ href: '/account', label: 'Account security' }] },
+  {
+    title: 'Me',
+    items: [
+      { href: '/portal', label: 'My student portal', permission: 'portal.self.view' },
+      { href: '/account', label: 'Account security' },
+    ],
+  },
 ];
 
 export function Shell({ children }: { children: React.ReactNode }) {
@@ -89,6 +95,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const needsMfa = !me.user.mfaEnabled && me.permissions.some((p) => p.endsWith('.manage') || p === 'org.group.create');
+  const router = useRouter();
+  // Someone who is only a student goes straight to the portal.
+  const studentOnly = isStudentOnly(me.permissions);
+  useEffect(() => {
+    if (studentOnly && pathname !== '/account') router.replace('/portal');
+  }, [studentOnly, pathname, router]);
+  if (studentOnly && pathname !== '/account') return null;
 
   return (
     <div className="flex min-h-screen">
@@ -167,3 +180,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     </div>
   );
 }
+
+/** Permissions a student holds; anyone with only these has no staff work to do. */
+const STUDENT_PERMISSIONS = new Set(['portal.self.view', 'org.institution.view']);
+export const isStudentOnly = (permissions: string[]) => permissions.includes('portal.self.view') && permissions.every((p) => STUDENT_PERMISSIONS.has(p));
