@@ -407,7 +407,8 @@ begin
     from qbk.questions q where q.id = aq.question_id and aq.attempt_id = p_attempt;
   update onl.attempts set status = 'submitted', auto_submitted = p_auto,
          submitted_at = case when p_auto then least(now(), deadline_at) else now() end,
-         is_late = not p_auto and now() > deadline_at
+         -- Late: an answer was saved in the grace period after the deadline.
+         is_late = exists (select 1 from onl.attempt_questions aq where aq.attempt_id = p_attempt and aq.saved_at > a.deadline_at)
    where id = p_attempt;
   perform onl.total(p_attempt);
   insert into onl.events (group_id, institution_id, attempt_id, kind, ip, session_id)
@@ -856,8 +857,8 @@ begin
   end if;
   perform set_config('app.ip', coalesce(p_ip, ''), true);
   perform set_config('app.session_id', coalesce(p_session::text, ''), true);
-  -- After the deadline and grace the attempt is submitted automatically instead.
-  perform onl.finish(a.id, now() > a.deadline_at + make_interval(mins => e.late_grace_minutes) or e.status = 'closed');
+  -- After the deadline (the student's screen submits when the timer runs out) it counts as automatic.
+  perform onl.finish(a.id, now() > a.deadline_at or e.status = 'closed');
 end $$;
 
 revoke execute on all functions in schema portal from public;

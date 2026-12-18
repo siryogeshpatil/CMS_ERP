@@ -11,6 +11,7 @@ export default function ExamSettingsPage() {
   const [institutions, setInstitutions] = useState<{ id: string; name: string }[]>([]);
   const [inst, setInst] = useState('');
   const [review, setReview] = useState('true');
+  const [qApproval, setQApproval] = useState('true');
   // The current setting must load before it can be changed, or the load would overwrite the change.
   const [loaded, setLoaded] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,9 +30,10 @@ export default function ExamSettingsPage() {
     setNotice(null);
     setLoaded('');
     if (!inst) return;
-    get<{ reviewRequired: boolean }>(`/exam-settings/${inst}`)
+    get<{ reviewRequired: boolean; questionApprovalRequired: boolean }>(`/exam-settings/${inst}`)
       .then((s) => {
         setReview(String(s.reviewRequired));
+        setQApproval(String(s.questionApprovalRequired));
         setLoaded(inst);
       })
       .catch((e) => setError(errorText(e)));
@@ -43,7 +45,7 @@ export default function ExamSettingsPage() {
     setError(null);
     setNotice(null);
     try {
-      await api('PUT', `/exam-settings/${inst}`, { body: { reviewRequired: review === 'true' } });
+      await api('PUT', `/exam-settings/${inst}`, { body: { reviewRequired: review === 'true', questionApprovalRequired: qApproval === 'true' } });
       setNotice('Saved.');
     } catch (err) {
       setError(errorText(err));
@@ -56,7 +58,7 @@ export default function ExamSettingsPage() {
     <div>
       <PageHeader
         title="Exam settings"
-        description="How marks are approved. Whoever enters marks can never approve them; with review on, a second person (usually the head of department) checks them first."
+        description="How marks and question-bank questions are approved. Whoever enters marks can never approve them; with review on, a second person (usually the head of department) checks them first."
       />
       <form onSubmit={save} className="max-w-xl space-y-4 rounded-lg border border-line bg-white p-6">
         {error ? (
@@ -82,6 +84,14 @@ export default function ExamSettingsPage() {
             <Select id={id} value={review} onChange={(e) => setReview(e.target.value)} disabled={!inst || loaded !== inst || !can('exm.config.manage')}>
               <option value="true">Teacher submits, reviewer checks, examination office approves</option>
               <option value="false">Teacher submits, examination office approves</option>
+            </Select>
+          )}
+        </Field>
+        <Field label="New questions in the question bank" required>
+          {(id) => (
+            <Select id={id} value={qApproval} onChange={(e) => setQApproval(e.target.value)} disabled={!inst || loaded !== inst || !can('exm.config.manage')}>
+              <option value="true">Need approval (head of department or examination office) before use in exams</option>
+              <option value="false">Can be used as soon as they are written</option>
             </Select>
           )}
         </Field>

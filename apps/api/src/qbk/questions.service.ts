@@ -135,6 +135,32 @@ export class QuestionsService {
     });
   }
 
+  /** What a question of this subject can point to: syllabus units and topics, and course outcomes. */
+  formOptions(access: AccessContext, subjectId: string) {
+    return this.db.tx(access, async (tx) => {
+      const subject = await this.subject(tx, subjectId);
+      if (!this.canView(access, subject) && !(await this.canManage(tx, access, subject))) throw notFound('Subject');
+      const units = (
+        await tx.query(
+          `select u.id, u.seq_no as "seqNo", u.title,
+                  coalesce((select json_agg(json_build_object('id', t.id, 'seqNo', t.seq_no, 'title', t.title) order by t.seq_no)
+                              from acad.topics t where t.unit_id = u.id), '[]') as topics
+             from acad.syllabus_units u where u.subject_id = $1 order by u.seq_no`,
+          [subjectId],
+        )
+      ).rows;
+      const outcomes = (
+        await tx.query(
+          `select o.id, o.code, o.statement, pr.code || ' ' || v.version_label as "programmeLabel"
+             from acad.course_outcomes o join acad.programme_versions v on v.id = o.programme_version_id join acad.programmes pr on pr.id = v.programme_id
+            where o.subject_id = $1 order by pr.code, v.version_label, o.code`,
+          [subjectId],
+        )
+      ).rows;
+      return { units, outcomes, canManage: await this.canManage(tx, access, subject) };
+    });
+  }
+
   // ------------------------------------------------------------ helpers
 
   private async insert(tx: Tx, access: AccessContext, v: S.QuestionCreate & { groupId: string; institutionId: string; rootId?: string; versionNo?: number; supersedesId?: string }) {

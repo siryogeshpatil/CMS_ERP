@@ -20,6 +20,11 @@ export class QuestionsController {
     return this.s.list(a, { ...parse(S.questionListQuery, q), ...parsePage(q) });
   }
 
+  @Get('subjects/:subjectId') @RequirePermission(...VIEW)
+  formOptions(@Access() a: AccessContext, @Param('subjectId') id: string) {
+    return this.s.formOptions(a, parseId(id));
+  }
+
   @Get(':id') @RequirePermission(...VIEW)
   async get(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
     return withEtag(res, await this.s.get(a, parseId(id)));

@@ -265,11 +265,18 @@ describe('taking the exam', () => {
     ids.a2 = (await students.s2.post(`/me/enrolments/${ids.s2}/online-exams/${ids.exam}/attempts`)).body.attemptId;
     await students.s2.put(`/me/enrolments/${ids.s2}/attempts/${ids.a2}/answers`, { answers: [{ questionId: qid.mcq, response: 'A' }] });
     await owner((c) => c.query(`update onl.attempts set deadline_at = now() - interval '1 minute' where id = $1`, [ids.a2]));
+    // Within the grace period a save still goes through, and marks the attempt late.
+    const grace = (await owner((c) => c.query(`select late_grace_minutes as g from onl.exams where id = $1`, [ids.exam]))).rows[0].g;
+    await owner((c) => c.query(`update onl.exams set late_grace_minutes = 5 where id = $1`, [ids.exam]));
+    const inGrace = await students.s2.put(`/me/enrolments/${ids.s2}/attempts/${ids.a2}/answers`, { answers: [{ questionId: qid.mcq, response: 'A', markedForReview: true }] });
+    expect(inGrace.status).toBe(200);
+    expect(inGrace.body.closed).toBe(false);
+    await owner((c) => c.query(`update onl.exams set late_grace_minutes = $2 where id = $1`, [ids.exam, grace]));
     const late = await students.s2.put(`/me/enrolments/${ids.s2}/attempts/${ids.a2}/answers`, { answers: [{ questionId: qid.mcq, response: 'B' }] });
     expect(late.status).toBe(409);
     expect(late.body.detail).toMatch(/time for this attempt is over/);
     const a = await students.s2.get(`/me/enrolments/${ids.s2}/attempts/${ids.a2}`);
-    expect(a.body).toMatchObject({ status: 'submitted', autoSubmitted: true });
+    expect(a.body).toMatchObject({ status: 'submitted', autoSubmitted: true, isLate: true });
     expect(a.body.questions.find((q: { id: string }) => q.id === qid.mcq).response).toBe('A');
   });
 });
