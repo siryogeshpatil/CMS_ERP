@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { useSession } from '@/lib/session';
+import { Bell } from './notifications';
 import { Alert } from './ui';
 
 interface NavItem {
@@ -77,6 +78,10 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Communication',
+    items: [{ href: '/announcements', label: 'Announcements', permission: 'ntf.announcement.manage' }],
+  },
+  {
     title: 'Feedback',
     items: [
       { href: '/feedback', label: 'Feedback', permission: ['fbk.form.view', 'fbk.form.manage', 'fbk.report.view', 'fbk.report.own'] },
@@ -97,6 +102,7 @@ const sections: { title: string; items: NavItem[] }[] = [
     title: 'Me',
     items: [
       { href: '/portal', label: 'My student portal', permission: 'portal.self.view' },
+      { href: '/notifications', label: 'Notifications' },
       { href: '/account', label: 'Account security' },
     ],
   },
@@ -166,6 +172,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             Menu
           </button>
           <div className="ml-auto flex items-center gap-4 text-sm">
+            <Bell href="/notifications" className="text-ink" />
             <span className="text-muted">
               {me.user.displayName} <span className="hidden sm:inline">· {me.user.email}</span>
             </span>

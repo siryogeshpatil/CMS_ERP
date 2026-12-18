@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { errorText, useResource } from './academics';
+import { Bell } from './notifications';
 import { Alert, Badge, Select } from './ui';
 import { useSession } from '@/lib/session';
 import { isStudentOnly } from './shell';
@@ -64,6 +65,7 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
             <p className="truncate text-xs text-white/70">{me.user.displayName}</p>
           </div>
           <div className="flex shrink-0 items-center gap-3 text-sm">
+            <Bell href="/portal/notifications" />
             {!isStudentOnly(me) ? (
               <Link href="/" className="underline">
                 Staff workspace
