@@ -5,7 +5,7 @@ import { APP_CONFIG, type AppConfig } from '../common/config';
 
 export interface OutgoingMessage {
   to: string;
-  template: 'password_reset' | 'account_invite';
+  template: 'password_reset' | 'account_invite' | 'application_received';
   data: Record<string, string>;
 }
 
@@ -21,11 +21,19 @@ export abstract class Mailer {
 const SUBJECTS: Record<OutgoingMessage['template'], string> = {
   password_reset: 'Reset your UCMAQS password',
   account_invite: 'You have been invited to UCMAQS',
+  application_received: 'Your admission application was received',
 };
 
 /** Renders the plain-text body. Links point at the web app's password page. */
 export function renderMessage(m: OutgoingMessage, webBaseUrl: string): { subject: string; body: string } {
   const link = `${webBaseUrl.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(m.data.token ?? '')}`;
+  if (m.template === 'application_received') {
+    const status = `${webBaseUrl.replace(/\/$/, '')}/apply/status?no=${encodeURIComponent(m.data.applicationNo ?? '')}&token=${encodeURIComponent(m.data.token ?? '')}`;
+    return {
+      subject: SUBJECTS[m.template],
+      body: `Your application ${m.data.applicationNo} was received.\n\nFollow its progress here (keep this link private):\n${status}\n`,
+    };
+  }
   const body =
     m.template === 'account_invite'
       ? `An account has been created for you.\n\nSet your password within 72 hours:\n${link}\n`
