@@ -1,16 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
-import { verhoeffDigit } from '../../api/src/stu/identity';
 import { MFA_FILE } from '../playwright.config';
-import { E2E, signIn } from './fixtures';
+import { E2E, signIn, testAadhaar } from './fixtures';
 
 // Runs after the academics stories, which published BCOM version 2026 at the demo college.
 test.describe.configure({ mode: 'serial' });
 
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const asAdmin = (page: Page) => signIn(page, E2E.admin.email, E2E.admin.password, readFileSync(MFA_FILE, 'utf8').trim());
-const base = '98765432101';
-const AADHAAR = base + verhoeffDigit(base);
+const AADHAAR = testAadhaar('98765432101');
 const COLLEGE = 'Demo Arts and Commerce College';
 
 test('the admin sets up a category, a batch and a division', async ({ page }) => {
