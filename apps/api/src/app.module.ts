@@ -48,6 +48,11 @@ import {
   LibraryReservationsController, LibraryTitlesController, MyLibraryController, StaffLibraryController,
 } from './library/library.controller';
 import { LibraryService } from './library/library.service';
+import {
+  MyPlacementsController, PlacementApplicationsController, PlacementDrivesController, PlacementEmployersController, PlacementInternshipsController,
+  PlacementOffersController, PlacementsController,
+} from './placements/placements.controller';
+import { PlacementsService } from './placements/placements.service';
 import { MyOnlineExamsController, OnlineExamsController } from './onl/online-exams.controller';
 import { OnlineExamsService } from './onl/online-exams.service';
 import { RateLimiter } from './auth/rate-limit';
@@ -142,6 +147,13 @@ export class AppModule {
         LibraryFinesController,
         MyLibraryController,
         StaffLibraryController,
+        PlacementsController,
+        PlacementEmployersController,
+        PlacementDrivesController,
+        PlacementApplicationsController,
+        PlacementOffersController,
+        PlacementInternshipsController,
+        MyPlacementsController,
         AnnouncementsController,
       ],
       providers: [
@@ -171,6 +183,7 @@ export class AppModule {
         GrievancesService,
         FeesService,
         LibraryService,
+        PlacementsService,
       ],
     };
   }

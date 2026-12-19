@@ -34,6 +34,7 @@ export default defineConfig({
     { name: 'grievances', testMatch: 'grievances.spec.ts', dependencies: ['notifications'] },
     { name: 'fees', testMatch: 'fees.spec.ts', dependencies: ['grievances'] },
     { name: 'library', testMatch: 'library.spec.ts', dependencies: ['fees'] },
+    { name: 'placements', testMatch: 'placements.spec.ts', dependencies: ['library'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

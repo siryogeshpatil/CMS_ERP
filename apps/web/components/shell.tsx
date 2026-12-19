@@ -100,6 +100,16 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Placements',
+    items: [
+      { href: '/placement-drives', label: 'Drives', permission: ['plc.drive.view', 'plc.drive.manage', 'plc.selection.manage'] },
+      { href: '/placement-employers', label: 'Employers', permission: ['plc.drive.view', 'plc.drive.manage', 'plc.selection.manage'] },
+      { href: '/placement-internships', label: 'Internships', permission: ['plc.drive.view', 'plc.drive.manage', 'plc.selection.manage'] },
+      { href: '/placement-report', label: 'Placement report', permission: 'plc.report.view' },
+      { href: '/placement-settings', label: 'Placement settings', permission: 'plc.drive.manage' },
+    ],
+  },
+  {
     title: 'Communication',
     items: [
       { href: '/announcements', label: 'Announcements', permission: 'ntf.announcement.manage' },
