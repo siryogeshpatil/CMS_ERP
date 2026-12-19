@@ -175,6 +175,14 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Privacy',
+    items: [
+      { href: '/privacy-requests', label: 'Privacy requests', permission: ['prv.request.handle', 'prv.record.view'] },
+      { href: '/privacy-breaches', label: 'Data breaches', permission: ['prv.breach.manage', 'prv.record.view'] },
+      { href: '/privacy-settings', label: 'Privacy contact', permission: ['prv.request.handle', 'prv.record.view'] },
+    ],
+  },
+  {
     title: 'Feedback',
     items: [
       { href: '/feedback', label: 'Feedback', permission: ['fbk.form.view', 'fbk.form.manage', 'fbk.report.view', 'fbk.report.own'] },

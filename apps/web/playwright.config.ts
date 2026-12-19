@@ -44,6 +44,7 @@ export default defineConfig({
     { name: 'notify-channels', testMatch: 'notify-channels.spec.ts', dependencies: ['reports'] },
     { name: 'workflows', testMatch: 'workflows.spec.ts', dependencies: ['notify-channels'] },
     { name: 'imports', testMatch: 'imports.spec.ts', dependencies: ['workflows'] },
+    { name: 'privacy', testMatch: 'privacy.spec.ts', dependencies: ['imports'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

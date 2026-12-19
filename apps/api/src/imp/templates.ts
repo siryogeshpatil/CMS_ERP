@@ -578,6 +578,11 @@ export const STUDENTS: TemplateDef = {
       const givenByText = str(r['Consent Given By']).toLowerCase();
       const givenBy = givenByText === 'self' || givenByText === 'guardian' ? givenByText : null;
       if (!givenBy) err('Consent Given By', 'Self or Guardian');
+      else if (givenBy === 'self' && dob) {
+        const today = new Date().toISOString().slice(0, 10);
+        const adult = `${Number(dob.slice(0, 4)) + 18}${dob.slice(4)}`;
+        if (adult > today) err('Consent Given By', 'Under 18: consent must come from a guardian (DPDP Act)');
+      }
       const guardianName = str(r['Guardian Name']);
       const student = ST.studentCreate.omit({ institutionId: true, aadhaar: true }).safeParse({
         firstName: str(r['First Name']),
