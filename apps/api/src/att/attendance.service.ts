@@ -26,6 +26,17 @@ type Row = { id: string; version: number; [k: string]: unknown };
 type ListQuery = { limit: number; cursor?: string };
 const LIVE = ['admitted', 'active'];
 
+/** One checked row of the attendance import (AT-v1). */
+export interface ImportedMark {
+  lectureId: string;
+  enrolmentId: string;
+  statusCodeId: string;
+  /** How the lecture takes marks, as checked: on the register, completing it, or as a correction request. */
+  mode: 'mark' | 'complete' | 'correction';
+  reason: string | null;
+  topicCovered: string | null;
+}
+
 const tallyOf = (r: { conducted: number; present: number; excused: number }): Tally => ({
   conducted: Number(r.conducted), present: Number(r.present), excused: Number(r.excused),
 });
@@ -159,6 +170,13 @@ export class AttendanceService {
    */
   mark(access: AccessContext, lectureId: string, input: S.MarkAttendance) {
     return this.db.tx(access, async (tx) => {
+      await this.markIn(tx, access, lectureId, input);
+      return this.registerIn(tx, access, lectureId);
+    });
+  }
+
+  private async markIn(tx: Tx, access: AccessContext, lectureId: string, input: S.MarkAttendance) {
+    {
       const l = await this.tt.lectureView(tx, lectureId);
       this.tt.assertTeaches(access, l);
       if (l.status === 'cancelled') throw conflict('The lecture was cancelled');
@@ -194,8 +212,7 @@ export class AttendanceService {
           [lectureId, input.topicCovered ?? null, input.topicId ?? null, input.topicId !== undefined],
         );
       }
-      return this.registerIn(tx, access, lectureId);
-    });
+    }
   }
 
   // ------------------------------------------------------------ corrections (ATT-02)
@@ -244,7 +261,11 @@ export class AttendanceService {
   }
 
   requestCorrection(access: AccessContext, input: S.CorrectionCreate) {
-    return this.db.tx(access, async (tx) => {
+    return this.db.tx(access, (tx) => this.requestCorrectionIn(tx, access, input));
+  }
+
+  private async requestCorrectionIn(tx: Tx, access: AccessContext, input: S.CorrectionCreate) {
+    {
       const l = await this.tt.lectureView(tx, input.lectureId);
       const t = targetOf(l);
       if (!access.has('att.mark.any', t)) {
@@ -285,7 +306,7 @@ export class AttendanceService {
         },
         access.user.id,
       );
-    });
+    }
   }
 
   decideCorrection(access: AccessContext, id: string, version: number, decision: 'approve' | 'reject', note?: string) {
@@ -423,6 +444,102 @@ export class AttendanceService {
         terms: [...terms.values()].map((x) => ({ ...x, percent: percent(x.total, rules), status: classify(percent(x.total, rules), rules) })),
         cumulative: { ...cumulative, percent: cp, status: classify(cp, rules) },
       };
+    });
+  }
+
+  // ------------------------------------------------------------ Excel back-entry (AT-v1)
+
+  /**
+   * One batch's lectures that the caller can mark and that have started, with how each would take
+   * marks now: on the register while its window is open, or as correction requests after it.
+   */
+  async importContext(tx: Tx, access: AccessContext, batchId: string) {
+    const b = (
+      await tx.query(
+        `select b.id, b.code, b.name, b.group_id as "groupId", b.institution_id as "institutionId", p.department_id as "departmentId"
+           from acad.batches b join acad.programme_versions v on v.id = b.programme_version_id join acad.programmes p on p.id = v.programme_id
+          where b.id = $1`,
+        [batchId],
+      )
+    ).rows[0];
+    if (!b) throw notFound('Batch');
+    const target = targetOf(b);
+    if (!access.has('att.mark.any', target) && !access.has('att.mark.own', target)) throw forbidden('You cannot mark attendance for this batch');
+    const lectures = (
+      await tx.query(
+        `select l.id, l.lecture_no::text as "lectureNo", l.lecture_date::text as "lectureDate", to_char(l.start_time, 'HH24:MI') as "startTime",
+                l.division_id as "divisionId", d.code as "divisionCode", s.code::text as "subjectCode", l.status::text as status, l.faculty_user_id as "facultyUserId",
+                l.group_id as "groupId", l.institution_id as "institutionId", $2::uuid as "departmentId",
+                (st.marking_window_hours is not null
+                   and tt.local_ts(l.institution_id, l.lecture_date, l.end_time) + make_interval(hours => st.marking_window_hours) >= now()) as "windowOpen"
+           from tt.lectures l join acad.subjects s on s.id = l.subject_id left join acad.divisions d on d.id = l.division_id
+           left join att.settings st on st.institution_id = l.institution_id
+          where l.batch_id = $1 and l.status <> 'cancelled' and tt.local_ts(l.institution_id, l.lecture_date, l.start_time) <= now()
+          order by l.lecture_date desc, l.start_time desc`,
+        [batchId, b.departmentId],
+      )
+    ).rows.filter((l) => this.canMark(access, l)) as {
+      id: string; lectureNo: string; lectureDate: string; startTime: string; divisionId: string | null; divisionCode: string | null; subjectCode: string; status: string; windowOpen: boolean;
+    }[];
+    const roster = (
+      await tx.query(`select id, enrolment_no as "enrolmentNo", division_id as "divisionId", status = any($2::stu.enrolment_status[]) as live from stu.enrolments where batch_id = $1`, [
+        batchId,
+        LIVE,
+      ])
+    ).rows as { id: string; enrolmentNo: string; divisionId: string | null; live: boolean }[];
+    const ids = lectures.map((l) => l.id);
+    const marks = (await tx.query('select lecture_id || $2 || enrolment_id as k, status_code_id as s from att.marks where lecture_id = any($1::uuid[])', [ids, '|'])).rows;
+    const pending = (
+      await tx.query(`select lecture_id || $2 || enrolment_id as k from att.corrections where lecture_id = any($1::uuid[]) and status = 'pending'`, [ids, '|'])
+    ).rows.map((r) => r.k as string);
+    const codes = (await tx.query(`select id, code::text as code, label from att.status_codes where group_id = $1 and status = 'active' order by sort_order, code`, [b.groupId]))
+      .rows as { id: string; code: string; label: string }[];
+    return {
+      target: target as { groupId: string; institutionId: string; departmentId?: string | null },
+      batch: { code: String(b.code), name: String(b.name) },
+      lectures,
+      roster,
+      marks: new Map(marks.map((m) => [m.k as string, m.s as string])),
+      pending: new Set(pending),
+      codes,
+      canRequest: access.has('att.mark.any', target) || access.has('att.correction.request', target),
+    };
+  }
+
+  /**
+   * Writes checked rows in one transaction, lecture by lecture: marks on the register (completing a
+   * lecture with its topic when it was still scheduled) or correction requests once the window has closed.
+   */
+  importMarks(access: AccessContext, batchId: string, rows: ImportedMark[], after: (tx: Tx, ids: string[]) => Promise<void>) {
+    return this.db.tx(access, async (tx) => {
+      const ctx = await this.importContext(tx, access, batchId);
+      const lectures = new Map(ctx.lectures.map((l) => [l.id, l]));
+      const byLecture = new Map<string, ImportedMark[]>();
+      for (const r of rows) byLecture.set(r.lectureId, [...(byLecture.get(r.lectureId) ?? []), r]);
+      const ids: string[] = [];
+      for (const [lectureId, list] of byLecture) {
+        const l = lectures.get(lectureId);
+        const mode = !l ? null : l.status === 'completed' ? (l.windowOpen ? 'mark' : 'correction') : l.windowOpen ? 'complete' : null;
+        if (mode !== list[0].mode) {
+          throw conflict(`Lecture ${l?.lectureNo ?? ''} changed after the file was checked (its marking window may have closed); upload the file again`.replace('  ', ' '));
+        }
+        if (mode === 'correction') {
+          for (const r of list) {
+            const c = await this.requestCorrectionIn(tx, access, { lectureId, enrolmentId: r.enrolmentId, toStatusCodeId: r.statusCodeId, reason: r.reason! });
+            ids.push(c.id as string);
+          }
+        } else {
+          await this.markIn(tx, access, lectureId, {
+            source: 'import',
+            marks: list.map((r) => ({ enrolmentId: r.enrolmentId, statusCodeId: r.statusCodeId })),
+            ...(mode === 'complete' ? { topicCovered: list.find((r) => r.topicCovered)!.topicCovered! } : {}),
+          });
+          const { rows: made } = await tx.query('select id from att.marks where lecture_id = $1 and enrolment_id = any($2::uuid[])', [lectureId, list.map((r) => r.enrolmentId)]);
+          ids.push(...made.map((m) => m.id as string));
+        }
+      }
+      await after(tx, ids);
+      return ids;
     });
   }
 

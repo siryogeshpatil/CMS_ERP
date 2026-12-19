@@ -40,7 +40,7 @@ export default function ImportHistoryPage() {
     <div>
       <PageHeader
         title="Excel imports"
-        description={`Every spreadsheet uploaded to import marks, questions, students, staff, curricula or feedback questions: who uploaded it, when, the rows, the problems found and what was imported. The original file is kept. ${
+        description={`Every spreadsheet uploaded to import marks, questions, students, staff, curricula, feedback questions or attendance: who uploaded it, when, the rows, the problems found and what was imported. The original file is kept. ${
           list.data?.canSeeAll ? 'You see every import in your institutions.' : 'You see your own imports.'
         } Import from a mark sheet, the question bank or a batch.`}
       />

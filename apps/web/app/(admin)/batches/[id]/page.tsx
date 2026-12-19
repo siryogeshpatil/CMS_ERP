@@ -79,6 +79,9 @@ export default function BatchPage() {
                 }}
               />
             ) : null}
+            {(can('att.mark.any') || can('att.mark.own')) && batch.status === 'active' ? (
+              <ImportButton template="AT-v1" context={{ batchId: id }} title="Import attendance from Excel" label="Import attendance" onDone={() => b.reload()} />
+            ) : null}
             {can('acad.batch.manage') && batch.status === 'active' ? <Button onClick={() => setAdding(true)}>Add division</Button> : null}
           </div>
         }

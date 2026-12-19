@@ -7,6 +7,7 @@ import type { QuestionsService } from '../qbk/questions.service';
 import type { HrService, ImportedStaff } from '../hr/hr.service';
 import type { CurriculumService, ImportedCurriculum } from '../acad/curriculum.service';
 import * as FB from '../fbk/feedback.schemas';
+import type { AttendanceService, ImportedMark } from '../att/attendance.service';
 import { type FeedbackService, LIKERT_5 } from '../fbk/feedback.service';
 import * as ST from '../stu/students.schemas';
 import { normaliseAadhaar } from '../stu/identity';
@@ -37,6 +38,7 @@ export interface Deps {
   hr: HrService;
   curriculum: CurriculumService;
   feedback: FeedbackService;
+  attendance: AttendanceService;
   /** A read in the caller's own transaction (row-level security applies). */
   read: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
 }
@@ -1285,6 +1287,147 @@ export const FEEDBACK: TemplateDef = {
   },
 };
 
+// ------------------------------------------------------------------ AT-v1: attendance back-entry
+
+const AT_HEADERS = ['Lecture ID', 'Enrolment No', 'Status', 'Reason', 'Topic Covered'];
+
+async function attendanceContext(access: AccessContext, ctx: Record<string, string>, deps: Deps) {
+  return deps.read((tx) => deps.attendance.importContext(tx, access, ctx.batchId));
+}
+
+export const ATTENDANCE: TemplateDef = {
+  code: 'AT-v1',
+  title: 'Attendance back-entry',
+  sheet: 'Attendance',
+  permissions: ['att.mark.own', 'att.mark.any'],
+  contextKeys: ['batchId'],
+  headers: AT_HEADERS,
+  required: ['Lecture ID', 'Enrolment No', 'Status'],
+
+  async owner(access, ctx, deps) {
+    const c = await attendanceContext(access, ctx, deps);
+    return { groupId: c.target.groupId, institutionId: c.target.institutionId };
+  },
+
+  async build(access, ctx, deps) {
+    const c = await attendanceContext(access, ctx, deps);
+    const how = (l: (typeof c.lectures)[number]) =>
+      l.status === 'completed' ? (l.windowOpen ? 'Marked; window open' : 'Marked; window closed (correction request)') : l.windowOpen ? 'Not marked yet; window open' : 'Not marked; window closed';
+    return {
+      groupId: c.target.groupId,
+      institutionId: c.target.institutionId,
+      fileName: `attendance-${safeName(c.batch.code)}.xlsx`,
+      sheets: [
+        {
+          name: this.sheet,
+          header: true,
+          maxRow: 20001,
+          widths: [16, 18, 10, 40, 40],
+          lists: c.codes.length ? [{ col: 2, values: c.codes.map((x) => x.code) }] : [],
+          rows: [AT_HEADERS],
+        },
+        {
+          name: 'Lectures',
+          header: true,
+          widths: [16, 12, 8, 14, 10, 40],
+          rows: [['Lecture ID', 'Date', 'Start', 'Subject', 'Division', 'Marking'], ...c.lectures.slice(0, 3000).map((l) => [l.lectureNo, l.lectureDate, l.startTime, l.subjectCode, l.divisionCode ?? '', how(l)])],
+        },
+        {
+          name: 'How to fill',
+          widths: [22, 100],
+          rows: [
+            ['Batch', `${c.batch.code} · ${c.batch.name}`],
+            ['One row', 'One student in one lecture. The Lectures sheet lists the lectures of this batch you can mark that have already started.'],
+            ['Status', c.codes.length ? c.codes.map((x) => `${x.code} (${x.label})`).join(', ') : 'No attendance status codes are set up yet.'],
+            ['Window open', 'Marks go straight onto the register. A lecture not marked yet needs every student of its class in the file, and Topic Covered in at least one of its rows; importing completes it.'],
+            ['Window closed', 'Each changed mark becomes a correction request, which needs a Reason (5 to 500 characters) and someone else’s approval. Marks that are already the same are skipped.'],
+            ['Not marked, window closed', 'Such a lecture cannot be back-entered: it was never completed.'],
+          ],
+        },
+      ],
+    };
+  },
+
+  async check(access, ctx, rows, deps) {
+    const c = await attendanceContext(access, ctx, deps);
+    const lectures = new Map(c.lectures.map((l) => [l.lectureNo.toUpperCase(), l]));
+    const roster = new Map(c.roster.map((e) => [e.enrolmentNo.toUpperCase(), e]));
+    const codes = new Map(c.codes.map((x) => [x.code.toUpperCase(), x.id]));
+    const errors: RowError[] = [];
+    const warnings: RowError[] = [];
+    const payload: ImportedMark[] = [];
+    const seen = new Map<string, number>();
+    const completing = new Map<string, { row: number; given: Set<string>; topic: boolean }>();
+    for (const { row, cells: r } of rows) {
+      const before = errors.length;
+      const err = (column: string, message: string) => errors.push({ row, column, message });
+      const no = str(r['Lecture ID']);
+      const l = lectures.get(no.toUpperCase());
+      if (!l) err('Lecture ID', no ? `${no} is not a lecture of this batch that you can mark and that has started` : 'Missing');
+      const eno = str(r['Enrolment No']);
+      const e = roster.get(eno.toUpperCase());
+      if (!e) err('Enrolment No', eno ? `${eno} is not enrolled in this batch` : 'Missing');
+      else if (l?.divisionId && e.divisionId !== l.divisionId) err('Enrolment No', `${e.enrolmentNo} is not in division ${l.divisionCode}`);
+      const statusText = str(r.Status);
+      const statusId = codes.get(statusText.toUpperCase());
+      if (!statusId) err('Status', c.codes.length ? `Use one of ${c.codes.map((x) => x.code).join(', ')}` : 'No status codes are set up');
+      const reason = str(r.Reason);
+      const topic = str(r['Topic Covered']);
+      if (!l || !e || errors.length > before) continue;
+      const key = `${l.id}|${e.id}`;
+      if (seen.has(key)) {
+        err('Enrolment No', `${e.enrolmentNo} appears again for ${l.lectureNo} (row ${seen.get(key)})`);
+        continue;
+      }
+      seen.set(key, row);
+      const current = c.marks.get(key);
+      if (!e.live && !current) {
+        err('Enrolment No', `${e.enrolmentNo} is no longer studying and had no mark for this lecture`);
+        continue;
+      }
+      let mode: ImportedMark['mode'];
+      if (l.status === 'completed' && l.windowOpen) mode = 'mark';
+      else if (l.status === 'completed') {
+        mode = 'correction';
+        if (current === statusId) {
+          warnings.push({ row, column: 'Status', message: `Already marked ${statusText.toUpperCase()}; skipped` });
+          continue;
+        }
+        if (!c.canRequest) err('Lecture ID', `The marking window for ${l.lectureNo} has closed, and you cannot request corrections`);
+        else if (c.pending.has(key)) err('Enrolment No', `A correction for ${e.enrolmentNo} in ${l.lectureNo} is already waiting for a decision`);
+        else if (reason.length < 5 || reason.length > 500) err('Reason', `The marking window for ${l.lectureNo} has closed: give a reason for the correction, 5 to 500 characters`);
+      } else if (l.windowOpen) {
+        mode = 'complete';
+        const k = completing.get(l.id) ?? { row, given: new Set<string>(), topic: false };
+        k.given.add(e.id);
+        if (topic) {
+          if (topic.length < 2 || topic.length > 500) err('Topic Covered', '2 to 500 characters');
+          else k.topic = true;
+        }
+        completing.set(l.id, k);
+      } else {
+        err('Lecture ID', `${l.lectureNo} was never marked and its marking window has closed; it cannot be back-entered`);
+        continue;
+      }
+      if (errors.length > before) continue;
+      payload.push({ lectureId: l.id, enrolmentId: e.id, statusCodeId: statusId!, mode, reason: mode === 'correction' ? reason : null, topicCovered: mode === 'complete' && topic ? topic : null });
+    }
+    for (const [lectureId, k] of completing) {
+      const l = c.lectures.find((x) => x.id === lectureId)!;
+      const missing = c.roster.filter((e) => e.live && (!l.divisionId || e.divisionId === l.divisionId) && !k.given.has(e.id));
+      if (missing.length) {
+        errors.push({ row: k.row, column: 'Enrolment No', message: `${l.lectureNo} is not marked yet: every student needs a row (missing ${missing.slice(0, 5).map((m) => m.enrolmentNo).join(', ')}${missing.length > 5 ? ', …' : ''})` });
+      }
+      if (!k.topic) errors.push({ row: k.row, column: 'Topic Covered', message: `${l.lectureNo} is not marked yet: give the topic covered in one of its rows` });
+    }
+    return { payload, errors, warnings, rowsTotal: rows.length };
+  },
+
+  async write(access, ctx, payload, deps, _note, after) {
+    await deps.attendance.importMarks(access, ctx.batchId, payload as ImportedMark[], after);
+  },
+};
+
 export const TEMPLATES: Record<string, TemplateDef> = {
   [MARKS.code]: MARKS,
   [QUESTIONS.code]: QUESTIONS,
@@ -1292,4 +1435,5 @@ export const TEMPLATES: Record<string, TemplateDef> = {
   [STAFF.code]: STAFF,
   [CURRICULUM.code]: CURRICULUM,
   [FEEDBACK.code]: FEEDBACK,
+  [ATTENDANCE.code]: ATTENDANCE,
 };
