@@ -32,6 +32,8 @@ export default function LibrarySettingsPage() {
   const { institutionId, picker } = useInstitutionChoice();
   const r = useResource<Settings>(institutionId ? `/library/settings?institutionId=${institutionId}` : null);
   const d = r.data?.institutionId === institutionId ? r.data : null;
+  // The form remounts with the saved version, so the confirmation lives here.
+  const [saved, setSaved] = useState(false);
   return (
     <div>
       <PageHeader title="Library settings" description="Opening days, reminders, lost-item charges and the lending rules for students and for staff. Nothing can be lent to a kind of borrower until its rules are set." />
@@ -41,7 +43,7 @@ export default function LibrarySettingsPage() {
         <p className="text-sm text-muted">Loading…</p>
       ) : (
         <div className="grid max-w-5xl gap-6 lg:grid-cols-2">
-          <General key={`g${d.settings?.version ?? 0}`} d={d} onSaved={r.reload} />
+          <General key={`g${d.settings?.version ?? 0}`} d={d} saved={saved} onSaved={() => { setSaved(true); r.reload(); }} />
           {(['student', 'staff'] as const).map((k) => {
             const p = d.policies.find((x) => x.borrowerKind === k) ?? null;
             return <Rules key={`${k}${p?.version ?? 0}`} kind={k} institutionId={institutionId} existing={p} onSaved={r.reload} />;
@@ -52,7 +54,7 @@ export default function LibrarySettingsPage() {
   );
 }
 
-function General({ d, onSaved }: { d: Settings; onSaved: () => void }) {
+function General({ d, saved, onSaved }: { d: Settings; saved: boolean; onSaved: () => void }) {
   const { can } = useSession();
   const s = d.settings;
   const [closed, setClosed] = useState<number[]>(s?.closedWeekdays ?? []);
@@ -70,7 +72,6 @@ function General({ d, onSaved }: { d: Settings; onSaved: () => void }) {
         body: { institutionId: d.institutionId, closedWeekdays: closed, remindDaysBefore: Number(v.remindDaysBefore), lostDefaultCharge: Number(v.lostDefaultCharge), lostProcessingFee: Number(v.lostProcessingFee) },
         ifMatch: s?.version,
       });
-      setMsg({ tone: 'success', text: 'Saved' });
       onSaved();
     } catch (err) {
       setMsg({ tone: 'error', text: errorText(err) });
@@ -81,7 +82,7 @@ function General({ d, onSaved }: { d: Settings; onSaved: () => void }) {
   return (
     <form onSubmit={save} aria-label="Opening days and charges" className="space-y-4 rounded-lg border border-line bg-white p-4 lg:col-span-2">
       <h2 className="font-semibold text-navy">Opening days and charges</h2>
-      {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+      {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : saved ? <Alert tone="success">Saved</Alert> : null}
       <fieldset>
         <legend className="mb-1 text-sm font-medium">Closed on</legend>
         <p className="mb-2 text-sm text-muted">Due dates never fall on these days, nor on holidays and vacations in the academic calendar.</p>
