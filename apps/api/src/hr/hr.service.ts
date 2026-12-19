@@ -598,7 +598,7 @@ export class HrService {
     return this.run(access, 'Appraisal cycle', async (tx) => {
       const c = await this.cycle(tx, access, id);
       access.assert('hrm.staff.manage', target(c));
-      this.checkCycle({ ...c, ...input } as z.infer<typeof cycleCreate>);
+      this.checkCycle({ ...c, ...input } as unknown as z.infer<typeof cycleCreate>);
       const map = { title: 'title', periodFrom: 'period_from', periodTo: 'period_to', criteria: 'criteria', forCategory: 'for_category', selfDue: 'self_due' };
       const body = input.criteria ? { ...input, criteria: JSON.stringify(input.criteria) } : input;
       await this.patch(tx, 'hrm.appraisal_cycles', id, version, map, body, access.user.id);
@@ -920,7 +920,7 @@ export class HrService {
     return (await tx.query(`${APPRAISAL} where a.id = $1`, [id])).rows[0] as (Row & { version: number; status: string; cycleId: string; staffId: string }) | undefined;
   }
 
-  private async appraisalDetail(tx: Tx, access: AccessContext, a: Row & { cycleId: string; staffId: string }) {
+  private async appraisalDetail(tx: Tx, access: AccessContext, a: Row & { cycleId: string; staffId: string; version: number }) {
     const c = (await tx.query(`${CYCLE} where c.id = $1`, [a.cycleId])).rows[0];
     const { userId, ...rest } = a;
     return {
