@@ -1,0 +1,99 @@
+import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
+import type { Response } from 'express';
+import type { AccessContext } from '../auth/access';
+import { Access, RequirePermission } from '../auth/decorators';
+import { withEtag } from '../common/http';
+import { parse, parseId, parseIfMatch } from '../common/validation';
+import { breachCreate, breachQuery, breachUpdate, decidePost, myRequestPost, PrivacyService, requestQuery, settingsPut } from './privacy.service';
+
+const H = 'prv.request.handle';
+const V = 'prv.record.view';
+const B = 'prv.breach.manage';
+
+function json(res: Response, name: string, data: unknown) {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  return new StreamableFile(Buffer.from(JSON.stringify(data, null, 2)));
+}
+
+@Controller('privacy-settings')
+export class PrivacySettingsController {
+  constructor(private readonly s: PrivacyService) {}
+
+  @Get() @RequirePermission(H, V)
+  get(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.settings(a, parse(breachQuery, q).institutionId);
+  }
+
+  /** Creates the settings, or with If-Match updates them. */
+  @Put() @RequirePermission(H)
+  put(@Access() a: AccessContext, @Headers('if-match') m: string | undefined, @Body() b: unknown) {
+    return this.s.putSettings(a, parse(settingsPut, b), m ? parseIfMatch(m) : null);
+  }
+}
+
+@Controller('privacy-requests')
+export class PrivacyRequestsController {
+  constructor(private readonly s: PrivacyService) {}
+
+  @Get() @RequirePermission(H, V)
+  list(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.listRequests(a, parse(requestQuery, q));
+  }
+
+  @Get(':id') @RequirePermission(H, V)
+  async get(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.getRequest(a, parseId(id)));
+  }
+
+  /** The copy of personal data the student receives when an access request is completed. */
+  @Get(':id/data') @RequirePermission(H, V)
+  data(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.requestData(a, parseId(id));
+  }
+
+  @Post(':id/decide') @HttpCode(200) @RequirePermission(H)
+  async decide(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.decide(a, parseId(id), parseIfMatch(m), parse(decidePost, b)));
+  }
+}
+
+@Controller('privacy-breaches')
+export class PrivacyBreachesController {
+  constructor(private readonly s: PrivacyService) {}
+
+  @Get() @RequirePermission(B, V)
+  list(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.listBreaches(a, parse(breachQuery, q).institutionId);
+  }
+
+  @Post() @RequirePermission(B)
+  async create(@Access() a: AccessContext, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.createBreach(a, parse(breachCreate, b)));
+  }
+
+  @Patch(':id') @RequirePermission(B)
+  async update(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.updateBreach(a, parseId(id), parseIfMatch(m), parse(breachUpdate, b)));
+  }
+}
+
+@Controller('me')
+export class MyPrivacyController {
+  constructor(private readonly s: PrivacyService) {}
+
+  @Get('enrolments/:id/privacy') @RequirePermission('portal.self.view')
+  mine(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.mine(a, parseId(id));
+  }
+
+  @Post('enrolments/:id/privacy-requests') @RequirePermission('portal.self.view')
+  ask(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
+    return this.s.ask(a, parseId(id), parse(myRequestPost, b));
+  }
+
+  @Get('privacy-requests/:id/data') @RequirePermission('portal.self.view')
+  async data(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return json(res, 'my-personal-data.json', await this.s.myData(a, parseId(id)));
+  }
+}

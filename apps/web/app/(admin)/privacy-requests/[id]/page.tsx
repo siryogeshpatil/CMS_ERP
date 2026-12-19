@@ -1,0 +1,140 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useState } from 'react';
+import { errorText, useResource } from '@/components/academics';
+import { ERASE_LABELS, KIND_HINTS, KIND_LABELS, RequestBadge, type RequestKind, type RequestStatus, when } from '@/components/privacy';
+import { Alert, Button, Field, PageHeader, Select, Textarea } from '@/components/ui';
+import { api, get } from '@/lib/api';
+
+interface Detail {
+  id: string;
+  version: number;
+  kind: RequestKind;
+  details: string;
+  status: RequestStatus;
+  dueAt: string;
+  overdue: boolean;
+  resolution: string | null;
+  erased: string[];
+  createdAt: string;
+  decidedAt: string | null;
+  decidedByName: string | null;
+  studentId: string;
+  studentNo: string;
+  studentName: string;
+  enrolmentNo: string;
+  canDecide: boolean;
+}
+
+export default function PrivacyRequestPage() {
+  const { id } = useParams<{ id: string }>();
+  const r = useResource<Detail>(`/privacy-requests/${id}`);
+  const [v, setV] = useState({ status: 'completed', resolution: '', erase: [] as string[] });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copy, setCopy] = useState<string | null>(null);
+  if (r.error) return <Alert>{r.error.status === 404 ? 'This request does not exist or is outside your access.' : errorText(r.error)}</Alert>;
+  if (!r.data) return <p className="text-sm text-muted">Loading…</p>;
+  const d = r.data;
+  const decide = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api('POST', `/privacy-requests/${id}/decide`, { ifMatch: d.version, body: { ...v, erase: v.status === 'completed' && d.kind === 'erasure' ? v.erase : [] } });
+      r.reload();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const preview = async () => {
+    try {
+      setCopy(JSON.stringify(await get(`/privacy-requests/${id}/data`), null, 2));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+  return (
+    <div className="space-y-4">
+      <p className="text-sm">
+        <Link href="/privacy-requests" className="text-brand hover:underline">
+          Privacy requests
+        </Link>
+      </p>
+      <PageHeader title={KIND_LABELS[d.kind]} description={`${d.studentName} · ${d.enrolmentNo} · student ${d.studentNo}`} actions={<RequestBadge status={d.status} overdue={d.overdue} />} />
+      <section aria-label="Request" className="rounded-lg border border-line bg-white p-4 text-sm">
+        <p className="whitespace-pre-line">{d.details}</p>
+        <p className="mt-2 text-muted">
+          Received {when(d.createdAt)} · {d.status === 'open' ? `due ${when(d.dueAt)}` : `decided ${when(d.decidedAt)} by ${d.decidedByName ?? '—'}`}
+        </p>
+        <p className="mt-2 text-muted">
+          <Link href={`/students/${d.studentId}`} className="text-brand hover:underline">
+            Open the student record
+          </Link>{' '}
+          to make a correction.
+        </p>
+      </section>
+      {d.status !== 'open' ? (
+        <section aria-label="Decision" className="rounded-lg border border-line bg-white p-4 text-sm">
+          <p className="whitespace-pre-line">{d.resolution}</p>
+          {d.erased.length ? <p className="mt-2">Erased: {d.erased.map((x) => ERASE_LABELS[x] ?? x).join(', ')}</p> : null}
+        </section>
+      ) : null}
+      {d.kind === 'access' ? (
+        <section aria-label="Copy of personal data" className="rounded-lg border border-line bg-white p-4 text-sm">
+          <p className="mb-2">The student can download this copy from the portal once the request is completed.</p>
+          {copy ? <pre className="max-h-80 overflow-auto rounded bg-surface p-3 text-xs">{copy}</pre> : <Button variant="secondary" onClick={preview}>Preview the copy</Button>}
+        </section>
+      ) : null}
+      {d.canDecide ? (
+        <form onSubmit={decide} aria-label="Decide" className="space-y-4 rounded-lg border border-line bg-white p-4">
+          <h2 className="font-semibold text-navy">Decide</h2>
+          {error ? (
+            <Alert>
+              <span className="whitespace-pre-line">{error}</span>
+            </Alert>
+          ) : null}
+          <p className="text-sm text-muted">{KIND_HINTS[d.kind]}</p>
+          <Field label="Decision" required>
+            {(fid) => (
+              <Select id={fid} value={v.status} onChange={(e) => setV({ ...v, status: e.target.value })}>
+                <option value="completed">Completed</option>
+                <option value="rejected">Declined</option>
+              </Select>
+            )}
+          </Field>
+          {d.kind === 'erasure' && v.status === 'completed' ? (
+            <fieldset className="space-y-1 text-sm">
+              <legend className="mb-1 font-medium">Remove from the student’s record</legend>
+              {Object.entries(ERASE_LABELS).map(([k, label]) => (
+                <label key={k} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={v.erase.includes(k)}
+                    onChange={(e) => setV({ ...v, erase: e.target.checked ? [...v.erase, k] : v.erase.filter((x) => x !== k) })}
+                  />
+                  {label}
+                </label>
+              ))}
+              <p className="text-xs text-muted">Results, marks, attendance, fees and admission records are kept as the law and the regulations require.</p>
+            </fieldset>
+          ) : null}
+          <Field label="Reply to the student" required hint="The student sees this in the portal and gets it as a notification. When declining, give the reason.">
+            {(fid, desc) => (
+              <Textarea id={fid} aria-describedby={desc} required minLength={5} maxLength={5000} rows={4} value={v.resolution} onChange={(e) => setV({ ...v, resolution: e.target.value })} />
+            )}
+          </Field>
+          <div className="flex justify-end">
+            <Button type="submit" busy={busy}>
+              Save decision
+            </Button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  );
+}

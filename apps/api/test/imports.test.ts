@@ -399,6 +399,7 @@ describe('students (ST-v1)', () => {
       row({ ...ok, 'First Name': 'Kid', 'Consent Given By': 'Guardian', 'Previous Level': 'HSC', 'Previous Marks Obtained': 400 }),
       row({ ...ok, 'First Name': 'Num', 'Enrolment No': 'X-1', Email: 'not-an-email' }),
       row({ ...ok, 'First Name': 'Num2', 'Enrolment No': 'x-1' }),
+      row({ ...ok, 'First Name': 'Young', 'Date of Birth': '2012-01-01' }),
     ];
     const r = await upload(instA, q(), refill(wb, 'Students', rows));
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -416,6 +417,7 @@ describe('students (ST-v1)', () => {
       '4 error Previous Marks Max: Give both marks obtained and maximum marks, or neither',
       '5 error Email: Invalid email address',
       '6 error Enrolment No: x-1 appears again (row 5)',
+      '7 error Consent Given By: Under 18: consent must come from a guardian (DPDP Act)',
     ]);
     expect(issues[0]).toMatch(/same name and date of birth; check this is a different person$/);
   });

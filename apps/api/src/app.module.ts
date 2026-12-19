@@ -32,6 +32,8 @@ import { AssignmentsService } from './asg/assignments.service';
 import { FileStore } from './files/file-store';
 import { ImportsController } from './imp/import.controller';
 import { ImportService } from './imp/import.service';
+import { MyPrivacyController, PrivacyBreachesController, PrivacyRequestsController, PrivacySettingsController } from './prv/privacy.controller';
+import { PrivacyService } from './prv/privacy.service';
 import { QuestionsController } from './qbk/questions.controller';
 import { QuestionsService } from './qbk/questions.service';
 import { FeedbackController, MyFeedbackController } from './fbk/feedback.controller';
@@ -210,6 +212,10 @@ export class AppModule {
         RequestsController,
         AnnouncementsController,
         ImportsController,
+        PrivacySettingsController,
+        PrivacyRequestsController,
+        PrivacyBreachesController,
+        MyPrivacyController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
@@ -254,6 +260,7 @@ export class AppModule {
         DeliveryService,
         WorkflowService,
         ImportService,
+        PrivacyService,
       ],
     };
   }
