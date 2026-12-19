@@ -62,6 +62,10 @@ import { AlumniContributionsController, AlumniController, AlumniEventsController
 import { AlumniService } from './alumni/alumni.service';
 import { AttainmentController } from './obe/attainment.controller';
 import { AccreditationController } from './qa/accreditation.controller';
+import { EarlyWarningController } from './ews/early-warning.controller';
+import { DashboardController } from './dsh/dashboard.controller';
+import { DashboardService } from './dsh/dashboard.service';
+import { EarlyWarningService } from './ews/early-warning.service';
 import { AccreditationService } from './qa/accreditation.service';
 import { AttainmentService } from './obe/attainment.service';
 import { MyOnlineExamsController, OnlineExamsController } from './onl/online-exams.controller';
@@ -180,6 +184,8 @@ export class AppModule {
         MyAlumniController,
         AttainmentController,
         AccreditationController,
+        EarlyWarningController,
+        DashboardController,
         AnnouncementsController,
       ],
       providers: [
@@ -214,6 +220,8 @@ export class AppModule {
         AlumniService,
         AttainmentService,
         AccreditationService,
+        EarlyWarningService,
+        DashboardService,
       ],
     };
   }

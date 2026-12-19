@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { DashboardCards } from '@/components/dashboard-cards';
 import { Alert, Badge, PageHeader } from '@/components/ui';
 import { get, type Page } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -86,6 +87,7 @@ export default function Dashboard() {
         <Alert tone="info">You have no roles yet. Ask your administrator to assign one.</Alert>
       ) : (
         <>
+          <DashboardCards />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {tiles.map((t) => (
               <CountTile key={t.href} tile={t} />
