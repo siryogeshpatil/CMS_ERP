@@ -121,6 +121,16 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Alumni',
+    items: [
+      { href: '/alumni-records', label: 'Alumni', permission: ['alu.alumni.view', 'alu.alumni.manage', 'alu.event.manage', 'alu.contribution.manage'] },
+      { href: '/graduates', label: 'Convert graduates', permission: 'alu.alumni.manage' },
+      { href: '/alumni-events', label: 'Alumni events', permission: ['alu.alumni.view', 'alu.alumni.manage', 'alu.event.manage', 'alu.contribution.manage'] },
+      { href: '/alumni-contributions', label: 'Contributions', permission: ['alu.alumni.view', 'alu.alumni.manage', 'alu.event.manage', 'alu.contribution.manage'] },
+      { href: '/alumni-report', label: 'Alumni report', permission: 'alu.alumni.view' },
+    ],
+  },
+  {
     title: 'Communication',
     items: [
       { href: '/announcements', label: 'Announcements', permission: 'ntf.announcement.manage' },
@@ -150,6 +160,7 @@ const sections: { title: string; items: NavItem[] }[] = [
     title: 'Me',
     items: [
       { href: '/portal', label: 'My student portal', permission: 'portal.self.view' },
+      { href: '/my-alumni', label: 'My alumni record', permission: 'alu.self.view' },
       { href: '/notifications', label: 'Notifications' },
       { href: '/my-hr', label: 'My HR' },
       { href: '/my-library', label: 'My library' },
@@ -164,7 +175,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const needsMfa = !me.user.mfaEnabled && me.permissions.some((p) => p.endsWith('.manage') || p === 'org.group.create');
   const router = useRouter();
-  // Someone who is only a student goes straight to the portal.
+  // Someone who is only a student or alumnus goes straight to the portal.
   const studentOnly = isStudentOnly(me);
   useEffect(() => {
     if (studentOnly && pathname !== '/account') router.replace('/portal');
@@ -250,6 +261,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Someone whose only roles are their own student portal access (the 'self' scope) has no staff work to do. */
+/**
+ * Someone whose only roles are their own student or alumni portal access (the 'self' scope) has no
+ * staff work to do.
+ */
 export const isStudentOnly = (me: { permissions: string[]; assignments: { scopeType: string }[] }) =>
-  me.permissions.includes('portal.self.view') && me.assignments.every((a) => a.scopeType === 'self');
+  (me.permissions.includes('portal.self.view') || me.permissions.includes('alu.self.view')) && me.assignments.every((a) => a.scopeType === 'self');

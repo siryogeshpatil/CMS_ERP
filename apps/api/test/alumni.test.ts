@@ -1,0 +1,350 @@
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
+
+let t: TestApp;
+let w: World;
+let instA: Client;
+let instC: Client;
+let faculty: Client;
+let accounts: Client;
+const people: Record<string, Client> = {};
+const ids: Record<string, string> = {};
+const PASSWORD = 'Alumni-passphrase-2026';
+const YEAR = new Date().getFullYear();
+
+const consent = { noticeVersion: 'N-2026-1', givenBy: 'self' as const };
+const emailOf = (k: string) => `${k}.alu.${w.suffix}@example.test`.toLowerCase();
+const hours = (n: number) => new Date(Date.now() + n * 3_600_000).toISOString();
+const inbox = async (c: Client, kind: string) => (await c.get('/me/notifications')).body.data.filter((n: { kind: string }) => n.kind === kind);
+const mine = async (k: string) => {
+  const r = await people[k].get('/me/alumni');
+  if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+  return r.body.data[0];
+};
+const putMine = (k: string, id: string, version: number, body: object) =>
+  people[k].agent.put(`/api/v1/me/alumni/${id}`).set('X-CSRF-Token', people[k].csrf).set('If-Match', `"${version}"`).send(body);
+const profile = {
+  email: null, mobile: null, city: 'Pune', country: 'India', occupation: 'employed', organisation: 'Infosys', designation: 'Engineer',
+  linkedinUrl: null, achievements: null, contactConsent: false, directoryConsent: false,
+};
+
+async function signInWithInvite(userId: string, email: string, sent: number) {
+  const token = t.mailer.outbox[sent].data.token;
+  expect((await request(t.http).post('/api/v1/auth/password/reset').send({ token, newPassword: PASSWORD })).status).toBe(204);
+  return Client.signIn(t, { id: userId, email }, PASSWORD);
+}
+
+/**
+ * College A, batch BSC-22 has finished: Asha and Bala use the student portal, Chitra never did.
+ * Dev is still studying. An accounts officer records contributions; faculty have no alumni access.
+ */
+beforeAll(async () => {
+  t = await startApp();
+  w = await seedWorld();
+  const groupAdmin = await Client.signIn(t, w.users.groupAdmin);
+  instA = await Client.signIn(t, w.users.instAdminA);
+  instC = await Client.signIn(t, w.users.instAdminC);
+  faculty = await Client.signIn(t, w.users.facultyA);
+  const acc = await owner(async (c) => {
+    const email = `accounts-a.${w.suffix.toLowerCase()}@example.test`;
+    const id = (
+      await c.query(`insert into iam.users (email, display_name, password_hash) select $1, 'Anil Accounts', password_hash from iam.users where id = $2 returning id`, [
+        email, w.users.facultyA.id,
+      ])
+    ).rows[0].id;
+    await c.query(`insert into iam.user_role_assignments (user_id, role_id, scope_type, group_id, institution_id) values ($1, $2, 'institution', $3, $4)`, [
+      id, await w.roleId('accounts_officer'), w.groups.g1, w.institutions.a,
+    ]);
+    return { id, email };
+  });
+  accounts = await Client.signIn(t, acc);
+
+  const authorityId = await owner(async (c) =>
+    (await c.query(`insert into org.awarding_authorities (authority_type, code, name) values ('university', $1, 'University L') returning id`, [`UL${w.suffix}`])).rows[0].id,
+  );
+  const reg = await groupAdmin.post('/regulations', { groupId: w.groups.g1, authorityId, code: 'RL', name: 'Regulation L' });
+  const rv = await groupAdmin.post('/regulation-versions', { regulationId: reg.body.id, effectiveFrom: '2022-01-01' });
+  await groupAdmin.postIf(`/regulation-versions/${rv.body.id}/publish`, rv.body.version);
+  const cat = await groupAdmin.post('/programme-categories', { groupId: w.groups.g1, code: 'UG', name: 'Undergraduate' });
+  const sub = await instA.post('/subjects', { institutionId: w.institutions.a, departmentId: w.departments.a, code: 'CS101', name: 'Programming', subjectType: 'theory', credits: 4 });
+  const p = await instA.post('/programmes', { institutionId: w.institutions.a, departmentId: w.departments.a, categoryId: cat.body.id, code: 'BSC', name: 'BSc Computer Science' });
+  const pv = await instA.post('/programme-versions', {
+    programmeId: p.body.id, versionLabel: '2022', regulationVersionId: rv.body.id, structureType: 'semester',
+    periodCount: 6, durationValue: 3, durationUnit: 'years', appliesFromBatch: 2022, periodLabel: 'Semester',
+  });
+  const st = (await instA.get(`/programme-versions/${pv.body.id}/structure`)).body;
+  await instA.post(`/programme-periods/${st.periods[0].id}/subjects`, { subjectId: sub.body.id });
+  const cur = await instA.get(`/programme-versions/${pv.body.id}`);
+  await instA.postIf(`/programme-versions/${pv.body.id}/publish`, cur.body.version);
+  ids.batch = (await instA.post('/batches', { programmeVersionId: pv.body.id, code: 'BSC-22', name: 'BSc 2022', admissionYear: 2022 })).body.id;
+
+  for (const [k, name, portal] of [['s1', 'Asha', true], ['s2', 'Bala', true], ['s3', 'Chitra', false], ['s4', 'Dev', false]] as const) {
+    const s = await instA.post('/students', {
+      institutionId: w.institutions.a, firstName: name, lastName: 'Rao', gender: 'female', dateOfBirth: '2003-03-14', email: emailOf(k), mobile: '9876543210', consent,
+    });
+    const e = await instA.post('/enrolments', { studentId: s.body.id, programmeVersionId: pv.body.id, batchId: ids.batch, admittedOn: '2022-07-01' });
+    expect(e.status, JSON.stringify(e.body)).toBe(201);
+    ids[k] = e.body.id;
+    ids[`no_${k}`] = e.body.enrolmentNo;
+    if (portal) {
+      const sent = t.mailer.outbox.length;
+      const g = await instA.post(`/students/${s.body.id}/portal-access`);
+      people[k] = await signInWithInvite(g.body.userId, emailOf(k), sent);
+    }
+  }
+  await owner(async (c) => {
+    await c.query(`update stu.enrolments set status = 'active' where id = any ($1::uuid[])`, [[ids.s1, ids.s2, ids.s3, ids.s4]]);
+    await c.query(`update stu.enrolments set status = 'completed' where id = any ($1::uuid[])`, [[ids.s1, ids.s2, ids.s3]]);
+  });
+});
+afterAll(() => t.close());
+
+describe('conversion and alumni records', () => {
+  it('converts completed enrolments, and gives graduates with an account the alumni portal', async () => {
+    expect((await faculty.get(`/alumni/candidates?institutionId=${w.institutions.a}`)).status).toBe(403);
+    const cands = await instA.get(`/alumni/candidates?institutionId=${w.institutions.a}&batchId=${ids.batch}`);
+    expect(cands.status).toBe(200);
+    expect(cands.body.data.map((c: { enrolmentNo: string }) => c.enrolmentNo).sort()).toEqual([ids.no_s1, ids.no_s2, ids.no_s3].sort());
+
+    const notYet = await instA.post('/alumni/convert', { enrolmentIds: [ids.s1, ids.s4], graduationYear: YEAR });
+    expect(notYet.status).toBe(409);
+    expect(notYet.body.detail).toContain(`${ids.no_s4} is active`);
+    expect((await instA.post('/alumni/convert', { enrolmentIds: [ids.s1], graduationYear: YEAR + 1 })).status).toBe(422);
+    // Another institution's administrator cannot see these enrolments at all.
+    expect((await instC.post('/alumni/convert', { enrolmentIds: [ids.s1], graduationYear: YEAR })).status).toBe(404);
+
+    const done = await instA.post('/alumni/convert', { enrolmentIds: [ids.s1, ids.s2, ids.s3], graduationYear: YEAR });
+    expect(done.status, JSON.stringify(done.body)).toBe(201);
+    expect(done.body).toEqual({ converted: 3, portalAccess: 2 });
+    expect(await owner(async (c) => (await c.query('select status from stu.enrolments where id = $1', [ids.s1])).rows[0].status)).toBe('alumni');
+    expect((await instA.get(`/alumni/candidates?institutionId=${w.institutions.a}`)).body.data).toEqual([]);
+    // Converting twice is refused: the enrolment is no longer completed.
+    expect((await instA.post('/alumni/convert', { enrolmentIds: [ids.s1], graduationYear: YEAR })).status).toBe(409);
+
+    const list = await instA.get(`/alumni?institutionId=${w.institutions.a}`);
+    expect(list.body.data).toHaveLength(3);
+    for (const a of list.body.data) ids[`alu_${a.enrolmentNo === ids.no_s1 ? 's1' : a.enrolmentNo === ids.no_s2 ? 's2' : 's3'}`] = a.id;
+    const asha = list.body.data.find((a: { id: string }) => a.id === ids.alu_s1);
+    expect(asha).toMatchObject({ name: 'Asha Rao', graduationYear: YEAR, email: emailOf('s1'), portalAccess: true, contactConsent: false });
+    expect(list.body.data.find((a: { id: string }) => a.id === ids.alu_s3).portalAccess).toBe(false);
+
+    const me = await mine('s1');
+    expect(me).toMatchObject({ id: ids.alu_s1, name: 'Asha Rao', graduationYear: YEAR, enrolmentNo: ids.no_s1, events: [], contributions: [] });
+  });
+
+  it('keeps alumni inside their institution, and contact details with those who manage them', async () => {
+    expect((await instC.get(`/alumni/${ids.alu_s1}`)).status).toBe(404);
+    expect((await instC.get('/alumni')).body.data).toEqual([]);
+    expect((await faculty.get('/alumni')).status).toBe(403);
+    const seen = await accounts.get(`/alumni/${ids.alu_s1}`);
+    expect(seen.status).toBe(200);
+    expect(seen.body).toMatchObject({ name: 'Asha Rao', email: null, mobile: null });
+    expect((await accounts.patch(`/alumni/${ids.alu_s1}`, { city: 'Mumbai' }, seen.body.version)).status).toBe(403);
+    // Someone who is not an alumnus has no alumni portal.
+    expect((await faculty.get('/me/alumni')).status).toBe(403);
+  });
+
+  it('lets only the alumnus give consent; staff can correct details and take consent away', async () => {
+    const a = (await instA.get(`/alumni/${ids.alu_s1}`)).body;
+    expect((await instA.patch(`/alumni/${ids.alu_s1}`, { contactConsent: true }, a.version)).status).toBe(422);
+    // Even straight in the database, a staff session cannot switch consent on.
+    const direct = await owner(async (c) => {
+      try {
+        await c.query(`update alu.alumni set contact_consent = true where id = $1`, [ids.alu_s1]);
+        return 'changed';
+      } catch (e) {
+        return (e as Error).message;
+      }
+    });
+    expect(direct).toMatch(/only the alumnus can give consent/);
+
+    const me = await mine('s1');
+    const r = await putMine('s1', me.id, me.version, { ...profile, email: 'asha.work@example.test', contactConsent: true, directoryConsent: true });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.data[0]).toMatchObject({ city: 'Pune', organisation: 'Infosys', email: 'asha.work@example.test', contactConsent: true, directoryConsent: true });
+    expect(r.body.data[0].consentUpdatedAt).toBeTruthy();
+    // A stale version is refused.
+    expect((await putMine('s1', me.id, me.version, profile)).status).toBe(412);
+    // Bala cannot touch Asha's record.
+    expect((await putMine('s2', me.id, me.version + 1, profile)).status).toBe(404);
+
+    const staff = (await instA.get(`/alumni/${ids.alu_s1}`)).body;
+    expect(staff).toMatchObject({ occupation: 'employed', contactConsent: true, directoryConsent: true });
+    const off = await instA.patch(`/alumni/${ids.alu_s1}`, { directoryConsent: false, designation: 'Senior Engineer' }, staff.version);
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    expect(off.body).toMatchObject({ directoryConsent: false, contactConsent: true, designation: 'Senior Engineer' });
+    // Asha lists herself again.
+    const again = await mine('s1');
+    expect((await putMine('s1', again.id, again.version, { ...profile, email: 'asha.work@example.test', designation: 'Senior Engineer', contactConsent: true, directoryConsent: true })).status).toBe(200);
+  });
+
+  it('shows the directory only to alumni who list themselves, and only those who chose to be listed', async () => {
+    const bala = await mine('s2');
+    const closed = await people.s2.get(`/me/alumni/${bala.id}/directory`);
+    expect(closed.status).toBe(409);
+    expect((await putMine('s2', bala.id, bala.version, { ...profile, occupation: 'higher_studies', organisation: null, directoryConsent: true })).status).toBe(200);
+    const dir = await people.s2.get(`/me/alumni/${bala.id}/directory?q=infosys`);
+    expect(dir.status).toBe(200);
+    expect(dir.body.data).toEqual([expect.objectContaining({ name: 'Asha Rao', organisation: 'Infosys', designation: 'Senior Engineer', graduationYear: YEAR })]);
+    expect(dir.body.data[0]).not.toHaveProperty('email');
+    expect((await people.s2.get(`/me/alumni/${bala.id}/directory?q=nobody`)).body.data).toEqual([]);
+    // Asha's own record id is not Bala's to use.
+    expect((await people.s2.get(`/me/alumni/${ids.alu_s1}/directory`)).status).toBe(404);
+  });
+
+  it('invites an alumnus without an account, and can take the access away', async () => {
+    const sent = t.mailer.outbox.length;
+    const g = await instA.post(`/alumni/${ids.alu_s3}/access`);
+    expect(g.status, JSON.stringify(g.body)).toBe(201);
+    expect(g.body.portalAccess).toBe(true);
+    expect(t.mailer.outbox[sent]).toMatchObject({ to: emailOf('s3'), template: 'account_invite' });
+    const userId = await owner(async (c) => (await c.query('select id from iam.users where email = $1', [emailOf('s3')])).rows[0].id);
+    people.s3 = await signInWithInvite(userId, emailOf('s3'), sent);
+    expect((await mine('s3')).name).toBe('Chitra Rao');
+    // Chitra is an alumna only: no student portal.
+    expect((await people.s3.get('/me/enrolments')).status).toBe(403);
+    expect((await instA.post(`/alumni/${ids.alu_s3}/access`)).status).toBe(409);
+
+    expect((await instA.post(`/alumni/${ids.alu_s3}/access/revoke`, { reason: 'no' })).status).toBe(422);
+    const r = await instA.post(`/alumni/${ids.alu_s3}/access/revoke`, { reason: 'Asked to close the account' });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body.portalAccess).toBe(false);
+    expect((await people.s3.get('/me/alumni')).status).toBe(401);
+  });
+});
+
+describe('events', () => {
+  it('announces an event to alumni who allow contact, and takes registrations within capacity', async () => {
+    const base = {
+      institutionId: w.institutions.a, title: 'Alumni meet', kind: 'reunion', startsAt: hours(48), endsAt: hours(52), registerUntil: hours(24),
+      venue: 'Main auditorium', capacity: 3, maxGuests: 1, yearFrom: YEAR,
+    };
+    expect((await faculty.post('/alumni-events', base)).status).toBe(403);
+    expect((await instA.post('/alumni-events', { ...base, venue: null })).status).toBe(422);
+    expect((await instA.post('/alumni-events', { ...base, registerUntil: hours(60) })).status).toBe(422);
+    const ev = await instA.post('/alumni-events', base);
+    expect(ev.status, JSON.stringify(ev.body)).toBe(201);
+    ids.meet = ev.body.id;
+    // A draft is not shown to alumni.
+    expect((await mine('s1')).events).toEqual([]);
+
+    const pub = await instA.postIf(`/alumni-events/${ids.meet}/publish`, ev.body.version);
+    expect(pub.status, JSON.stringify(pub.body)).toBe(201);
+    // Asha allows contact; Bala does not; Chitra has no access now.
+    expect(pub.body.notified).toBe(1);
+    expect(await inbox(people.s1, 'alumni.event')).toHaveLength(1);
+    expect(await inbox(people.s2, 'alumni.event')).toHaveLength(0);
+    // Who it is open to is fixed once announced.
+    expect((await instA.patch(`/alumni-events/${ids.meet}`, { yearFrom: YEAR - 5 }, pub.body.event.version)).status).toBe(409);
+
+    const reg = (k: string, guests: number) => people[k].post(`/me/alumni/${ids[`alu_${k}`]}/events/${ids.meet}/register`, { guests });
+    expect((await reg('s1', 2)).status).toBe(422);
+    const one = await reg('s1', 1);
+    expect(one.status, JSON.stringify(one.body)).toBe(201);
+    expect(one.body.data[0].events[0]).toMatchObject({ id: ids.meet, placesLeft: 1, registration: { status: 'registered', guests: 1 } });
+    const full = await reg('s2', 1);
+    expect(full.status).toBe(409);
+    expect(full.body.detail).toMatch(/not enough places/i);
+    expect((await reg('s2', 0)).status).toBe(201);
+    const detail = await instA.get(`/alumni-events/${ids.meet}`);
+    expect(detail.body).toMatchObject({ registered: 2, headcount: 3 });
+    expect((await instA.patch(`/alumni-events/${ids.meet}`, { capacity: 2 }, detail.body.version)).status).toBe(409);
+
+    // Bala changes his mind before the event.
+    expect((await people.s2.post(`/me/alumni/${ids.alu_s2}/events/${ids.meet}/cancel`)).status).toBe(201);
+    expect((await instA.get(`/alumni-events/${ids.meet}`)).body.headcount).toBe(2);
+    // Attendance waits for the event to start.
+    expect((await instA.put(`/alumni-events/${ids.meet}/attendance`, { alumniIds: [ids.alu_s1] })).status).toBe(409);
+
+    const cur = (await instA.get(`/alumni-events/${ids.meet}`)).body;
+    expect((await instA.postIf(`/alumni-events/${ids.meet}/cancel`, cur.version, { reason: 'Auditorium unavailable' })).status).toBe(201);
+    const told = await inbox(people.s1, 'alumni.event_cancelled');
+    expect(told).toHaveLength(1);
+    expect(told[0].body).toBe('Auditorium unavailable');
+    expect(told[0].link).toBe('/portal/alumni');
+    expect((await reg('s1', 0)).status).toBe(409);
+    expect((await mine('s1')).events[0]).toMatchObject({ status: 'cancelled', cancelReason: 'Auditorium unavailable' });
+  });
+
+  it('records attendance once an event has started, then marks it held', async () => {
+    const ev = await instA.post('/alumni-events', {
+      institutionId: w.institutions.a, title: 'Career talk', kind: 'talk', startsAt: hours(-1), endsAt: hours(2), registerUntil: hours(1),
+      onlineUrl: 'https://meet.example.test/talk',
+    });
+    expect(ev.status, JSON.stringify(ev.body)).toBe(201);
+    ids.talk = ev.body.id;
+    // Bala does not allow contact, so he is not told, but he can still see and join it.
+    expect((await instA.postIf(`/alumni-events/${ids.talk}/publish`, ev.body.version)).body.notified).toBe(1);
+    for (const k of ['s1', 's2']) expect((await people[k].post(`/me/alumni/${ids[`alu_${k}`]}/events/${ids.talk}/register`, {})).status).toBe(201);
+    // Too late to cancel once it has started.
+    expect((await people.s2.post(`/me/alumni/${ids.alu_s2}/events/${ids.talk}/cancel`)).status).toBe(409);
+    expect((await instA.put(`/alumni-events/${ids.talk}/attendance`, { alumniIds: [ids.alu_s3] })).status).toBe(409);
+    const att = await instA.put(`/alumni-events/${ids.talk}/attendance`, { alumniIds: [ids.alu_s1] });
+    expect(att.status, JSON.stringify(att.body)).toBe(200);
+    expect(att.body.attended).toBe(1);
+    expect(att.body.registrations.find((r: { alumniId: string }) => r.alumniId === ids.alu_s1)).toMatchObject({ status: 'attended', email: 'asha.work@example.test' });
+    const done = await instA.postIf(`/alumni-events/${ids.talk}/complete`, att.body.version);
+    expect(done.status, JSON.stringify(done.body)).toBe(201);
+    expect(done.body.status).toBe('completed');
+    expect((await instA.patch(`/alumni-events/${ids.talk}`, { title: 'Changed' }, done.body.version)).status).toBe(409);
+    expect((await instC.get(`/alumni-events/${ids.talk}`)).status).toBe(404);
+  });
+});
+
+describe('contributions', () => {
+  it('records contributions, numbers receipts, and keeps a received one final', async () => {
+    const base = { alumniId: ids.alu_s1, kind: 'monetary', purpose: 'Scholarship fund', amount: 25000 };
+    expect((await faculty.post('/alumni-contributions', base)).status).toBe(403);
+    expect((await instA.post('/alumni-contributions', { ...base, kind: 'in_kind' })).status).toBe(422);
+    expect((await instA.post('/alumni-contributions', { ...base, amount: null })).status).toBe(422);
+    expect((await accounts.post('/alumni-contributions', { ...base, received: { receivedOn: '2999-01-01' } })).status).toBe(409);
+
+    const c = await accounts.post('/alumni-contributions', { ...base, received: { receivedOn: new Date().toISOString().slice(0, 10), paymentMode: 'UPI', paymentRef: 'UTR123' } });
+    expect(c.status, JSON.stringify(c.body)).toBe(201);
+    expect(c.body).toMatchObject({ status: 'received', amount: 25000, paymentMode: 'UPI' });
+    expect(c.body.receiptNo).toMatch(new RegExp(`-ALU-${YEAR}-00001$`));
+    const told = await inbox(people.s1, 'alumni.receipt');
+    expect(told).toHaveLength(1);
+    expect(told[0].body).toContain(c.body.receiptNo);
+    expect(told[0].body).toContain('Rs 25,000.00');
+    expect((await accounts.patch(`/alumni-contributions/${c.body.id}`, { amount: 30000 }, c.body.version)).status).toBe(409);
+    expect((await accounts.postIf(`/alumni-contributions/${c.body.id}/cancel`, c.body.version, { reason: 'Entered twice' })).status).toBe(409);
+
+    const books = await accounts.post('/alumni-contributions', { alumniId: ids.alu_s2, kind: 'in_kind', purpose: 'Library', description: '40 reference books' });
+    expect(books.status).toBe(201);
+    expect(books.body.status).toBe('pledged');
+    expect((await instC.get(`/alumni-contributions?institutionId=${w.institutions.a}`)).body.data).toEqual([]);
+  });
+
+  it('lets an alumnus pledge and withdraw a pledge; staff receive it', async () => {
+    const p = await people.s1.post(`/me/alumni/${ids.alu_s1}/contributions`, { kind: 'monetary', purpose: 'Lab equipment', amount: 5000 });
+    expect(p.status, JSON.stringify(p.body)).toBe(201);
+    const pledge = p.body.data[0].contributions.find((x: { purpose: string }) => x.purpose === 'Lab equipment');
+    expect(pledge).toMatchObject({ status: 'pledged', pledgedBySelf: true });
+    expect((await people.s1.post(`/me/alumni/${ids.alu_s1}/contributions/${pledge.id}/withdraw`)).status).toBe(201);
+    expect((await people.s1.post(`/me/alumni/${ids.alu_s1}/contributions/${pledge.id}/withdraw`)).status).toBe(409);
+    // Bala cannot withdraw Asha's pledge.
+    const p2 = (await people.s1.post(`/me/alumni/${ids.alu_s1}/contributions`, { kind: 'service', purpose: 'Mentoring', description: 'Two sessions a term' })).body.data[0]
+      .contributions.find((x: { purpose: string }) => x.purpose === 'Mentoring');
+    expect((await people.s2.post(`/me/alumni/${ids.alu_s2}/contributions/${p2.id}/withdraw`)).status).toBe(404);
+
+    const row = (await accounts.get(`/alumni-contributions?alumniId=${ids.alu_s1}&status=pledged`)).body.data[0];
+    expect(row).toMatchObject({ id: p2.id, alumniName: 'Asha Rao' });
+    const got = await accounts.postIf(`/alumni-contributions/${p2.id}/receive`, row.version, { receivedOn: new Date().toISOString().slice(0, 10) });
+    expect(got.status, JSON.stringify(got.body)).toBe(201);
+    expect(got.body.receiptNo).toMatch(new RegExp(`-ALU-${YEAR}-00002$`));
+  });
+
+  it('reports alumni outcomes, engagement and contributions', async () => {
+    expect((await faculty.get(`/alumni/report?institutionId=${w.institutions.a}`)).status).toBe(403);
+    expect((await instC.get(`/alumni/report?institutionId=${w.institutions.a}`)).status).toBe(404);
+    const r = await instA.get(`/alumni/report?institutionId=${w.institutions.a}`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.totals).toEqual({ alumni: 3, contactConsent: 1, directoryConsent: 2, selfUpdated: 2, outcomeKnown: 2 });
+    expect(r.body.byYear).toEqual([{ graduationYear: YEAR, alumni: 3, working: 1, higherStudies: 1, unknown: 1 }]);
+    expect(r.body.events).toEqual({ held: 1, completed: 1, registrations: 3, attended: 1 });
+    expect(r.body.contributions).toEqual([{ year: YEAR, received: 2, amount: 25000, nonMonetary: 1, contributors: 1 }]);
+    expect(r.body.pledged).toEqual({ pledges: 1, amount: 0 });
+  });
+});

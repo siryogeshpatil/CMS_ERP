@@ -36,6 +36,7 @@ export default defineConfig({
     { name: 'library', testMatch: 'library.spec.ts', dependencies: ['fees'] },
     { name: 'placements', testMatch: 'placements.spec.ts', dependencies: ['library'] },
     { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['placements'] },
+    { name: 'alumni', testMatch: 'alumni.spec.ts', dependencies: ['hr'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

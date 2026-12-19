@@ -1,0 +1,180 @@
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { z } from 'zod';
+import type { AccessContext } from '../auth/access';
+import { Access, RequirePermission } from '../auth/decorators';
+import { withEtag } from '../common/http';
+import { parse, parseId, parseIfMatch } from '../common/validation';
+import * as S from './alumni.service';
+import { AlumniService } from './alumni.service';
+
+const VIEW = ['alu.alumni.view', 'alu.alumni.manage', 'alu.event.manage', 'alu.contribution.manage'];
+const MANAGE = 'alu.alumni.manage';
+const EVENT = 'alu.event.manage';
+const MONEY = 'alu.contribution.manage';
+const SELF = 'alu.self.view';
+
+@Controller('alumni')
+export class AlumniController {
+  constructor(private readonly s: AlumniService) {}
+
+  @Get() @RequirePermission(...VIEW)
+  list(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.list(a, parse(S.alumniQuery, q));
+  }
+
+  @Get('candidates') @RequirePermission(MANAGE)
+  candidates(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.candidates(a, parse(S.candidatesQuery, q));
+  }
+
+  @Post('convert') @RequirePermission(MANAGE)
+  convert(@Access() a: AccessContext, @Body() b: unknown) {
+    return this.s.convert(a, parse(S.convertPost, b));
+  }
+
+  @Get('report') @RequirePermission('alu.alumni.view')
+  report(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.report(a, parse(S.reportQuery, q).institutionId);
+  }
+
+  @Get(':id') @RequirePermission(...VIEW)
+  async get(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.get(a, parseId(id)));
+  }
+
+  @Patch(':id') @RequirePermission(MANAGE)
+  async update(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.update(a, parseId(id), parseIfMatch(m), parse(S.alumniUpdate, b)));
+  }
+
+  @Post(':id/access') @RequirePermission(MANAGE)
+  async grant(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.grantAccess(a, parseId(id)));
+  }
+
+  @Post(':id/access/revoke') @RequirePermission(MANAGE)
+  async revoke(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.revokeAccess(a, parseId(id), parse(S.reasonPost, b).reason));
+  }
+}
+
+@Controller('alumni-events')
+export class AlumniEventsController {
+  constructor(private readonly s: AlumniService) {}
+
+  @Get() @RequirePermission(...VIEW)
+  list(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.listEvents(a, parse(S.eventQuery, q));
+  }
+
+  @Get(':id') @RequirePermission(...VIEW)
+  async get(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.getEvent(a, parseId(id)));
+  }
+
+  @Post() @RequirePermission(EVENT)
+  async create(@Access() a: AccessContext, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.createEvent(a, parse(S.eventFields, b)));
+  }
+
+  @Patch(':id') @RequirePermission(EVENT)
+  async update(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.updateEvent(a, parseId(id), parseIfMatch(m), parse(S.eventUpdate, b)));
+  }
+
+  @Delete(':id') @HttpCode(204) @RequirePermission(EVENT)
+  async remove(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string) {
+    await this.s.removeEvent(a, parseId(id), parseIfMatch(m));
+  }
+
+  @Post(':id/publish') @RequirePermission(EVENT)
+  publish(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string) {
+    return this.s.publishEvent(a, parseId(id), parseIfMatch(m));
+  }
+
+  @Post(':id/cancel') @RequirePermission(EVENT)
+  async cancel(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.cancelEvent(a, parseId(id), parseIfMatch(m), parse(S.reasonPost, b).reason));
+  }
+
+  @Post(':id/complete') @RequirePermission(EVENT)
+  async complete(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.completeEvent(a, parseId(id), parseIfMatch(m)));
+  }
+
+  @Put(':id/attendance') @RequirePermission(EVENT)
+  async attendance(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.markAttendance(a, parseId(id), parse(S.attendancePut, b).alumniIds));
+  }
+}
+
+@Controller('alumni-contributions')
+export class AlumniContributionsController {
+  constructor(private readonly s: AlumniService) {}
+
+  @Get() @RequirePermission(...VIEW)
+  list(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.listContributions(a, parse(S.contributionQuery, q));
+  }
+
+  @Post() @RequirePermission(MONEY)
+  async create(@Access() a: AccessContext, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.createContribution(a, parse(S.contributionFields, b)));
+  }
+
+  @Patch(':id') @RequirePermission(MONEY)
+  async update(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.updateContribution(a, parseId(id), parseIfMatch(m), parse(S.contributionUpdate, b)));
+  }
+
+  @Post(':id/receive') @RequirePermission(MONEY)
+  async receive(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.receiveContribution(a, parseId(id), parseIfMatch(m), parse(S.receivePost, b)));
+  }
+
+  @Post(':id/cancel') @RequirePermission(MONEY)
+  async cancel(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.cancelContribution(a, parseId(id), parseIfMatch(m), parse(S.reasonPost, b).reason));
+  }
+}
+
+@Controller('me/alumni')
+export class MyAlumniController {
+  constructor(private readonly s: AlumniService) {}
+
+  @Get() @RequirePermission(SELF)
+  get(@Access() a: AccessContext) {
+    return this.s.mine(a);
+  }
+
+  @Put(':id') @RequirePermission(SELF)
+  update(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown) {
+    return this.s.updateMine(a, parseId(id), parseIfMatch(m), parse(S.myProfilePut, b));
+  }
+
+  @Post(':id/events/:eid/register') @RequirePermission(SELF)
+  register(@Access() a: AccessContext, @Param('id') id: string, @Param('eid') eid: string, @Body() b: unknown) {
+    return this.s.register(a, parseId(id), parseId(eid), parse(S.registerPost, b ?? {}).guests);
+  }
+
+  @Post(':id/events/:eid/cancel') @RequirePermission(SELF)
+  unregister(@Access() a: AccessContext, @Param('id') id: string, @Param('eid') eid: string) {
+    return this.s.unregister(a, parseId(id), parseId(eid));
+  }
+
+  @Post(':id/contributions') @RequirePermission(SELF)
+  pledge(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
+    return this.s.pledge(a, parseId(id), parse(S.myPledgePost, b));
+  }
+
+  @Post(':id/contributions/:cid/withdraw') @RequirePermission(SELF)
+  withdraw(@Access() a: AccessContext, @Param('id') id: string, @Param('cid') cid: string) {
+    return this.s.withdrawPledge(a, parseId(id), parseId(cid));
+  }
+
+  @Get(':id/directory') @RequirePermission(SELF)
+  directory(@Access() a: AccessContext, @Param('id') id: string, @Query() q: Record<string, unknown>) {
+    return this.s.directory(a, parseId(id), parse(z.object({ q: z.string().trim().max(100).optional() }), q).q);
+  }
+}

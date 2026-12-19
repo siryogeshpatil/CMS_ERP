@@ -174,6 +174,8 @@ test('the HR report and the workload page count Faculty One', async ({ page }) =
   await expect(teaching).toContainText('With a doctorate1');
   await expect(page.getByRole('region', { name: 'Research' })).toContainText('Journal article');
   await nav(page).getByRole('link', { name: 'Teaching workload' }).click();
+  // The HR report has an Institution picker too; wait for the new page before choosing.
+  await expect(page.getByRole('heading', { name: 'Teaching workload' })).toBeVisible();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
   await expect(page.getByRole('row', { name: 'Faculty One' })).toContainText('Assistant Professor');
 });

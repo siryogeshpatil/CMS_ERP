@@ -58,6 +58,8 @@ import {
   StaffController, StaffRecordsController,
 } from './hr/hr.controller';
 import { HrService } from './hr/hr.service';
+import { AlumniContributionsController, AlumniController, AlumniEventsController, MyAlumniController } from './alumni/alumni.controller';
+import { AlumniService } from './alumni/alumni.service';
 import { MyOnlineExamsController, OnlineExamsController } from './onl/online-exams.controller';
 import { OnlineExamsService } from './onl/online-exams.service';
 import { RateLimiter } from './auth/rate-limit';
@@ -168,6 +170,10 @@ export class AppModule {
         AppraisalCyclesController,
         AppraisalsController,
         MyHrController,
+        AlumniController,
+        AlumniEventsController,
+        AlumniContributionsController,
+        MyAlumniController,
         AnnouncementsController,
       ],
       providers: [
@@ -199,6 +205,7 @@ export class AppModule {
         LibraryService,
         PlacementsService,
         HrService,
+        AlumniService,
       ],
     };
   }
