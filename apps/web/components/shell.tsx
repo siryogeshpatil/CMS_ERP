@@ -100,6 +100,17 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Staff',
+    items: [
+      { href: '/staff', label: 'Staff', permission: ['hrm.staff.view', 'hrm.staff.manage'] },
+      { href: '/leave-requests', label: 'Leave requests', permission: ['hrm.leave.approve', 'hrm.staff.view', 'hrm.staff.manage'] },
+      { href: '/appraisals', label: 'Appraisals', permission: ['hrm.appraisal.review', 'hrm.staff.manage', 'hrm.staff.view'] },
+      { href: '/workload', label: 'Teaching workload', permission: 'hrm.report.view' },
+      { href: '/hr-report', label: 'HR report', permission: 'hrm.report.view' },
+      { href: '/leave-types', label: 'Leave types and rules', permission: 'hrm.staff.manage' },
+    ],
+  },
+  {
     title: 'Placements',
     items: [
       { href: '/placement-drives', label: 'Drives', permission: ['plc.drive.view', 'plc.drive.manage', 'plc.selection.manage'] },
@@ -140,6 +151,7 @@ const sections: { title: string; items: NavItem[] }[] = [
     items: [
       { href: '/portal', label: 'My student portal', permission: 'portal.self.view' },
       { href: '/notifications', label: 'Notifications' },
+      { href: '/my-hr', label: 'My HR' },
       { href: '/my-library', label: 'My library' },
       { href: '/account', label: 'Account security' },
     ],
