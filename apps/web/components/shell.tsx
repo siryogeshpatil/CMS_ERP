@@ -158,6 +158,8 @@ const sections: { title: string; items: NavItem[] }[] = [
     title: 'Communication',
     items: [
       { href: '/announcements', label: 'Announcements', permission: 'ntf.announcement.manage' },
+      { href: '/notification-templates', label: 'Email and SMS templates', permission: 'ntf.template.manage' },
+      { href: '/delivery-log', label: 'Email and SMS log', permission: ['ntf.delivery.view', 'ntf.delivery.manage'] },
       { href: '/grievances', label: 'Grievances', permission: ['grv.grievance.view', 'grv.grievance.handle'] },
       { href: '/grievance-report', label: 'Grievance report', permission: ['grv.grievance.view', 'grv.grievance.handle'] },
       { href: '/grievance-categories', label: 'Grievance categories', permission: 'grv.category.manage' },
