@@ -89,6 +89,17 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Library',
+    items: [
+      { href: '/library-desk', label: 'Circulation desk', permission: 'lib.circulation.manage' },
+      { href: '/library-catalogue', label: 'Catalogue', permission: ['lib.catalogue.view', 'lib.catalogue.manage', 'lib.circulation.manage'] },
+      { href: '/library-loans', label: 'Loans', permission: ['lib.circulation.manage', 'lib.report.view'] },
+      { href: '/library-fines', label: 'Library fines', permission: ['lib.fine.collect', 'lib.fine.waive', 'lib.circulation.manage', 'lib.report.view'] },
+      { href: '/library-report', label: 'Library report', permission: 'lib.report.view' },
+      { href: '/library-settings', label: 'Library settings', permission: ['lib.config.manage', 'lib.circulation.manage'] },
+    ],
+  },
+  {
     title: 'Communication',
     items: [
       { href: '/announcements', label: 'Announcements', permission: 'ntf.announcement.manage' },
@@ -119,6 +130,7 @@ const sections: { title: string; items: NavItem[] }[] = [
     items: [
       { href: '/portal', label: 'My student portal', permission: 'portal.self.view' },
       { href: '/notifications', label: 'Notifications' },
+      { href: '/my-library', label: 'My library' },
       { href: '/account', label: 'Account security' },
     ],
   },

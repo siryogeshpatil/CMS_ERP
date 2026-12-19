@@ -39,6 +39,7 @@ const tabs = [
   { href: '/portal/attendance', label: 'Attendance' },
   { href: '/portal/results', label: 'Results' },
   { href: '/portal/fees', label: 'Fees' },
+  { href: '/portal/library', label: 'Library' },
 ];
 
 /** Phone-first frame for the student portal: a header, the enrolment choice and tabs at the bottom. */
