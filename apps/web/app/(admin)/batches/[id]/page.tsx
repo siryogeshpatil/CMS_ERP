@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
+import { ImportButton } from '@/components/imports';
 import { StatusBadge } from '@/components/resource';
 import { EnrolmentBadge } from '@/components/students';
 import { Alert, Button, Dialog, Field, Input, PageHeader } from '@/components/ui';
@@ -67,6 +68,17 @@ export default function BatchPage() {
         actions={
           <div className="flex items-center gap-2">
             <StatusBadge value={batch.status} />
+            {can('stu.student.manage') && can('stu.enrolment.manage') && batch.status === 'active' ? (
+              <ImportButton
+                template="ST-v1"
+                context={{ batchId: id }}
+                title="Import students from Excel"
+                onDone={() => {
+                  b.reload();
+                  e.reload();
+                }}
+              />
+            ) : null}
             {can('acad.batch.manage') && batch.status === 'active' ? <Button onClick={() => setAdding(true)}>Add division</Button> : null}
           </div>
         }

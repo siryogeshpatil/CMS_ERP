@@ -112,6 +112,33 @@ test('a teacher imports questions into the bank from Excel', async ({ page }) =>
   await expect(page.getByText('Depreciation is a non-cash expense.')).toBeVisible();
 });
 
+test('the office imports a new student into a batch', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Batches', exact: true }).click();
+  await page.getByRole('row', { name: /BCOM-2026/ }).getByRole('link', { name: 'Divisions' }).click();
+  await expect(page.getByRole('heading', { name: BATCH })).toBeVisible();
+  await page.getByRole('button', { name: 'Import from Excel' }).click();
+  const d = page.getByRole('dialog');
+  await expect(d.getByRole('heading', { name: 'Import students from Excel' })).toBeVisible();
+  const wb = await downloadTemplate(page);
+  const head = wb.sheets[0].rows[0];
+  const row = (v: Record<string, Cell>) => head.map((h) => v[String(h)] ?? null);
+  const student = {
+    'First Name': 'Nisha', 'Last Name': 'Kulkarni', 'Date of Birth': '14-02-2008', Gender: 'Female', Mobile: '9876501234', Division: 'A',
+    'Admission Date': '2026-07-01', 'Enrolment No': 'DAC-IMP-001', 'Guardian Relation': 'Father', 'Guardian Name': 'Anil Kulkarni',
+    'Consent Given By': 'Self', 'Consent Notice Version': 'N1',
+  };
+  await attach(page, wb, 'Students', [head, row(student)], 'new-admissions.xlsx');
+  await expect(d.getByText('new-admissions.xlsx: 1 row, no problems.')).toBeVisible();
+  await d.getByRole('button', { name: 'Import 1 row' }).click();
+  await expect(d.getByText('Imported 1 row from new-admissions.xlsx.')).toBeVisible();
+  await d.getByRole('button', { name: 'Close' }).last().click();
+  const students = page.getByRole('region', { name: 'Students' });
+  await expect(students.getByRole('row', { name: /DAC-IMP-001/ })).toContainText('Division A');
+  await students.getByRole('link', { name: 'DAC-IMP-001' }).click();
+  await expect(page.getByRole('heading', { name: /Nisha Kulkarni/ })).toBeVisible();
+});
+
 test('the admin sees every import with its problems and files', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Excel imports', exact: true }).click();

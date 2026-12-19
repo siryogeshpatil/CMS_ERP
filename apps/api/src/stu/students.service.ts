@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { AccessContext, Target } from '../auth/access';
-import { encryptField } from '../auth/crypto';
+import { decryptField, encryptField } from '../auth/crypto';
 import { APP_CONFIG, type AppConfig } from '../common/config';
 import { filter, getRow, insertRow, listRows, selectList, type TableDef, updateRow } from '../common/crud';
 import { DbService, type Tx } from '../common/db.service';
@@ -490,6 +490,60 @@ export class StudentsService {
   // ------------------------------------------------------------ helpers
 
   /** Group, institution and department of a programme version, for scope checks. */
+  // ------------------------------------------------------------ Excel import (ST-v1)
+
+  /** What a students import into one batch can refer to; throws unless the user may create students and enrol them there. */
+  async importContext(tx: Tx, access: AccessContext, batchId: string) {
+    const batch = await getRow<Row>(tx, BATCHES, batchId, 'Batch');
+    const t = await this.programmeTarget(tx, batch.programmeVersionId as string);
+    access.assert('stu.student.manage', { groupId: t.groupId, institutionId: t.institutionId });
+    access.assert('stu.enrolment.manage', t);
+    if (batch.status !== 'active') throw conflict('This batch is inactive');
+    const { rows: pv } = await tx.query(
+      `select p.code || ' ' || v.version_label as label from acad.programme_versions v join acad.programmes p on p.id = v.programme_id where v.id = $1`,
+      [batch.programmeVersionId],
+    );
+    const divisions = (await tx.query(`select id, code from acad.divisions where batch_id = $1 and status = 'active' order by code`, [batchId])).rows as {
+      id: string;
+      code: string;
+    }[];
+    const categories = (
+      await tx.query(`select id, code, name from stu.reservation_categories where group_id = $1 and status = 'active' order by code`, [t.groupId])
+    ).rows as { id: string; code: string; name: string }[];
+    return { batch, target: t, programme: pv[0]?.label as string, divisions, categories };
+  }
+
+  /** The student number of a record in the group with this Aadhaar number, if there is one. */
+  async aadhaarTaken(tx: Tx, groupId: string, aadhaar: string): Promise<string | null> {
+    const { rows } = await tx.query('select student_no from stu.find_by_identity($1, $2)', [groupId, aadhaarHash(aadhaar, this.config.FIELD_ENCRYPTION_KEY)]);
+    return (rows[0]?.student_no as string) ?? null;
+  }
+
+  /** Keeps an Aadhaar number encrypted while a checked import waits to be confirmed. */
+  sealAadhaar(aadhaar: string) {
+    return encryptField(aadhaar, this.config.FIELD_ENCRYPTION_KEY);
+  }
+
+  /** Creates each student with consent, guardian and previous education, and enrols them in the batch, all in one transaction. */
+  importStudents(access: AccessContext, batchId: string, rows: S.ImportedStudent[], after: (tx: Tx, ids: string[]) => Promise<void>) {
+    return this.db.tx(access, async (tx) => {
+      const ctx = await this.importContext(tx, access, batchId);
+      const ids: string[] = [];
+      for (const r of rows) {
+        const { aadhaarSealed, ...student } = r.student;
+        const aadhaar = aadhaarSealed ? decryptField(aadhaarSealed, this.config.FIELD_ENCRYPTION_KEY) : undefined;
+        const created = await this.createStudentIn(tx, access, { ...student, aadhaar, institutionId: ctx.target.institutionId as string });
+        const base = { groupId: ctx.target.groupId, studentId: created.id };
+        if (r.guardian) await insertRow(tx, writable(GUARDIANS), { ...r.guardian, ...base, isPrimary: true }, access.user.id);
+        if (r.education) await insertRow(tx, writable(EDUCATION), { ...r.education, ...base }, access.user.id);
+        await this.createEnrolmentIn(tx, access, { ...r.enrolment, studentId: created.id, programmeVersionId: ctx.batch.programmeVersionId as string, batchId });
+        ids.push(created.id);
+      }
+      await after(tx, ids);
+      return ids;
+    });
+  }
+
   private async programmeTarget(tx: Tx, programmeVersionId: string): Promise<Target> {
     const { rows } = await tx.query(
       `select v.group_id as "groupId", v.institution_id as "institutionId", p.department_id as "departmentId"

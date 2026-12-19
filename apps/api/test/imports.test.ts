@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { zip } from '../src/rpt/export';
+import { isoDate } from '../src/imp/templates';
+import { verhoeffDigit } from '../src/stu/identity';
 import { type Cell, readXlsx, type Workbook, writeWorkbook } from '../src/imp/xlsx';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 import { seedClass } from './seed-class';
@@ -343,5 +345,132 @@ describe('import history', () => {
     expect((await binary(instB, `/imports/${id}/errors`)).status).toBe(404);
     const one = (await faculty.get(`/imports/${id}`)).body;
     expect(one.createdByName).toBe('faculty-a');
+  });
+});
+
+describe('students (ST-v1)', () => {
+  const aadhaar = (n: number) => {
+    const base = `8${String(Date.now() % 1e7).padStart(7, '0')}${String(n).padStart(3, '0')}`;
+    return base + verhoeffDigit(base);
+  };
+  const ST = [
+    'First Name', 'Middle Name', 'Last Name', 'Date of Birth', 'Gender', 'Category', 'Email', 'Mobile', 'Aadhaar', 'ABC ID', 'Division', 'Admission Date', 'Enrolment No', 'PRN',
+    'Guardian Relation', 'Guardian Name', 'Guardian Mobile', 'Guardian Email', 'Previous Level', 'Previous Qualification', 'Previous Board or University',
+    'Previous Institution', 'Previous Year of Passing', 'Previous Marks Obtained', 'Previous Marks Max', 'Consent Given By', 'Consent Notice Version',
+  ];
+  const row = (v: Record<string, Cell>) => ST.map((h) => v[h] ?? null);
+  const q = () => `template=ST-v1&batchId=${ids.batch}`;
+  const a1 = aadhaar(1);
+  const a2 = aadhaar(2);
+
+  beforeAll(async () => {
+    await owner(async (c) => {
+      await c.query(`insert into stu.reservation_categories (group_id, code, name) values ($1, $2, 'Open category')`, [w.groups.g1, `OP${w.suffix}`.slice(0, 16)]);
+      await c.query(`insert into acad.divisions (group_id, institution_id, batch_id, code) values ($1, $2, $3, 'A')`, [w.groups.g1, w.institutions.a, ids.batch]);
+    });
+  });
+
+  it('reads dates typed either way or stored by Excel', () => {
+    expect(isoDate('2007-08-15')).toBe('2007-08-15');
+    expect(isoDate('15/08/2007')).toBe('2007-08-15');
+    expect(isoDate(39309)).toBe('2007-08-15');
+    expect(isoDate('31-02-2007')).toBeNull();
+    expect(isoDate('soon')).toBeNull();
+  });
+
+  it('makes a template for one batch, for people who manage students there', async () => {
+    const wb = await template(instA, `/imports/templates/ST-v1?batchId=${ids.batch}`);
+    expect(wb.sheets.map((s) => s.name)).toEqual(['Students', 'How to fill', '_meta']);
+    expect(wb.sheets[0].rows[0]).toEqual(ST);
+    const guide = wb.sheets[1].rows.map((r) => r.join(' '));
+    expect(guide[0]).toContain('BCW-26');
+    expect(guide.find((g) => g.startsWith('Division'))).toContain('A');
+    expect((await faculty.get(`/imports/templates/ST-v1?batchId=${ids.batch}`)).status).toBe(403);
+    expect((await instB.get(`/imports/templates/ST-v1?batchId=${ids.batch}`)).status).toBe(404);
+  });
+
+  it('checks every column and warns about people who may already have a record', async () => {
+    const wb = await template(instA, `/imports/templates/ST-v1?batchId=${ids.batch}`);
+    const ok = { 'Date of Birth': '2008-03-01', Gender: 'Female', 'Admission Date': '2026-07-01', 'Consent Given By': 'Self', 'Consent Notice Version': 'N1' };
+    const rows: Cell[][] = [
+      ST,
+      row({ ...ok, 'First Name': 'Asha', 'Last Name': 'Rao', 'Date of Birth': '10-01-2006' }),
+      row({ ...ok, 'First Name': 'Bad', 'Date of Birth': '31-02-2008', Gender: 'X', Division: 'Z', Aadhaar: '123412341234' }),
+      row({ ...ok, 'First Name': 'Kid', 'Consent Given By': 'Guardian', 'Previous Level': 'HSC', 'Previous Marks Obtained': 400 }),
+      row({ ...ok, 'First Name': 'Num', 'Enrolment No': 'X-1', Email: 'not-an-email' }),
+      row({ ...ok, 'First Name': 'Num2', 'Enrolment No': 'x-1' }),
+    ];
+    const r = await upload(instA, q(), refill(wb, 'Students', rows));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const issues = (r.body.issues as Issue[]).map((i) => `${i.row} ${i.level} ${i.column}: ${i.message}`);
+    expect(issues).toEqual([
+      '2 warning First Name: Student ' + issues[0].split('Student ')[1],
+      '3 error Date of Birth: A date such as 2007-08-15 or 15-08-2007',
+      '3 error Gender: Female, Male, Transgender or Undisclosed',
+      '3 error Division: "Z" is not a division of this batch',
+      '3 error Aadhaar: Not a valid Aadhaar number (12 digits with a valid check digit)',
+      '4 error Guardian Name: Give the guardian’s name when a guardian consents, and only then',
+      '4 error Previous Qualification: Required with previous education, at least 2 characters',
+      '4 error Previous Board or University: Required with previous education, at least 2 characters',
+      '4 error Previous Year of Passing: A year such as 2025',
+      '4 error Previous Marks Max: Give both marks obtained and maximum marks, or neither',
+      '5 error Email: Invalid email address',
+      '6 error Enrolment No: x-1 appears again (row 5)',
+    ]);
+    expect(issues[0]).toMatch(/same name and date of birth; check this is a different person$/);
+  });
+
+  it('imports new students with guardian, education and consent, keeping Aadhaar encrypted and masked', async () => {
+    const wb = await template(instA, `/imports/templates/ST-v1?batchId=${ids.batch}`);
+    const rows: Cell[][] = [
+      ST,
+      row({
+        'First Name': 'Meera', 'Last Name': 'Joshi', 'Date of Birth': 39309, Gender: 'F', Category: `OP${w.suffix}`.slice(0, 16), Mobile: 9876500001, Aadhaar: Number(a1),
+        Division: 'a', 'Admission Date': 46204, 'Guardian Relation': 'Mother', 'Guardian Name': 'Sunita Joshi', 'Guardian Mobile': '9876500002',
+        'Previous Level': 'Higher secondary', 'Previous Qualification': 'HSC Commerce', 'Previous Board or University': 'Maharashtra Board', 'Previous Year of Passing': 2026,
+        'Previous Marks Obtained': 480, 'Previous Marks Max': 600, 'Consent Given By': 'Guardian', 'Consent Notice Version': 'N1',
+      }),
+      row({ 'First Name': 'Kabir', 'Date of Birth': '2007-11-02', Gender: 'Male', Aadhaar: `${a2.slice(0, 4)} ${a2.slice(4, 8)} ${a2.slice(8)}`, 'Admission Date': '2026-07-01', 'Enrolment No': 'IMP/26/1', 'Consent Given By': 'Self', 'Consent Notice Version': 'N1' }),
+    ];
+    const r = await upload(instA, q(), refill(wb, 'Students', rows), 'new students.xlsx');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.issues).toEqual([]);
+    const col = r.body.columns.indexOf('Aadhaar');
+    expect(r.body.preview[0].values[col]).toBe(`XXXXXXXX${a1.slice(-4)}`);
+    const stored = await owner(async (c) => JSON.stringify((await c.query('select payload from imp.batches where id = $1', [r.body.id])).rows[0].payload));
+    expect(stored).not.toContain(a1);
+    expect(stored).not.toContain(a2.slice(0, 8));
+
+    const ok = await instA.postIf(`/imports/${r.body.id}/confirm`, r.body.version);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.createdCount).toBe(2);
+    const made = await owner(
+      async (c) =>
+        (
+          await c.query(
+            `select s.first_name, s.date_of_birth::text as dob, s.aadhaar_last4, e.enrolment_no, e.admitted_on::text as admitted, d.code as division, e.batch_id,
+                    (select count(*)::int from stu.guardians g where g.student_id = s.id and g.is_primary) as guardians,
+                    (select count(*)::int from stu.education_history h where h.student_id = s.id) as education,
+                    (select given_by from stu.consents k where k.student_id = s.id) as consent
+               from stu.students s join stu.enrolments e on e.student_id = s.id left join acad.divisions d on d.id = e.division_id
+              where s.id in (select unnest(created_ids) from imp.batches where id = $1) order by s.first_name`,
+            [r.body.id],
+          )
+        ).rows,
+    );
+    expect(made.map((m) => [m.first_name, m.dob, m.aadhaar_last4, m.admitted, m.division, m.batch_id === ids.batch, m.guardians, m.education, m.consent])).toEqual([
+      ['Kabir', '2007-11-02', a2.slice(-4), '2026-07-01', null, true, 0, 0, 'self'],
+      ['Meera', '2007-08-15', a1.slice(-4), '2026-07-01', 'A', true, 1, 1, 'guardian'],
+    ]);
+    expect(made[0].enrolment_no).toBe('IMP/26/1');
+
+    const report = readXlsx((await binary(instA, `/imports/${r.body.id}/errors`)).body as Buffer);
+    expect(report.sheets[0].rows[1][8]).toBe(`XXXXXXXX${a1.slice(-4)}`);
+    expect((await binary(instA, `/imports/${r.body.id}/file`)).status).toBe(200);
+
+    const again = await upload(instA, q(), refill(wb, 'Students', rows));
+    const msgs = (again.body.issues as Issue[]).filter((i) => i.level === 'error').map((i) => `${i.row} ${i.column}: ${i.message}`);
+    expect(msgs[0]).toMatch(/^2 Aadhaar: Student .* in your group has this Aadhaar number; enrol that record instead$/);
+    expect(msgs).toContain('3 Enrolment No: IMP/26/1 is already used in this institution');
   });
 });
