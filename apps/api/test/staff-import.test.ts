@@ -176,6 +176,6 @@ describe('faculty and staff (EM-v1)', () => {
     const wb = await template(instA);
     const r = await upload(instB, `template=EM-v1&institutionId=${w.institutions.b}`, refill(wb, [EM, row({ ...ok, 'Employee Code': 'B-1', 'Full Name': 'Someone', Email: mail('b1'), Role: 'faculty' })]));
     expect(r.status).toBe(422);
-    expect(JSON.stringify(r.body)).toContain('another mark sheet, subject, batch or institution');
+    expect(JSON.stringify(r.body)).toContain('another mark sheet, subject, batch, institution or programme version');
   });
 });
