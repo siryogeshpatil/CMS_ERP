@@ -42,6 +42,7 @@ const RUNS: TableDef = {
   fields: {
     groupId: 'group_id', institutionId: 'institution_id', batchId: 'batch_id', periodSeq: 'period_seq', academicYearId: 'academic_year_id',
     revision: 'revision', status: 'status', computedAt: 'computed_at', publishedBy: 'published_by', publishedAt: 'published_at', note: 'note',
+    source: 'source',
   },
 };
 
@@ -49,6 +50,35 @@ type Row = { id: string; version: number; [k: string]: unknown };
 type ListQuery = { limit: number; cursor?: string };
 /** Detained students are barred from the period's exams, as they are from the class list. */
 const ON_ROLL = ['admitted', 'active'];
+
+/** One subject of one student's period, as declared by an earlier system (AR-v1). */
+export interface ImportedSubject {
+  subjectId: string | null;
+  code: string;
+  name: string;
+  credits: number;
+  obtained: number | null;
+  max: number | null;
+  grade: string;
+  points: number;
+  passed: boolean;
+}
+/** One row of a historical results file: a subject, with the period result it belongs to. */
+export interface ImportedResult {
+  periodSeq: number;
+  academicYearId: string;
+  enrolmentId: string;
+  status: 'pass' | 'atkt' | 'fail' | 'withheld';
+  sgpa: number | null;
+  cgpa: number | null;
+  subject: ImportedSubject;
+}
+/** What an import may do to a period's results. */
+export type ImportAction =
+  | { kind: 'new'; revision: number }
+  | { kind: 'replace'; runId: string; academicYearId: string; enrolmentIds: string[] }
+  | { kind: 'revise'; revision: number; enrolmentIds: string[] }
+  | { kind: 'blocked'; message: string };
 
 @Injectable()
 export class ExamsService {
@@ -368,8 +398,9 @@ export class ExamsService {
     return this.db.tx(access, async (tx) => {
       const b = await this.batch(tx, input.batchId);
       access.assert('exm.result.compute', b.target);
-      const draft = (await tx.query(`select id from exm.result_runs where batch_id = $1 and period_seq = $2 and status = 'draft'`, [input.batchId, input.periodSeq]))
+      const draft = (await tx.query(`select id, source from exm.result_runs where batch_id = $1 and period_seq = $2 and status = 'draft'`, [input.batchId, input.periodSeq]))
         .rows[0];
+      if (draft?.source === 'imported') throw conflict('This period has imported results in draft; they are not computed from marks');
       let id = draft?.id as string | undefined;
       if (!id) {
         const rev = (await tx.query('select coalesce(max(revision), 0) + 1 as n from exm.result_runs where batch_id = $1 and period_seq = $2', [input.batchId, input.periodSeq]))
@@ -387,6 +418,7 @@ export class ExamsService {
       const run = await getRow<Row>(tx, RUNS, id, 'Result');
       access.assert('exm.result.compute', (await this.batch(tx, run.batchId as string)).target);
       if (run.status !== 'draft') throw conflict('Only a draft result can be recomputed');
+      if (run.source === 'imported') throw conflict('Imported results are not computed from marks; import a corrected file instead');
       await this.compute(tx, id);
       return { id };
     });
@@ -401,6 +433,7 @@ export class ExamsService {
         const b = await this.batch(tx, run.batchId as string);
         access.assert('exm.result.compute', b.target);
         if (run.status !== 'published') throw conflict('Only the published result can be revised');
+        if (run.source === 'imported') throw conflict('Imported results are not computed from marks; import a corrected file to revise them');
         const newer = await tx.query(`select 1 from exm.result_runs where batch_id = $1 and period_seq = $2 and status = 'draft'`, [run.batchId, run.periodSeq]);
         if (newer.rows[0]) throw conflict('A revision is already in draft');
         const created = await insertRow<Row>(
@@ -471,6 +504,129 @@ export class ExamsService {
       );
       return { data: rows };
     });
+  }
+
+  // ------------------------------------------------------------ historical results (AR-v1)
+
+  /** What a historical results import for a batch needs: its students, periods, years, subjects and current results. */
+  async importContext(tx: Tx, access: AccessContext, batchId: string) {
+    const b = await this.batch(tx, batchId);
+    access.assert('exm.result.compute', b.target);
+    const name = (await tx.query('select name from acad.batches where id = $1', [batchId])).rows[0].name as string;
+    const enrolments = (
+      await tx.query(
+        `select e.id, e.enrolment_no::text as "enrolmentNo", concat_ws(' ', s.first_name, s.middle_name, s.last_name) as name
+           from stu.enrolments e join stu.students s on s.id = e.student_id where e.batch_id = $1 order by e.enrolment_no`,
+        [batchId],
+      )
+    ).rows as { id: string; enrolmentNo: string; name: string }[];
+    const periods = (await tx.query('select seq_no as "seqNo", label from acad.programme_periods where programme_version_id = $1 order by seq_no', [b.programmeVersionId]))
+      .rows as { seqNo: number; label: string }[];
+    const years = (await tx.query('select id, label from acad.academic_years where institution_id = $1 order by start_date', [b.target.institutionId])).rows as {
+      id: string;
+      label: string;
+    }[];
+    const curriculum = (
+      await tx.query(
+        `select pp.seq_no as "periodSeq", sub.id, sub.code::text as code, sub.name, coalesce(cs.credits_override, sub.credits)::float8 as credits
+           from acad.curriculum_subjects cs join acad.programme_periods pp on pp.id = cs.programme_period_id
+           join acad.subjects sub on sub.id = cs.subject_id
+          where pp.programme_version_id = $1 order by pp.seq_no, sub.code`,
+        [b.programmeVersionId],
+      )
+    ).rows as { periodSeq: number; id: string; code: string; name: string; credits: number }[];
+    const subjects = (await tx.query('select id, code::text as code, name, credits::float8 as credits from acad.subjects where institution_id = $1', [b.target.institutionId]))
+      .rows as { id: string; code: string; name: string; credits: number }[];
+    const runs = (
+      await tx.query(
+        `select r.id, r.period_seq as "periodSeq", r.revision, r.status, r.source, r.academic_year_id as "academicYearId",
+                coalesce((select array_agg(x.enrolment_id) from exm.results x where x.run_id = r.id), '{}') as "enrolmentIds"
+           from exm.result_runs r where r.batch_id = $1 and r.status <> 'superseded'`,
+        [batchId],
+      )
+    ).rows as { id: string; periodSeq: number; revision: number; status: string; source: string; academicYearId: string; enrolmentIds: string[] }[];
+    const maxRev = new Map(
+      (await tx.query('select period_seq as p, max(revision) as n from exm.result_runs where batch_id = $1 group by period_seq', [batchId])).rows.map((r) => [
+        r.p as number,
+        r.n as number,
+      ]),
+    );
+    const action = (periodSeq: number): ImportAction => {
+      const draft = runs.find((r) => r.periodSeq === periodSeq && r.status === 'draft');
+      const published = runs.find((r) => r.periodSeq === periodSeq && r.status === 'published');
+      if (draft?.source === 'computed') return { kind: 'blocked', message: `Period ${periodSeq} has results computed from marks in draft; publish them first` };
+      if (draft) return { kind: 'replace', runId: draft.id, academicYearId: draft.academicYearId, enrolmentIds: draft.enrolmentIds };
+      if (published?.source === 'computed') return { kind: 'blocked', message: `Period ${periodSeq} has results computed from marks; correct them with Revise` };
+      if (published) return { kind: 'revise', revision: (maxRev.get(periodSeq) ?? 0) + 1, enrolmentIds: published.enrolmentIds };
+      return { kind: 'new', revision: (maxRev.get(periodSeq) ?? 0) + 1 };
+    };
+    return { target: { ...b.target, groupId: b.target.groupId as string, institutionId: b.target.institutionId as string }, batch: { id: batchId, code: b.code, name }, enrolments, periods, years, curriculum, subjects, action };
+  }
+
+  /**
+   * Loads historical results as draft runs marked imported, one per period: a new run, a replacement
+   * of an imported draft's results, or a new revision of a published imported result. Publishing
+   * stays a separate, permission-checked step.
+   */
+  importResults(access: AccessContext, batchId: string, rows: ImportedResult[], note: string, after: (tx: Tx, ids: string[]) => Promise<void>) {
+    return this.db.tx(
+      access,
+      async (tx) => {
+        const ctx = await this.importContext(tx, access, batchId);
+        const byPeriod = new Map<number, ImportedResult[]>();
+        for (const r of rows) byPeriod.set(r.periodSeq, [...(byPeriod.get(r.periodSeq) ?? []), r]);
+        const ids: string[] = [];
+        for (const [periodSeq, list] of [...byPeriod].sort((a, b) => a[0] - b[0])) {
+          const action = ctx.action(periodSeq);
+          const academicYearId = list[0].academicYearId;
+          let runId: string;
+          if (action.kind === 'blocked') throw conflict(`${action.message}; upload the file again once that is settled`);
+          if (action.kind === 'replace') {
+            if (action.academicYearId !== academicYearId) throw conflict(`Period ${periodSeq} already has imported results in draft for another academic year`);
+            runId = action.runId;
+            await tx.query('delete from exm.results where run_id = $1', [runId]);
+            await tx.query('update exm.result_runs set computed_at = now(), note = $2 where id = $1', [runId, note.slice(0, 500)]);
+          } else {
+            runId = (
+              await insertRow<Row>(
+                tx,
+                RUNS,
+                {
+                  groupId: ctx.target.groupId, institutionId: ctx.target.institutionId, batchId, periodSeq, academicYearId,
+                  revision: action.revision, note: note.slice(0, 500), source: 'imported',
+                },
+                access.user.id,
+              )
+            ).id;
+            await tx.query('update exm.result_runs set computed_at = now() where id = $1', [runId]);
+          }
+          const byStudent = new Map<string, ImportedResult[]>();
+          for (const r of list) byStudent.set(r.enrolmentId, [...(byStudent.get(r.enrolmentId) ?? []), r]);
+          for (const [enrolmentId, subs] of byStudent) {
+            const subjects = subs.map(({ subject: s }) => ({
+              subjectId: s.subjectId, code: s.code, name: s.name, credits: s.credits, taken: true, withheld: subs[0].status === 'withheld',
+              heads: {}, total: s.obtained ?? 0, max: s.max ?? 0, grace: 0,
+              percent: s.obtained !== null && s.max ? Math.round((s.obtained / s.max) * 10000) / 100 : 0,
+              passed: s.passed, grade: s.grade, points: s.points,
+            }));
+            const attempted = subs.reduce((n, r) => n + r.subject.credits, 0);
+            const earned = subs.reduce((n, r) => n + (r.subject.passed ? r.subject.credits : 0), 0);
+            const { rows: made } = await tx.query(
+              `insert into exm.results (group_id, institution_id, run_id, enrolment_id, status, sgpa, cgpa, credits_attempted, credits_earned, backlogs, subjects, created_by)
+               values ($1, $2, $3, $4, $5::exm.result_status, $6, $7, $8, $9, $10, $11::jsonb, $12) returning id`,
+              [
+                ctx.target.groupId, ctx.target.institutionId, runId, enrolmentId, subs[0].status, subs[0].sgpa, subs[0].cgpa,
+                attempted, earned, subs.filter((r) => !r.subject.passed).length, JSON.stringify(subjects), access.user.id,
+              ],
+            );
+            ids.push(made[0].id as string);
+          }
+        }
+        await after(tx, ids);
+        return ids;
+      },
+      { reason: note },
+    );
   }
 
   // ------------------------------------------------------------ computation

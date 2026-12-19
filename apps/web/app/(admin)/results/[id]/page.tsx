@@ -31,6 +31,7 @@ interface Run {
   periodSeq: number;
   revision: number;
   status: string;
+  source: 'computed' | 'imported';
   computedAt: string | null;
   publishedAt: string | null;
   note: string | null;
@@ -61,6 +62,7 @@ export default function ResultRunPage() {
   if (run.error) return <Alert>{run.error.status === 404 ? 'This result does not exist or is outside your access.' : errorText(run.error)}</Alert>;
   if (!run.data) return <p className="text-sm text-muted">Loading…</p>;
   const r = run.data;
+  const imported = r.source === 'imported';
   const counts = r.results.reduce<Record<string, number>>((t, x) => ({ ...t, [x.status]: (t[x.status] ?? 0) + 1 }), {});
 
   const recompute = async () => {
@@ -85,11 +87,12 @@ export default function ResultRunPage() {
       </p>
       <PageHeader
         title={`${r.batchCode} · Period ${r.periodSeq} results`}
-        description={`Revision ${r.revision} · computed ${when(r.computedAt)}${r.publishedAt ? ` · published ${when(r.publishedAt)}` : ''}${r.note ? ` · ${r.note}` : ''}`}
+        description={`Revision ${r.revision} · ${imported ? 'imported' : 'computed'} ${when(r.computedAt)}${r.publishedAt ? ` · published ${when(r.publishedAt)}` : ''}${r.note ? ` · ${r.note}` : ''}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <RunBadge status={r.status} />
-            {r.status === 'draft' && can('exm.result.compute') ? (
+            {imported ? <span className="rounded bg-surface px-2 py-0.5 text-xs font-medium text-muted ring-1 ring-line">Imported</span> : null}
+            {r.status === 'draft' && !imported && can('exm.result.compute') ? (
               <Button variant="secondary" busy={busy} onClick={recompute}>
                 Recompute
               </Button>
@@ -103,7 +106,7 @@ export default function ResultRunPage() {
                 onDone={run.reload}
               />
             ) : null}
-            {r.status === 'published' && can('exm.result.compute') ? <Button onClick={() => setRevising(true)}>Revise</Button> : null}
+            {r.status === 'published' && !imported && can('exm.result.compute') ? <Button onClick={() => setRevising(true)}>Revise</Button> : null}
           </div>
         }
       />
@@ -113,6 +116,11 @@ export default function ResultRunPage() {
             <span className="whitespace-pre-line">{error}</span>
           </Alert>
         </div>
+      ) : null}
+      {imported ? (
+        <p className="mb-2 text-sm text-muted">
+          Loaded from an earlier system as it was declared, not computed from marks here. To correct it, import a corrected file from the Results page.
+        </p>
       ) : null}
       <p className="mb-4 text-sm">
         {r.results.length} students · {counts.pass ?? 0} pass · {counts.atkt ?? 0} ATKT · {counts.fail ?? 0} fail
@@ -177,13 +185,14 @@ export default function ResultRunPage() {
                               <td className="py-1 pr-3">
                                 {Object.entries(s.heads)
                                   .map(([h, v]) => `${h} ${v.absent ? 'AB' : v.obtained}/${v.outOf}${v.passed ? '' : ' ✗'}`)
-                                  .join(', ')}
+                                  .join(', ') || '—'}
                               </td>
-                              <td className="py-1 pr-3">
-                                {s.total}/{s.max}
-                              </td>
+                              <td className="py-1 pr-3">{s.max ? `${s.total}/${s.max}` : '—'}</td>
                               <td className="py-1 pr-3">{s.grace || '—'}</td>
-                              <td className="py-1 pr-3 font-medium">{s.withheld ? 'Withheld' : `${s.grade} (${s.points})`}</td>
+                              <td className="py-1 pr-3 font-medium">
+                                {s.withheld ? 'Withheld' : `${s.grade} (${s.points})`}
+                                {imported && !s.passed ? ' ✗' : ''}
+                              </td>
                               <td className="py-1 pr-3">{s.credits}</td>
                             </tr>
                           ))}

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
+import { ImportButton } from '@/components/imports';
 import { BatchYearPicker, RunBadge, useClassFromUrl, when } from '@/components/exams';
 import { Alert, Button, EmptyState, Field, Input, PageHeader } from '@/components/ui';
 import { type Page, post } from '@/lib/api';
@@ -14,6 +15,7 @@ interface Run {
   periodSeq: number;
   revision: number;
   status: string;
+  source: 'computed' | 'imported';
   computedAt: string | null;
   publishedAt: string | null;
   note: string | null;
@@ -60,10 +62,13 @@ function Results() {
         </Field>
       </BatchYearPicker>
       {can('exm.result.compute') ? (
-        <div className="mb-4">
+        <div className="mb-4 flex flex-wrap items-center gap-2">
           <Button onClick={compute} busy={busy} disabled={!cls.batchId || !cls.academicYearId || !period}>
             Compute results
           </Button>
+          {cls.batchId ? (
+            <ImportButton template="AR-v1" context={{ batchId: cls.batchId }} title="Import past results from Excel" label="Import past results" onDone={() => runs.reload()} />
+          ) : null}
         </div>
       ) : null}
       {error ? (
@@ -80,7 +85,7 @@ function Results() {
       ) : !runs.data ? (
         <p className="text-sm text-muted">Loading…</p>
       ) : runs.data.data.length === 0 ? (
-        <EmptyState title="No results yet">Compute them once every exam's marks are approved.</EmptyState>
+        <EmptyState title="No results yet">Compute them once every exam's marks are approved, or import past results from an earlier system.</EmptyState>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-line bg-white">
           <table className="w-full text-sm">
@@ -89,6 +94,7 @@ function Results() {
                 <th className="px-4 py-2 font-medium">Period</th>
                 <th className="px-4 py-2 font-medium">Revision</th>
                 <th className="px-4 py-2 font-medium">Status</th>
+                <th className="px-4 py-2 font-medium">Source</th>
                 <th className="px-4 py-2 font-medium">Computed</th>
                 <th className="px-4 py-2 font-medium">Published</th>
                 <th className="px-4 py-2 font-medium">Note</th>
@@ -108,6 +114,7 @@ function Results() {
                     <td className="px-4 py-2">
                       <RunBadge status={r.status} />
                     </td>
+                    <td className="px-4 py-2">{r.source === 'imported' ? 'Imported' : 'Computed'}</td>
                     <td className="px-4 py-2">{when(r.computedAt)}</td>
                     <td className="px-4 py-2">{when(r.publishedAt)}</td>
                     <td className="px-4 py-2">{r.note ?? '—'}</td>
