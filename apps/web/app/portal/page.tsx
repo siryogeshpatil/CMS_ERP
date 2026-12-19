@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { errorText, useResource } from '@/components/academics';
+import { rupees } from '@/components/fees';
 import { type Slot, SlotRow, Standing, todayWeekday, useEnrolment, weekdays } from '@/components/portal';
 import { Alert } from '@/components/ui';
 
@@ -19,12 +20,20 @@ export default function PortalHome() {
   const name = [e.firstName, e.middleName, e.lastName].filter(Boolean).join(' ');
   const fb = useResource<{ data: { id: string; submittedAt: string | null; closesAt: string }[] }>(`/me/enrolments/${e.enrolmentId}/feedback`);
   const toGive = fb.data?.data.filter((f) => !f.submittedAt && Date.parse(f.closesAt) > Date.now()).length ?? 0;
+  const fees = useResource<{ data: { balance: number; dueDate: string }[] }>(`/me/enrolments/${e.enrolmentId}/fees`);
+  const owed = fees.data?.data.filter((i) => i.balance > 0) ?? [];
+  const owedTotal = owed.reduce((t, i) => t + i.balance, 0);
 
   return (
     <div className="space-y-4">
       {toGive ? (
         <Link href="/portal/feedback" className="block rounded-lg border border-brand bg-brand/5 p-4 text-sm font-medium text-brand">
           Feedback to give: {toGive} form{toGive === 1 ? '' : 's'} open
+        </Link>
+      ) : null}
+      {owedTotal > 0 ? (
+        <Link href="/portal/fees" className="block rounded-lg border border-accent/50 bg-accent/10 p-4 text-sm font-medium text-ink">
+          Fees due: {rupees(owedTotal)} by {owed.map((i) => i.dueDate).sort()[0]}
         </Link>
       ) : null}
       <section aria-label="My details" className="rounded-lg border border-line bg-white p-4">

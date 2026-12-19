@@ -32,3 +32,19 @@ export function parseIfMatch(header: string | undefined): number {
   if (!m) throw new Problem(400, 'bad-request', 'Malformed If-Match header');
   return Number(m[1]);
 }
+
+/**
+ * The update form of a create schema: every field optional and without its default, so a
+ * partial update (PATCH) changes only the fields it sends. A plain `.partial()` keeps zod
+ * defaults, which would silently reset fields the caller left out.
+ */
+export function updateOf<T extends z.ZodObject>(schema: T) {
+  const shape = Object.fromEntries(
+    Object.entries(schema.shape).map(([k, v]) => {
+      let f = v as z.ZodType;
+      while (f instanceof z.ZodDefault || f instanceof z.ZodOptional) f = (f as z.ZodDefault<z.ZodType> | z.ZodOptional<z.ZodType>).unwrap() as z.ZodType;
+      return [k, f.optional()];
+    }),
+  );
+  return z.strictObject(shape) as unknown as ReturnType<T['partial']>;
+}

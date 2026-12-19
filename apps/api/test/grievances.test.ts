@@ -103,6 +103,8 @@ describe('grievance categories', () => {
     const off = await instA.post('/grievance-categories', { ...fields, code: 'OLD', name: 'Old' });
     const edited = await instA.patch(`/grievance-categories/${off.body.id}`, { active: false }, off.body.version);
     expect(edited.body.active).toBe(false);
+    const kept = await instA.patch(`/grievance-categories/${ids.acad}`, { description: 'Teaching, internal marks and exams' }, c.body.version);
+    expect(kept.body).toMatchObject({ handlerUserId: supportUser.id, escalateToUserId: w.users.instAdminA.id, slaHours: 72 });
     expect((await instA.patch(`/grievance-categories/${off.body.id}`, { active: true }, off.body.version)).status).toBe(412);
 
     const forStudent = (await students.s1.get(`${mine('s1')}/categories`)).body.data.map((x: { name: string }) => x.name);

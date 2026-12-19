@@ -164,7 +164,7 @@ test('published outcomes are read-only', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Programmes', exact: true }).click();
   await page.getByRole('link', { name: 'Versions' }).first().click();
-  await page.getByRole('link', { name: 'Structure' }).first().click();
+  await page.getByRole('main').getByRole('link', { name: 'Structure', exact: true }).first().click();
   await page.getByRole('link', { name: 'Outcomes', exact: true }).click();
   await expect(page.getByText('This version is published.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add programme outcome' })).toHaveCount(0);
