@@ -25,6 +25,21 @@ const schema = z.object({
   FILE_STORAGE_DIR: z.string().min(1).default('local-files'),
   // The largest upload the server reads at all; each assignment sets its own lower limit.
   UPLOAD_MAX_MB: z.coerce.number().int().min(1).max(200).default(50),
+  // Email: 'dev' keeps messages in memory (and in MAIL_OUTBOX_DIR when set); 'smtp' sends through
+  // SMTP_URL, such as smtps://user:password@smtp.example.com:465, from EMAIL_FROM.
+  EMAIL_TRANSPORT: z.enum(['dev', 'smtp']).default('dev'),
+  SMTP_URL: z.string().url().optional(),
+  EMAIL_FROM: z.string().min(3).optional(),
+  // SMS: 'off' skips SMS, 'dev' keeps messages in memory, 'http' posts JSON
+  // {to, message, dltTemplateId, sender} to SMS_HTTP_URL with SMS_HTTP_TOKEN as a bearer token,
+  // which fits most Indian SMS gateways directly or through a small relay.
+  SMS_TRANSPORT: z.enum(['off', 'dev', 'http']).default('dev'),
+  SMS_HTTP_URL: z.string().url().optional(),
+  SMS_HTTP_TOKEN: z.string().optional(),
+  // The 6-character sender ID (header) registered on DLT.
+  SMS_SENDER_ID: z.string().regex(/^[A-Za-z0-9]{3,11}$/).optional(),
+  // How often queued email and SMS are sent; 0 turns the background sender off (tests).
+  NOTIFY_DISPATCH_SECONDS: z.coerce.number().int().min(0).max(3600).default(30),
   ENABLE_API_DOCS: z
     .enum(['true', 'false'])
     .default('false')
@@ -41,6 +56,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   if (parsed.data.MAIL_OUTBOX_DIR && env.NODE_ENV === 'production') {
     throw new Error('Invalid configuration: MAIL_OUTBOX_DIR is for development and cannot be used with NODE_ENV=production');
+  }
+  if (parsed.data.EMAIL_TRANSPORT === 'smtp' && (!parsed.data.SMTP_URL || !parsed.data.EMAIL_FROM)) {
+    throw new Error('Invalid configuration: EMAIL_TRANSPORT=smtp needs SMTP_URL and EMAIL_FROM');
+  }
+  if (parsed.data.SMS_TRANSPORT === 'http' && (!parsed.data.SMS_HTTP_URL || !parsed.data.SMS_SENDER_ID)) {
+    throw new Error('Invalid configuration: SMS_TRANSPORT=http needs SMS_HTTP_URL and SMS_SENDER_ID');
   }
   if (env.NODE_ENV === 'production' && !env.FILE_STORAGE_DIR) {
     throw new Error('Invalid configuration: FILE_STORAGE_DIR must be set in production');

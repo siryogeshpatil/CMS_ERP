@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { APP_CONFIG, type AppConfig } from '../common/config';
+import type { Transport } from '../ntf/transport';
 
 export interface OutgoingMessage {
   to: string;
@@ -82,5 +83,20 @@ export class DevMailer extends Mailer {
     const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${message.template}-${safeTo}.txt`);
     await writeFile(file, `To: ${message.to}\nSubject: ${subject}\n\n${body}`, { mode: 0o600 });
     this.logger.log(`wrote ${message.template} for ${message.to} to ${file}`);
+  }
+}
+
+/** Sends through the server's email provider (EMAIL_TRANSPORT=smtp). */
+export class TransportMailer extends Mailer {
+  constructor(
+    private readonly config: AppConfig,
+    private readonly transport: Transport,
+  ) {
+    super();
+  }
+
+  async send(message: OutgoingMessage): Promise<void> {
+    const { subject, body } = renderMessage(message, this.config.WEB_BASE_URL);
+    await this.transport.send({ channel: 'email', to: message.to, subject, body });
   }
 }

@@ -2,6 +2,7 @@
 
 import QRCode from 'qrcode';
 import { useState } from 'react';
+import { ChannelPreferences } from '@/components/notify';
 import { Alert, Button, Field, Input, PageHeader } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -127,6 +128,10 @@ export default function AccountPage() {
         <section className="rounded-lg border border-line bg-white p-6">
           <h2 className="mb-4 font-semibold text-navy">Two-step verification</h2>
           <MfaSetup />
+        </section>
+        <section className="rounded-lg border border-line bg-white p-6">
+          <h2 className="mb-4 font-semibold text-navy">Email and SMS</h2>
+          <ChannelPreferences />
         </section>
         <section className="rounded-lg border border-line bg-white p-6">
           <h2 className="mb-4 font-semibold text-navy">Password</h2>

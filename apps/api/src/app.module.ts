@@ -3,7 +3,7 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { AuditController } from './audit/audit.controller';
 import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
-import { DevMailer, Mailer } from './auth/mailer';
+import { DevMailer, Mailer, TransportMailer } from './auth/mailer';
 import {
   CurriculumSubjectsController, ProgrammeCategoriesController, ProgrammePeriodsController, ProgrammesController,
   ProgrammeVersionsController, RegulationsController, RegulationVersionsController, SubjectsController,
@@ -35,6 +35,14 @@ import { QuestionsService } from './qbk/questions.service';
 import { FeedbackController, MyFeedbackController } from './fbk/feedback.controller';
 import { AnnouncementsController, MyNotificationsController } from './ntf/notifications.controller';
 import { NotificationsService } from './ntf/notifications.service';
+import {
+  MyNotificationPreferencesController,
+  NotificationDeliveriesController,
+  NotificationKindsController,
+  NotificationTemplatesController,
+} from './ntf/delivery.controller';
+import { DeliveryService } from './ntf/delivery.service';
+import { Transport } from './ntf/transport';
 import { FeedbackService } from './fbk/feedback.service';
 import { GrievanceCategoriesController, GrievancesController, MyGrievancesController } from './grv/grievances.controller';
 import { GrievancesService } from './grv/grievances.service';
@@ -189,11 +197,20 @@ export class AppModule {
         EarlyWarningController,
         DashboardController,
         ReportsController,
+        NotificationKindsController,
+        NotificationTemplatesController,
+        MyNotificationPreferencesController,
+        NotificationDeliveriesController,
         AnnouncementsController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
-        { provide: Mailer, useClass: DevMailer },
+        Transport,
+        {
+          provide: Mailer,
+          useFactory: (t: Transport) => (config.EMAIL_TRANSPORT === 'smtp' ? new TransportMailer(config, t) : new DevMailer(config)),
+          inject: [Transport],
+        },
         { provide: APP_GUARD, useClass: SessionGuard },
         { provide: APP_FILTER, useClass: ProblemFilter },
         DbService,
@@ -226,6 +243,7 @@ export class AppModule {
         EarlyWarningService,
         DashboardService,
         ReportsService,
+        DeliveryService,
       ],
     };
   }
