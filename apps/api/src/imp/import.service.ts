@@ -14,6 +14,7 @@ import { HrService } from '../hr/hr.service';
 import { CurriculumService } from '../acad/curriculum.service';
 import { FeedbackService } from '../fbk/feedback.service';
 import { FeesService } from '../fin/fees.service';
+import { AlumniService } from '../alumni/alumni.service';
 import { AttendanceService } from '../att/attendance.service';
 import { type Deps, type RowError, type SheetRow, type TemplateDef, TEMPLATES } from './templates';
 import { type Cell, readXlsx, SpreadsheetError, type Workbook, writeWorkbook } from './xlsx';
@@ -63,6 +64,7 @@ export class ImportService {
     private readonly feedback: FeedbackService,
     private readonly attendance: AttendanceService,
     private readonly fees: FeesService,
+    private readonly alumni: AlumniService,
   ) {}
 
   templates(access: AccessContext) {
@@ -297,7 +299,7 @@ export class ImportService {
   }
 
   private deps(access: AccessContext): Deps {
-    return { exams: this.exams, questions: this.questions, students: this.students, hr: this.hr, curriculum: this.curriculum, feedback: this.feedback, attendance: this.attendance, fees: this.fees, read: (fn) => this.db.tx(access, fn) };
+    return { exams: this.exams, questions: this.questions, students: this.students, hr: this.hr, curriculum: this.curriculum, feedback: this.feedback, attendance: this.attendance, fees: this.fees, alumni: this.alumni, read: (fn) => this.db.tx(access, fn) };
   }
 
   /** The hidden sheet must name this template and the same context, so a file goes back where it came from. */

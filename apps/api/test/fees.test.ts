@@ -248,7 +248,8 @@ describe('refunds', () => {
 describe('reports and guard rails', () => {
   it('reports dues, relief by kind and funder, and collections by mode', async () => {
     expect((await faculty.get(`/fees/report?institutionId=${w.institutions.a}&from=${day(-7)}&to=${day(0)}`)).status).toBe(403);
-    const r = await instA.get(`/fees/report?institutionId=${w.institutions.a}&from=${day(-7)}&to=${day(0)}`);
+    // The report counts by the institution's day (Indian time), which is a day ahead of UTC late in the UTC evening.
+    const r = await instA.get(`/fees/report?institutionId=${w.institutions.a}&from=${day(-7)}&to=${day(1)}`);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.summary).toMatchObject({ invoices: 2, billed: 59001, relief: 17000, netPaid: 5000.5, outstanding: 37000.5 });
     expect(r.body.relief).toEqual([

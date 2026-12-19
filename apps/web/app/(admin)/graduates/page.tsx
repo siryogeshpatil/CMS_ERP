@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
+import { ImportButton } from '@/components/imports';
 import { useInstitutionChoice } from '@/components/library';
 import { Alert, Badge, Button, EmptyState, Field, Input, PageHeader, Select } from '@/components/ui';
 import { type Page, post, query } from '@/lib/api';
@@ -50,7 +51,12 @@ export default function GraduatesPage() {
     <div>
       <PageHeader
         title="Convert graduates to alumni"
-        description="Students whose enrolment is completed. Converting them creates their alumni record and moves the enrolment to alumni; this cannot be undone."
+        description="Students whose enrolment is completed. Converting them creates their alumni record and moves the enrolment to alumni; this cannot be undone. To add graduates from before this system, or many alumni's details at once, choose their batch and import from Excel."
+        actions={
+          batchId ? (
+            <ImportButton template="AL-v1" context={{ batchId }} title="Import alumni from Excel" label="Import alumni" onDone={() => list.reload()} />
+          ) : null
+        }
       />
       {picker}
       <div className="mb-4 grid max-w-xl grid-cols-2 gap-3">
