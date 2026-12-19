@@ -16,7 +16,17 @@ interface NavItem {
 }
 
 const sections: { title: string; items: NavItem[] }[] = [
-  { title: 'Overview', items: [{ href: '/', label: 'Dashboard' }] },
+  {
+    title: 'Overview',
+    items: [
+      { href: '/', label: 'Dashboard' },
+      {
+        href: '/reports',
+        label: 'Reports',
+        permission: ['stu.student.view', 'stu.student.manage', 'att.report.view', 'fin.report.view', 'exm.result.view', 'exm.result.publish', 'ews.flag.view', 'ews.flag.manage', 'lib.report.view', 'lib.circulation.manage'],
+      },
+    ],
+  },
   {
     title: 'Organisation',
     items: [
