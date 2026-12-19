@@ -26,6 +26,8 @@ interface Settings {
   version: number | null;
   leaveYearStartMonth: number;
   weeklyOff: number[];
+  leaveWorkflowId: string | null;
+  leaveWorkflowName: string | null;
 }
 
 export default function LeaveTypesPage() {
@@ -113,6 +115,8 @@ function SettingsForm({ s, saved, onSaved }: { s: Settings; saved: boolean; onSa
   const { can } = useSession();
   const [month, setMonth] = useState(String(s.leaveYearStartMonth));
   const [off, setOff] = useState<number[]>(s.weeklyOff);
+  const [workflow, setWorkflow] = useState(s.leaveWorkflowId ?? '');
+  const workflows = useResource<{ data: { id: string; name: string; active: boolean }[] }>(can('wfl.workflow.manage') ? `/workflows?institutionId=${s.institutionId}` : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = async (e: React.FormEvent) => {
@@ -120,7 +124,7 @@ function SettingsForm({ s, saved, onSaved }: { s: Settings; saved: boolean; onSa
     setBusy(true);
     setError(null);
     try {
-      await api('PUT', '/hr/settings', { body: { institutionId: s.institutionId, leaveYearStartMonth: Number(month), weeklyOff: off }, ifMatch: s.version ?? undefined });
+      await api('PUT', '/hr/settings', { body: { institutionId: s.institutionId, leaveYearStartMonth: Number(month), weeklyOff: off, leaveWorkflowId: workflow || null }, ifMatch: s.version ?? undefined });
       onSaved();
     } catch (err) {
       setError(errorText(err));
@@ -155,6 +159,26 @@ function SettingsForm({ s, saved, onSaved }: { s: Settings; saved: boolean; onSa
           ))}
         </div>
       </fieldset>
+      {!can('wfl.workflow.manage') ? (
+        <p>Approval workflow for leave: {s.leaveWorkflowName ?? 'none; approvers decide leave directly'}.</p>
+      ) : (
+      <div className="max-w-md">
+        <Field label="Approval workflow for leave" hint="Each request then goes through the workflow's steps in Approvals. With none, approvers decide leave here.">
+          {(id) => (
+            <Select id={id} value={workflow} onChange={(e) => setWorkflow(e.target.value)}>
+              <option value="">None: decide leave directly</option>
+              {(workflows.data?.data ?? [])
+                .filter((x) => x.active || x.id === workflow)
+                .map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                  </option>
+                ))}
+            </Select>
+          )}
+        </Field>
+      </div>
+      )}
       {can('hrm.staff.manage') ? (
         <Button type="submit" busy={busy}>
           Save

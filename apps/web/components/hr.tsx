@@ -84,6 +84,10 @@ export interface LeaveRow {
   appliedAt: string;
   available?: number | null;
   canDecide?: boolean;
+  /** Set when the leave goes through an approval workflow. */
+  workflowRequestId?: string | null;
+  workflowStatus?: string | null;
+  workflowStep?: string | null;
 }
 export interface Criterion {
   key: string;

@@ -21,6 +21,8 @@ export const settingsPut = z.strictObject({
   institutionId: uuid,
   leaveYearStartMonth: z.number().int().min(1).max(12),
   weeklyOff: z.array(z.number().int().min(1).max(7)).max(3),
+  /** The approval workflow leave requests go through; null: approvers decide them directly. */
+  leaveWorkflowId: uuid.nullable().default(null),
 });
 
 const staffShape = {
@@ -220,10 +222,11 @@ const LEAVE = `
          r.leave_type_id as "leaveTypeId", t.code::text as "typeCode", t.name as "typeName", r.leave_year as "leaveYear",
          r.from_date::text as "fromDate", r.to_date::text as "toDate", r.half, r.days::float8 as days, r.reason, r.status,
          dc.display_name as "decidedBy", r.decided_at as "decidedAt", r.decision_note as "decisionNote", r.cancelled_at as "cancelledAt",
-         r.cancel_reason as "cancelReason", r.created_at as "appliedAt"
+         r.cancel_reason as "cancelReason", r.created_at as "appliedAt", r.workflow_request_id as "workflowRequestId", wq.status as "workflowStatus",
+         case when wq.status = 'in_progress' then wq.steps -> (wq.current_seq - 1) ->> 'name' end as "workflowStep"
     from hrm.leave_requests r join hrm.staff s on s.id = r.staff_id join iam.users u on u.id = s.user_id
     join hrm.leave_types t on t.id = r.leave_type_id left join org.departments d on d.id = s.department_id
-    left join iam.users dc on dc.id = r.decided_by`;
+    left join iam.users dc on dc.id = r.decided_by left join wfl.requests wq on wq.id = r.workflow_request_id`;
 const LEAVE_TYPE = `
   select t.id, t.version, t.group_id as "groupId", t.institution_id as "institutionId", t.code::text as code, t.name,
          t.annual_quota::float8 as "annualQuota", t.half_day_allowed as "halfDayAllowed", t.max_days_at_once::float8 as "maxDaysAtOnce",
@@ -274,17 +277,23 @@ export class HrService {
       const groupId = await this.groupOf(tx, input.institutionId);
       access.assert('hrm.staff.manage', { groupId, institutionId: input.institutionId });
       const off = [...new Set(input.weeklyOff)].sort();
+      if (input.leaveWorkflowId) {
+        const wf = (await tx.query('select active from wfl.workflows where id = $1 and institution_id = $2', [input.leaveWorkflowId, input.institutionId])).rows[0];
+        if (!wf) throw invalid('Choose a workflow of this institution for leave');
+        if (!wf.active) throw invalid('This workflow is inactive');
+      }
       const s = (await tx.query('select version from hrm.settings where institution_id = $1', [input.institutionId])).rows[0];
       if (!s) {
         await tx.query(
-          'insert into hrm.settings (institution_id, group_id, leave_year_start_month, weekly_off, created_by, updated_by) values ($1, $2, $3, $4, $5, $5)',
-          [input.institutionId, groupId, input.leaveYearStartMonth, off, access.user.id],
+          'insert into hrm.settings (institution_id, group_id, leave_year_start_month, weekly_off, leave_workflow_id, created_by, updated_by) values ($1, $2, $3, $4, $5, $6, $6)',
+          [input.institutionId, groupId, input.leaveYearStartMonth, off, input.leaveWorkflowId, access.user.id],
         );
       } else {
         if (version === null) throw new Problem(428, 'precondition-required', 'If-Match required', 'Send the version you are changing');
-        const r = await tx.query('update hrm.settings set leave_year_start_month = $2, weekly_off = $3, updated_by = $4 where institution_id = $1 and version = $5', [
-          input.institutionId, input.leaveYearStartMonth, off, access.user.id, version,
-        ]);
+        const r = await tx.query(
+          'update hrm.settings set leave_year_start_month = $2, weekly_off = $3, leave_workflow_id = $6, updated_by = $4 where institution_id = $1 and version = $5',
+          [input.institutionId, input.leaveYearStartMonth, off, access.user.id, version, input.leaveWorkflowId],
+        );
         if (!r.rowCount) throw precondition();
       }
       return this.settingsOf(tx, input.institutionId);
@@ -573,7 +582,7 @@ export class HrService {
       );
       const data = rows.filter((r) => this.canSeeLeave(access, r));
       for (const r of data) {
-        r.canDecide = r.userId !== access.user.id && access.has('hrm.leave.approve', target(r));
+        r.canDecide = r.userId !== access.user.id && access.has('hrm.leave.approve', target(r)) && r.workflowStatus !== 'in_progress';
         if (r.status === 'pending') {
           r.available = (await tx.query('select available::float8 as a from hrm.balance($1, $2, $3)', [r.staffId, r.leaveTypeId, r.leaveYear])).rows[0]?.a ?? null;
         }
@@ -1079,8 +1088,17 @@ export class HrService {
   }
 
   private async settingsOf(tx: Tx, institutionId: string) {
-    const s = (await tx.query('select version, leave_year_start_month as m, weekly_off as off from hrm.settings where institution_id = $1', [institutionId])).rows[0];
-    return { institutionId, version: s?.version ?? null, leaveYearStartMonth: s?.m ?? 1, weeklyOff: s?.off ?? [7] };
+    const s = (
+      await tx.query(
+        `select h.version, h.leave_year_start_month as m, h.weekly_off as off, h.leave_workflow_id as wf, w.name as wfname
+           from hrm.settings h left join wfl.workflows w on w.id = h.leave_workflow_id where h.institution_id = $1`,
+        [institutionId],
+      )
+    ).rows[0];
+    return {
+      institutionId, version: s?.version ?? null, leaveYearStartMonth: s?.m ?? 1, weeklyOff: s?.off ?? [7], leaveWorkflowId: s?.wf ?? null,
+      leaveWorkflowName: s?.wfname ?? null,
+    };
   }
 
   private checkCycle(c: { periodFrom: string; periodTo: string; selfDue: string | null; criteria: { key: string }[] }) {

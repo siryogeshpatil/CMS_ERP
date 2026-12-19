@@ -79,7 +79,11 @@ export default function LeaveRequestsPage() {
                     {l.decidedBy ? <p className="text-muted">{l.decidedBy}{l.decisionNote ? `: ${l.decisionNote}` : ''}</p> : null}
                   </td>
                   <td className="px-4 py-2 text-right">
-                    {l.status === 'pending' && l.canDecide ? (
+                    {l.status === 'pending' && l.workflowStatus === 'in_progress' ? (
+                      <Link href={`/approvals/${l.workflowRequestId}`} className="text-brand hover:underline">
+                        In approvals: {l.workflowStep}
+                      </Link>
+                    ) : l.status === 'pending' && l.canDecide ? (
                       <div className="flex justify-end gap-2">
                         <Button onClick={() => setDeciding({ row: l, approve: true })}>Approve</Button>
                         <Button variant="secondary" onClick={() => setDeciding({ row: l, approve: false })}>
