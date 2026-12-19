@@ -1,7 +1,7 @@
 import type { AccessContext } from '../auth/access';
 import type { Tx } from '../common/db.service';
 import { forbidden, Problem } from '../common/problem';
-import type { ExamsService } from '../exm/exams.service';
+import type { ExamsService, ImportedResult } from '../exm/exams.service';
 import * as Q from '../qbk/questions.schemas';
 import type { QuestionsService } from '../qbk/questions.service';
 import type { HrService, ImportedStaff } from '../hr/hr.service';
@@ -1428,6 +1428,216 @@ export const ATTENDANCE: TemplateDef = {
   },
 };
 
+// ------------------------------------------------------------------ AR-v1: historical results
+
+const AR_HEADERS = [
+  'Enrolment No', 'Period No', 'Academic Year', 'Subject Code', 'Subject Name', 'Credits', 'Marks Obtained', 'Marks Max', 'Grade', 'Grade Points', 'Passed',
+  'Period Result', 'SGPA', 'CGPA',
+];
+const PERIOD_RESULTS: Record<string, ImportedResult['status']> = { PASS: 'pass', P: 'pass', ATKT: 'atkt', 'A.T.K.T.': 'atkt', FAIL: 'fail', F: 'fail', WITHHELD: 'withheld', WH: 'withheld' };
+const GRADE = /^[A-Za-z0-9+\-]{1,4}$/;
+
+async function resultsContext(access: AccessContext, ctx: Record<string, string>, deps: Deps) {
+  return deps.read((tx) => deps.exams.importContext(tx, access, ctx.batchId));
+}
+/** A decimal within bounds with at most `dp` places, or an error message; empty is null. */
+function bounded(v: Cell, min: number, max: number, dp: number): number | null | string {
+  if (str(v) === '') return null;
+  const n = decimal(v);
+  if (n === null || n < min || n > max) return `A number from ${min} to ${max}`;
+  if (Math.abs(Math.round(n * 10 ** dp) - n * 10 ** dp) > 1e-6) return `At most ${dp} decimal places`;
+  return n;
+}
+
+export const RESULTS: TemplateDef = {
+  code: 'AR-v1',
+  title: 'Historical results',
+  sheet: 'Results',
+  permissions: ['exm.result.compute'],
+  contextKeys: ['batchId'],
+  headers: AR_HEADERS,
+  required: ['Enrolment No', 'Period No', 'Academic Year', 'Subject Code', 'Grade', 'Grade Points', 'Passed', 'Period Result'],
+
+  async owner(access, ctx, deps) {
+    const c = await resultsContext(access, ctx, deps);
+    return { groupId: c.target.groupId, institutionId: c.target.institutionId };
+  },
+
+  async build(access, ctx, deps) {
+    const c = await resultsContext(access, ctx, deps);
+    const what = (seq: number) => {
+      const a = c.action(seq);
+      return a.kind === 'new' ? 'No results yet: a new imported draft' : a.kind === 'replace' ? 'Imported draft: the file replaces it' : a.kind === 'revise' ? `Published imported results: the file becomes revision ${a.revision}` : a.message;
+    };
+    return {
+      groupId: c.target.groupId,
+      institutionId: c.target.institutionId,
+      fileName: `results-${safeName(c.batch.code)}.xlsx`,
+      sheets: [
+        {
+          name: this.sheet,
+          header: true,
+          maxRow: 50001,
+          widths: [18, 10, 14, 16, 36, 9, 14, 11, 8, 12, 8, 14, 8, 8],
+          lists: [
+            ...(c.years.length ? [{ col: 2, values: c.years.map((y) => y.label) }] : []),
+            { col: 10, values: ['Yes', 'No'] },
+            { col: 11, values: ['Pass', 'ATKT', 'Fail', 'Withheld'] },
+          ],
+          rows: [AR_HEADERS],
+        },
+        {
+          name: 'Periods',
+          header: true,
+          widths: [10, 24, 70],
+          rows: [['Period No', 'Period', 'What an import does'], ...c.periods.map((p) => [p.seqNo, p.label, what(p.seqNo)])],
+        },
+        {
+          name: 'Subjects',
+          header: true,
+          widths: [10, 16, 50, 9],
+          rows: [['Period No', 'Subject Code', 'Subject Name', 'Credits'], ...c.curriculum.map((x) => [x.periodSeq, x.code, x.name, x.credits])],
+        },
+        {
+          name: 'How to fill',
+          widths: [22, 100],
+          rows: [
+            ['Batch', `${c.batch.code} · ${c.batch.name}`],
+            ['Purpose', 'Results declared by an earlier system, loaded as they were declared. They are marked as imported and are never recomputed from marks.'],
+            ['One row', 'One subject of one student in one period. Period Result, SGPA and CGPA repeat on every row of that student and period, and must agree.'],
+            ['Subjects', 'A code from the Subjects sheet takes its name and credits from the curriculum when those cells are empty. Another code is kept as written, with a warning, and needs a name and credits.'],
+            ['Credits earned', 'Worked out from the subjects marked Passed; backlogs are the subjects not passed.'],
+            ['After import', 'Each period becomes a draft result. Check it on the Results page and publish it there; publishing needs its own permission.'],
+            ['Corrections', 'Import a corrected file. A draft is replaced; a published imported result gets a new revision that supersedes it when published.'],
+          ],
+        },
+      ],
+    };
+  },
+
+  async check(access, ctx, rows, deps) {
+    const c = await resultsContext(access, ctx, deps);
+    const roster = new Map(c.enrolments.map((e) => [e.enrolmentNo.toUpperCase(), e]));
+    const periods = new Set(c.periods.map((p) => p.seqNo));
+    const years = new Map(c.years.map((y) => [y.label.toUpperCase(), y]));
+    const curriculum = new Map(c.curriculum.map((x) => [`${x.periodSeq}|${x.code.toUpperCase()}`, x]));
+    const subjects = new Map(c.subjects.map((x) => [x.code.toUpperCase(), x]));
+    const errors: RowError[] = [];
+    const warnings: RowError[] = [];
+    const payload: ImportedResult[] = [];
+    const periodYear = new Map<number, { id: string; label: string; row: number }>();
+    const periodFirst = new Map<number, number>();
+    const studentPeriod = new Map<string, { row: number; status: string; sgpa: number | null; cgpa: number | null; failed: boolean }>();
+    const seen = new Map<string, number>();
+    /** Codes outside the curriculum, warned about once per period. */
+    const strangers = new Set<string>();
+    for (const { row, cells: r } of rows) {
+      const before = errors.length;
+      const err = (column: string, message: string) => errors.push({ row, column, message });
+      const eno = str(r['Enrolment No']);
+      const e = roster.get(eno.toUpperCase());
+      if (!e) err('Enrolment No', eno ? `${eno} is not enrolled in this batch` : 'Missing');
+      const pText = str(r['Period No']);
+      const period = /^\d{1,2}$/.test(pText) ? Number(pText) : NaN;
+      if (!periods.has(period)) err('Period No', pText ? `${pText} is not a period of this programme (see the Periods sheet)` : 'Missing');
+      const yText = str(r['Academic Year']);
+      const year = years.get(yText.toUpperCase());
+      if (!year) err('Academic Year', yText ? `${yText} is not an academic year of this institution` : 'Missing');
+      const code = str(r['Subject Code']);
+      if (!SUBJECT_CODE.test(code)) err('Subject Code', code ? '2 to 40 letters, digits, dot, dash or underscore' : 'Missing');
+      const known = curriculum.get(`${period}|${code.toUpperCase()}`);
+      const other = known ? undefined : subjects.get(code.toUpperCase());
+      const name = str(r['Subject Name']) || known?.name || other?.name || '';
+      if (name.length < 2 || name.length > 300) err('Subject Name', name ? '2 to 300 characters' : 'Needed for a subject that is not in this period’s curriculum');
+      const creditsCell = bounded(r.Credits, 0, 60, 2);
+      if (typeof creditsCell === 'string') err('Credits', creditsCell);
+      const credits = typeof creditsCell === 'number' ? creditsCell : creditsCell === null ? (known?.credits ?? other?.credits ?? null) : null;
+      if (creditsCell === null && credits === null) err('Credits', 'Needed for a subject that is not in this period’s curriculum');
+      const obtained = bounded(r['Marks Obtained'], 0, 10000, 2);
+      const max = bounded(r['Marks Max'], 0.01, 10000, 2);
+      if (typeof obtained === 'string') err('Marks Obtained', obtained);
+      if (typeof max === 'string') err('Marks Max', max);
+      if (typeof obtained === 'number' && typeof max === 'number' && obtained > max) err('Marks Obtained', `More than the maximum, ${max}`);
+      if ((obtained === null) !== (max === null) && typeof obtained !== 'string' && typeof max !== 'string') err(obtained === null ? 'Marks Obtained' : 'Marks Max', 'Give both marks obtained and the maximum, or neither');
+      const grade = str(r.Grade);
+      if (!GRADE.test(grade)) err('Grade', grade ? '1 to 4 letters, digits, + or -' : 'Missing');
+      const points = bounded(r['Grade Points'], 0, 100, 2);
+      if (points === null) err('Grade Points', 'Missing');
+      else if (typeof points === 'string') err('Grade Points', points);
+      const passed = YES_NO[str(r.Passed).toUpperCase()];
+      if (passed === undefined) err('Passed', 'Yes or No');
+      const status = PERIOD_RESULTS[str(r['Period Result']).toUpperCase()];
+      if (!status) err('Period Result', 'Pass, ATKT, Fail or Withheld');
+      const sgpa = bounded(r.SGPA, 0, 99.999, 3);
+      const cgpa = bounded(r.CGPA, 0, 99.999, 3);
+      if (typeof sgpa === 'string') err('SGPA', sgpa);
+      if (typeof cgpa === 'string') err('CGPA', cgpa);
+      if (errors.length > before) continue;
+
+      const action = c.action(period);
+      if (action.kind === 'blocked') {
+        err('Period No', action.message);
+        continue;
+      }
+      const py = periodYear.get(period);
+      if (py && py.id !== year!.id) {
+        err('Academic Year', `Period ${period} is given as ${py.label} in row ${py.row}; one period, one academic year`);
+        continue;
+      }
+      if (action.kind === 'replace' && action.academicYearId !== year!.id) {
+        err('Academic Year', `Period ${period} already has imported results in draft for another academic year`);
+        continue;
+      }
+      periodYear.set(period, { id: year!.id, label: year!.label, row });
+      const key = `${e!.id}|${period}`;
+      const subjectKey = `${key}|${code.toUpperCase()}`;
+      if (seen.has(subjectKey)) {
+        err('Subject Code', `${code} appears again for ${e!.enrolmentNo} in period ${period} (row ${seen.get(subjectKey)})`);
+        continue;
+      }
+      const sp = studentPeriod.get(key);
+      if (sp) {
+        const differs = sp.status !== status ? 'Period Result' : sp.sgpa !== sgpa ? 'SGPA' : sp.cgpa !== cgpa ? 'CGPA' : null;
+        if (differs) {
+          err(differs, `Differs from row ${sp.row} for ${e!.enrolmentNo} in period ${period}`);
+          continue;
+        }
+      } else studentPeriod.set(key, { row, status, sgpa: sgpa as number | null, cgpa: cgpa as number | null, failed: false });
+      seen.set(subjectKey, row);
+      if (!periodFirst.has(period)) periodFirst.set(period, row);
+      if (!known && !strangers.has(`${period}|${code.toUpperCase()}`)) {
+        strangers.add(`${period}|${code.toUpperCase()}`);
+        warnings.push({ row, column: 'Subject Code', message: `${code} is not in period ${period} of this programme’s curriculum; kept as written` });
+      }
+      if (!passed) studentPeriod.get(key)!.failed = true;
+      payload.push({
+        periodSeq: period, academicYearId: year!.id, enrolmentId: e!.id, status, sgpa: sgpa as number | null, cgpa: cgpa as number | null,
+        subject: {
+          subjectId: known?.id ?? other?.id ?? null, code: known?.code ?? other?.code ?? code, name, credits: credits!, obtained: obtained as number | null,
+          max: max as number | null, grade: grade.toUpperCase(), points: points as number, passed,
+        },
+      });
+    }
+    for (const [key, sp] of studentPeriod) {
+      if (sp.status === 'pass' && sp.failed) warnings.push({ row: sp.row, column: 'Period Result', message: `Pass, though a subject of this student in period ${key.split('|')[1]} is not passed` });
+    }
+    for (const [period, row] of periodFirst) {
+      const a = c.action(period);
+      if (a.kind !== 'revise' && a.kind !== 'replace') continue;
+      const given = new Set(payload.filter((p) => p.periodSeq === period).map((p) => p.enrolmentId));
+      const left = a.enrolmentIds.filter((id) => !given.has(id)).length;
+      const verb = a.kind === 'replace' ? 'the imported draft' : 'the published result';
+      if (left) warnings.push({ row, column: 'Enrolment No', message: `${left} student(s) in ${verb} for period ${period} are not in this file and will not be in ${a.kind === 'replace' ? 'the replaced draft' : `revision ${a.revision}`}` });
+      else if (a.kind === 'revise') warnings.push({ row, column: 'Period No', message: `Period ${period} is published; this file becomes revision ${a.revision}, a draft until it is published` });
+    }
+    return { payload, errors, warnings, rowsTotal: rows.length };
+  },
+
+  async write(access, ctx, payload, deps, note, after) {
+    await deps.exams.importResults(access, ctx.batchId, payload as ImportedResult[], note, after);
+  },
+};
+
 export const TEMPLATES: Record<string, TemplateDef> = {
   [MARKS.code]: MARKS,
   [QUESTIONS.code]: QUESTIONS,
@@ -1436,4 +1646,5 @@ export const TEMPLATES: Record<string, TemplateDef> = {
   [CURRICULUM.code]: CURRICULUM,
   [FEEDBACK.code]: FEEDBACK,
   [ATTENDANCE.code]: ATTENDANCE,
+  [RESULTS.code]: RESULTS,
 };

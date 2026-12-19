@@ -183,6 +183,57 @@ test('the office back-enters attendance for a new student from Excel', async ({ 
   await expect(d.getByText('Imported 1 row from yesterday.xlsx.')).toBeVisible();
 });
 
+test('the examination office loads a past semester’s results from Excel and publishes them', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Results', exact: true }).click();
+  await expect(page).toHaveURL(/\/results(\?|$)/);
+  await expect(async () => {
+    await page.getByLabel('Batch').selectOption({ label: BATCH }, { timeout: 2000 });
+    await expect(page).toHaveURL(/batchId=.+/, { timeout: 2000 });
+  }).toPass();
+  await page.getByRole('button', { name: 'Import past results' }).click();
+  const d = page.getByRole('dialog');
+  await expect(d.getByRole('heading', { name: 'Import past results from Excel' })).toBeVisible();
+  const wb = await downloadTemplate(page);
+  const periods = wb.sheets.find((x) => x.name === 'Periods')!.rows;
+  expect(periods[2]).toEqual([2, 'Semester 2', 'No results yet: a new imported draft']);
+  const head = wb.sheets[0].rows[0];
+  const row = (x: Record<string, Cell>) => head.map((h) => x[String(h)] ?? null);
+  await attach(
+    page,
+    wb,
+    'Results',
+    [
+      head,
+      row({
+        'Enrolment No': 'DAC-IMP-001', 'Period No': 2, 'Academic Year': '2026-27', 'Subject Code': 'OLD201', 'Subject Name': 'Cost Accounting', Credits: 4,
+        'Marks Obtained': 81, 'Marks Max': 100, Grade: 'A+', 'Grade Points': 9, Passed: 'Yes', 'Period Result': 'Pass', SGPA: 9, CGPA: 9,
+      }),
+    ],
+    'old-sem2.xlsx',
+  );
+  await expect(d.getByText('old-sem2.xlsx: 1 row, no problems, 1 warning.')).toBeVisible();
+  await expect(d.getByText('OLD201 is not in period 2 of this programme’s curriculum; kept as written')).toBeVisible();
+  await d.getByRole('button', { name: 'Import 1 row' }).click();
+  await expect(d.getByText('Imported 1 row from old-sem2.xlsx.')).toBeVisible();
+  await d.getByRole('button', { name: 'Close' }).last().click();
+
+  const run = page.getByRole('row', { name: /Period 2/ });
+  await expect(run).toContainText('Imported');
+  await run.getByRole('link', { name: 'Period 2' }).click();
+  await expect(page.getByRole('heading', { name: 'BCOM-2026 · Period 2 results' })).toBeVisible();
+  await expect(page.getByText('Loaded from an earlier system as it was declared')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Recompute' })).toHaveCount(0);
+  await page.getByRole('button', { name: /Subjects/ }).click();
+  await expect(page.getByRole('table', { name: /Subjects for/ })).toContainText('A+ (9)');
+  await page.getByRole('button', { name: 'Publish' }).click();
+  const p = page.getByRole('dialog');
+  await p.getByLabel('Reason (saved in the audit log)').fill('Semester 2 results from the old system');
+  await p.getByRole('button', { name: 'Publish' }).click();
+  await expect(page.getByText('Published', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Revise' })).toHaveCount(0);
+});
+
 test('the office loads a new curriculum version from Excel', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Programmes', exact: true }).click();
