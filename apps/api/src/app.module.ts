@@ -53,6 +53,11 @@ import {
   PlacementOffersController, PlacementsController,
 } from './placements/placements.controller';
 import { PlacementsService } from './placements/placements.service';
+import {
+  AppraisalCyclesController, AppraisalsController, HrController, LeaveAdjustmentsController, LeaveRequestsController, LeaveTypesController, MyHrController,
+  StaffController, StaffRecordsController,
+} from './hr/hr.controller';
+import { HrService } from './hr/hr.service';
 import { MyOnlineExamsController, OnlineExamsController } from './onl/online-exams.controller';
 import { OnlineExamsService } from './onl/online-exams.service';
 import { RateLimiter } from './auth/rate-limit';
@@ -154,6 +159,15 @@ export class AppModule {
         PlacementOffersController,
         PlacementInternshipsController,
         MyPlacementsController,
+        HrController,
+        StaffController,
+        StaffRecordsController,
+        LeaveTypesController,
+        LeaveAdjustmentsController,
+        LeaveRequestsController,
+        AppraisalCyclesController,
+        AppraisalsController,
+        MyHrController,
         AnnouncementsController,
       ],
       providers: [
@@ -184,6 +198,7 @@ export class AppModule {
         FeesService,
         LibraryService,
         PlacementsService,
+        HrService,
       ],
     };
   }
