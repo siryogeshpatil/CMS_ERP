@@ -1,0 +1,235 @@
+'use client';
+
+import { useState } from 'react';
+import { errorText, useResource } from '@/components/academics';
+import type { Step } from '@/components/requests';
+import { Alert, Badge, Button, Dialog, Field, Input, PageHeader, Select, Textarea } from '@/components/ui';
+import { api, type Page, post } from '@/lib/api';
+
+interface Workflow {
+  id: string;
+  version: number;
+  name: string;
+  description: string;
+  active: boolean;
+  steps: Step[];
+  requestTypes: number;
+  openRequests: number;
+}
+type Draft = { name: string; roleId: string; scope: 'department' | 'institution'; slaHours: string };
+const blank = (): Draft => ({ name: '', roleId: '', scope: 'institution', slaHours: '48' });
+
+export default function WorkflowsPage() {
+  const institutions = useResource<Page<{ id: string; name: string }>>('/institutions?limit=200');
+  const insts = institutions.data?.data ?? [];
+  const [picked, setPicked] = useState('');
+  const institutionId = picked || (insts.length === 1 ? insts[0].id : '');
+  const list = useResource<{ data: Workflow[] }>(institutionId ? `/workflows?institutionId=${institutionId}` : null);
+  const roles = useResource<{ data: { id: string; name: string }[] }>(institutionId ? `/workflows/roles?institutionId=${institutionId}` : null);
+  const [edit, setEdit] = useState<Workflow | 'new' | null>(null);
+
+  return (
+    <div className="max-w-4xl">
+      <PageHeader
+        title="Approval workflows"
+        description="The steps a request goes through. Each step is decided by whoever holds a role, in the requester's department or across the institution, within a deadline."
+        actions={institutionId ? <Button onClick={() => setEdit('new')}>New workflow</Button> : null}
+      />
+      <div className="mb-4 max-w-md">
+        <Field label="Institution">
+          {(id) => (
+            <Select id={id} value={institutionId} onChange={(e) => setPicked(e.target.value)}>
+              <option value="">Select…</option>
+              {insts.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      </div>
+      {list.error ? <Alert>{errorText(list.error)}</Alert> : null}
+      {list.data ? (
+        <ul className="space-y-3">
+          {list.data.data.map((w) => (
+            <li key={w.id} aria-label={w.name} className="rounded-lg border border-line bg-white p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-semibold text-navy">
+                    {w.name} {w.active ? null : <Badge>Inactive</Badge>}
+                  </h2>
+                  {w.description ? <p className="text-sm text-muted">{w.description}</p> : null}
+                  <p className="text-xs text-muted">
+                    Used by {w.requestTypes} request type{w.requestTypes === 1 ? '' : 's'} · {w.openRequests} open request{w.openRequests === 1 ? '' : 's'}
+                  </p>
+                </div>
+                <button type="button" className="text-sm text-brand underline" onClick={() => setEdit(w)}>
+                  Edit
+                </button>
+              </div>
+              <ol className="mt-2 list-decimal pl-5 text-sm">
+                {w.steps.map((s) => (
+                  <li key={s.seq}>
+                    {s.name}: {s.roleName}, {s.scope === 'department' ? "requester's department" : 'whole institution'}, within {s.slaHours} hours
+                  </li>
+                ))}
+              </ol>
+            </li>
+          ))}
+          {!list.data.data.length ? <p className="text-sm text-muted">No workflows yet.</p> : null}
+        </ul>
+      ) : !institutionId ? (
+        <p className="text-sm text-muted">Choose an institution.</p>
+      ) : null}
+      <WorkflowDialog
+        open={edit !== null}
+        institutionId={institutionId}
+        current={edit === 'new' ? null : edit}
+        roles={roles.data?.data ?? []}
+        onClose={() => setEdit(null)}
+        onDone={() => {
+          setEdit(null);
+          list.reload();
+        }}
+      />
+    </div>
+  );
+}
+
+function WorkflowDialog({
+  open,
+  institutionId,
+  current,
+  roles,
+  onClose,
+  onDone,
+}: {
+  open: boolean;
+  institutionId: string;
+  current: Workflow | null;
+  roles: { id: string; name: string }[];
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [v, setV] = useState({ name: '', description: '', active: true });
+  const [steps, setSteps] = useState<Draft[]>([blank()]);
+  const [last, setLast] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (open !== last) {
+    setLast(open);
+    if (open) {
+      setV({ name: current?.name ?? '', description: current?.description ?? '', active: current?.active ?? true });
+      setSteps(current ? current.steps.map((s) => ({ name: s.name, roleId: s.roleId, scope: s.scope, slaHours: String(s.slaHours) })) : [blank()]);
+      setError('');
+    }
+  }
+  const setStep = (i: number, patch: Partial<Draft>) => setSteps(steps.map((s, j) => (j === i ? { ...s, ...patch } : s)));
+  const move = (i: number, by: number) => {
+    const next = [...steps];
+    [next[i], next[i + by]] = [next[i + by], next[i]];
+    setSteps(next);
+  };
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    const body = { ...v, steps: steps.map((s) => ({ ...s, slaHours: Number(s.slaHours) })) };
+    try {
+      if (current) await api('PATCH', `/workflows/${current.id}`, { body, ifMatch: current.version });
+      else await post('/workflows', { ...body, institutionId });
+      onDone();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} title={current ? `Edit ${current.name}` : 'New workflow'} onClose={onClose} wide>
+      <div className="space-y-4">
+        {error ? <Alert>{error}</Alert> : null}
+        {current?.openRequests ? (
+          <Alert tone="info">Requests already raised keep the steps they started with; changes apply to new requests.</Alert>
+        ) : null}
+        <Field label="Name" required>
+          {(id) => <Input id={id} value={v.name} maxLength={120} onChange={(e) => setV({ ...v, name: e.target.value })} />}
+        </Field>
+        <Field label="Description">{(id) => <Textarea id={id} rows={2} value={v.description} onChange={(e) => setV({ ...v, description: e.target.value })} />}</Field>
+        <fieldset className="space-y-3">
+          <legend className="mb-1 text-sm font-medium">Steps, in order</legend>
+          {steps.map((s, i) => (
+            <div key={i} role="group" aria-label={`Step ${i + 1}`} className="grid gap-2 rounded-md border border-line p-3 md:grid-cols-[1fr_1fr_1fr_6rem_auto]">
+              <Field label="Step name" required>
+                {(id) => <Input id={id} value={s.name} maxLength={80} onChange={(e) => setStep(i, { name: e.target.value })} />}
+              </Field>
+              <Field label="Decided by" required>
+                {(id) => (
+                  <Select id={id} value={s.roleId} onChange={(e) => setStep(i, { roleId: e.target.value })}>
+                    <option value="">Select a role…</option>
+                    {roles.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+              <Field label="Where">
+                {(id) => (
+                  <Select id={id} value={s.scope} onChange={(e) => setStep(i, { scope: e.target.value as Draft['scope'] })}>
+                    <option value="department">Requester&apos;s department</option>
+                    <option value="institution">Whole institution</option>
+                  </Select>
+                )}
+              </Field>
+              <Field label="Hours">
+                {(id) => <Input id={id} type="number" min={1} max={2160} value={s.slaHours} onChange={(e) => setStep(i, { slaHours: e.target.value })} />}
+              </Field>
+              <div className="flex items-end gap-1 pb-1 text-sm">
+                <button type="button" aria-label={`Move step ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)} className="px-1 disabled:opacity-30">
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Move step ${i + 1} down`}
+                  disabled={i === steps.length - 1}
+                  onClick={() => move(i, 1)}
+                  className="px-1 disabled:opacity-30"
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Remove step ${i + 1}`}
+                  disabled={steps.length === 1}
+                  onClick={() => setSteps(steps.filter((_, j) => j !== i))}
+                  className="px-1 text-danger disabled:opacity-30"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          ))}
+          {steps.length < 10 ? (
+            <button type="button" className="text-sm text-brand underline" onClick={() => setSteps([...steps, blank()])}>
+              Add a step
+            </button>
+          ) : null}
+        </fieldset>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={v.active} onChange={(e) => setV({ ...v, active: e.target.checked })} />
+          In use (untick to stop new requests on it)
+        </label>
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={save} busy={busy}>
+            Save
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

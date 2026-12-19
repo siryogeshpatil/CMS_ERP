@@ -20,6 +20,8 @@ const sections: { title: string; items: NavItem[] }[] = [
     title: 'Overview',
     items: [
       { href: '/', label: 'Dashboard' },
+      { href: '/approvals', label: 'Approvals' },
+      { href: '/requests', label: 'Requests' },
       {
         href: '/reports',
         label: 'Reports',
@@ -160,6 +162,8 @@ const sections: { title: string; items: NavItem[] }[] = [
       { href: '/announcements', label: 'Announcements', permission: 'ntf.announcement.manage' },
       { href: '/notification-templates', label: 'Email and SMS templates', permission: 'ntf.template.manage' },
       { href: '/delivery-log', label: 'Email and SMS log', permission: ['ntf.delivery.view', 'ntf.delivery.manage'] },
+      { href: '/workflows', label: 'Approval workflows', permission: 'wfl.workflow.manage' },
+      { href: '/request-types', label: 'Request types', permission: 'wfl.workflow.manage' },
       { href: '/grievances', label: 'Grievances', permission: ['grv.grievance.view', 'grv.grievance.handle'] },
       { href: '/grievance-report', label: 'Grievance report', permission: ['grv.grievance.view', 'grv.grievance.handle'] },
       { href: '/grievance-categories', label: 'Grievance categories', permission: 'grv.category.manage' },

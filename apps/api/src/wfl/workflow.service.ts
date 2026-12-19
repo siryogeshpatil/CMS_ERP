@@ -1,0 +1,324 @@
+import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { z } from 'zod';
+import type { AccessContext, Target } from '../auth/access';
+import { DbService, type Tx } from '../common/db.service';
+import { notFound, Problem } from '../common/problem';
+import { uuid } from '../common/validation';
+
+const M = 'wfl.workflow.manage';
+const V = 'wfl.request.view';
+const SWEEP_EVERY_MS = 15 * 60 * 1000;
+
+const step = z.strictObject({
+  name: z.string().trim().min(2).max(80),
+  roleId: uuid,
+  scope: z.enum(['department', 'institution']),
+  slaHours: z.number().int().min(1).max(2160),
+});
+const workflowBase = z.strictObject({
+  name: z.string().trim().min(3).max(120),
+  description: z.string().trim().max(1000).default(''),
+  active: z.boolean().default(true),
+  steps: z.array(step).min(1).max(10),
+});
+export const workflowFields = workflowBase.extend({ institutionId: uuid });
+export const workflowUpdate = workflowBase;
+
+const typeBase = z.strictObject({
+  name: z.string().trim().min(3).max(120),
+  description: z.string().trim().max(1000).default(''),
+  workflowId: uuid,
+  requesters: z.enum(['students', 'staff', 'everyone']),
+  active: z.boolean().default(true),
+});
+export const typeFields = typeBase.extend({ institutionId: uuid });
+export const typeUpdate = typeBase;
+
+export const requestFields = z.strictObject({
+  requestTypeId: uuid,
+  title: z.string().trim().min(3).max(200),
+  details: z.string().trim().max(5000).default(''),
+});
+export const actFields = z.strictObject({
+  action: z.enum(['approve', 'reject', 'comment', 'withdraw']),
+  comment: z.string().trim().max(2000).optional(),
+});
+export const requestQuery = z.object({
+  institutionId: uuid,
+  status: z.enum(['in_progress', 'approved', 'rejected', 'withdrawn']).optional(),
+  overdue: z.enum(['true', 'false']).optional(),
+});
+
+const WORKFLOW = `
+  select w.id, w.version, w.institution_id as "institutionId", w.name, w.description, w.active,
+         coalesce((select jsonb_agg(jsonb_build_object('seq', s.seq, 'name', s.name, 'roleId', s.role_id, 'roleName', r.name, 'scope', s.scope, 'slaHours', s.sla_hours) order by s.seq)
+                     from wfl.steps s join iam.roles r on r.id = s.role_id where s.workflow_id = w.id), '[]') as steps,
+         (select count(*)::int from wfl.request_types t where t.workflow_id = w.id) as "requestTypes",
+         (select count(*)::int from wfl.requests q join wfl.request_types t on t.id = q.request_type_id where t.workflow_id = w.id and q.status = 'in_progress') as "openRequests"
+    from wfl.workflows w`;
+
+const TYPE = `
+  select t.id, t.version, t.institution_id as "institutionId", t.name, t.description, t.workflow_id as "workflowId", w.name as "workflowName",
+         t.requesters, t.active
+    from wfl.request_types t join wfl.workflows w on w.id = t.workflow_id`;
+
+const REQUEST = `
+  select q.id, q.version, q.institution_id as "institutionId", q.institution_name as "institutionName", q.request_type_id as "requestTypeId",
+         q.type_name as "typeName", q.title, q.details, q.status, q.current_seq as "currentStep", q.step_count as "stepCount",
+         q.current_step_name as "currentStepName", q.steps, q.due_at as "dueAt", q.overdue, q.decided_at as "decidedAt", q.created_at as "createdAt",
+         q.requester_id as "requesterId", q.requester_name as "requesterName", q.department_name as "departmentName"
+    from wfl.request_list q`;
+
+/**
+ * WFL-01: approval workflows (ordered steps decided by role holders within an SLA), the request
+ * types that follow them, and requests moving through them with comments and history.
+ */
+@Injectable()
+export class WorkflowService implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger('Workflows');
+  private timer?: NodeJS.Timeout;
+
+  constructor(private readonly db: DbService) {}
+
+  onModuleInit() {
+    this.timer = setInterval(() => void this.sweep().catch((e) => this.log.error(`Deadline check failed: ${(e as Error).message}`)), SWEEP_EVERY_MS);
+    this.timer.unref();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.timer);
+  }
+
+  /** Marks requests past their step's deadline and tells those who can act. */
+  sweep(): Promise<number> {
+    return this.db.authTx(async (tx) => (await tx.query('select wfl.sweep() as n')).rows[0].n as number);
+  }
+
+  // ------------------------------------------------------------ workflows
+
+  listWorkflows(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      await this.institution(tx, access, institutionId, [M]);
+      return { data: (await tx.query(`${WORKFLOW} where w.institution_id = $1 order by w.active desc, w.name`, [institutionId])).rows };
+    });
+  }
+
+  /** Roles a step can be given to: the standard staff roles and the group's own. */
+  roles(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      const t = await this.institution(tx, access, institutionId, [M]);
+      const { rows } = await tx.query(
+        `select id, code, name from iam.roles where (group_id is null or group_id = $1) and code not in ('student', 'alumni') order by name`,
+        [t.groupId],
+      );
+      return { data: rows };
+    });
+  }
+
+  createWorkflow(access: AccessContext, input: z.infer<typeof workflowFields>) {
+    return this.run(access, async (tx) => {
+      const t = await this.institution(tx, access, input.institutionId, [M]);
+      const { rows } = await tx.query(
+        `insert into wfl.workflows (group_id, institution_id, name, description, active, created_by, updated_by) values ($1, $2, $3, $4, $5, $6, $6) returning id`,
+        [t.groupId, input.institutionId, input.name, input.description, input.active, access.user.id],
+      );
+      await this.writeSteps(tx, rows[0].id, t, input.steps);
+      return this.workflow(tx, rows[0].id);
+    });
+  }
+
+  updateWorkflow(access: AccessContext, id: string, version: number, input: z.infer<typeof workflowUpdate>) {
+    return this.run(access, async (tx) => {
+      const cur = await this.workflow(tx, id);
+      const t = await this.institution(tx, access, cur.institutionId, [M]);
+      const u = await tx.query(`update wfl.workflows set name = $3, description = $4, active = $5, updated_by = $6 where id = $1 and version = $2`, [
+        id,
+        version,
+        input.name,
+        input.description,
+        input.active,
+        access.user.id,
+      ]);
+      if (!u.rowCount) throw precondition();
+      // Requests already raised keep the steps they started with.
+      await tx.query('delete from wfl.steps where workflow_id = $1', [id]);
+      await this.writeSteps(tx, id, t, input.steps);
+      return this.workflow(tx, id);
+    });
+  }
+
+  private async writeSteps(tx: Tx, workflowId: string, t: Target & { groupId: string }, steps: z.infer<typeof step>[]) {
+    for (const [i, s] of steps.entries()) {
+      await tx.query(
+        `insert into wfl.steps (group_id, institution_id, workflow_id, seq, name, role_id, scope, sla_hours) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [t.groupId, t.institutionId, workflowId, i + 1, s.name, s.roleId, s.scope, s.slaHours],
+      );
+    }
+  }
+
+  // ------------------------------------------------------------ request types
+
+  listTypes(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      await this.institution(tx, access, institutionId, [M]);
+      return { data: (await tx.query(`${TYPE} where t.institution_id = $1 order by t.active desc, t.name`, [institutionId])).rows };
+    });
+  }
+
+  createType(access: AccessContext, input: z.infer<typeof typeFields>) {
+    return this.run(access, async (tx) => {
+      const t = await this.institution(tx, access, input.institutionId, [M]);
+      const { rows } = await tx.query(
+        `insert into wfl.request_types (group_id, institution_id, name, description, workflow_id, requesters, active, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $8) returning id`,
+        [t.groupId, input.institutionId, input.name, input.description, input.workflowId, input.requesters, input.active, access.user.id],
+      );
+      return this.type(tx, rows[0].id);
+    });
+  }
+
+  updateType(access: AccessContext, id: string, version: number, input: z.infer<typeof typeUpdate>) {
+    return this.run(access, async (tx) => {
+      const cur = await this.type(tx, id);
+      await this.institution(tx, access, cur.institutionId, [M]);
+      const u = await tx.query(
+        `update wfl.request_types set name = $3, description = $4, workflow_id = $5, requesters = $6, active = $7, updated_by = $8 where id = $1 and version = $2`,
+        [id, version, input.name, input.description, input.workflowId, input.requesters, input.active, access.user.id],
+      );
+      if (!u.rowCount) throw precondition();
+      return this.type(tx, id);
+    });
+  }
+
+  // ------------------------------------------------------------ requests
+
+  available(access: AccessContext) {
+    return this.db.tx(access, async (tx) => ({
+      data: (
+        await tx.query(
+          'select id, institution_id as "institutionId", institution_name as "institutionName", name, description, steps from wfl.available_types()',
+        )
+      ).rows,
+    }));
+  }
+
+  submit(access: AccessContext, input: z.infer<typeof requestFields>) {
+    return this.run(access, async (tx) => {
+      const { rows } = await tx.query('select wfl.submit($1, $2, $3) as id', [input.requestTypeId, input.title, input.details]);
+      return this.detail(tx, access, rows[0].id);
+    });
+  }
+
+  mine(access: AccessContext) {
+    return this.db.tx(access, async (tx) => ({
+      data: (await tx.query(`${REQUEST} where q.requester_id = $1 order by q.created_at desc limit 200`, [access.user.id])).rows,
+    }));
+  }
+
+  /** Requests waiting for the signed-in user's decision. */
+  approvals(access: AccessContext) {
+    return this.db.tx(access, async (tx) => ({
+      data: (
+        await tx.query(
+          `${REQUEST} where q.status = 'in_progress' and q.requester_id <> $1 and wfl.can_act(q.id, $1) order by q.due_at`,
+          [access.user.id],
+        )
+      ).rows,
+    }));
+  }
+
+  list(access: AccessContext, q: z.infer<typeof requestQuery>) {
+    return this.db.tx(access, async (tx) => {
+      await this.institution(tx, access, q.institutionId, [V]);
+      const { rows } = await tx.query(
+        `${REQUEST} where q.institution_id = $1 and ($2::wfl.status is null or q.status = $2)
+           and ($3::boolean is null or (q.status = 'in_progress' and (q.overdue or q.due_at < now())) = $3)
+         order by q.created_at desc limit 500`,
+        [q.institutionId, q.status ?? null, q.overdue === undefined ? null : q.overdue === 'true'],
+      );
+      return { data: rows };
+    });
+  }
+
+  get(access: AccessContext, id: string) {
+    return this.db.tx(access, (tx) => this.detail(tx, access, id));
+  }
+
+  act(access: AccessContext, id: string, version: number | undefined, input: z.infer<typeof actFields>) {
+    return this.run(access, async (tx) => {
+      await this.detail(tx, access, id);
+      await tx.query('select wfl.act($1, $2, $3, $4)', [id, input.action, input.comment ?? null, version ?? null]);
+      return this.detail(tx, access, id);
+    });
+  }
+
+  /** A request with its history, for the requester, those who can or did act, and viewers. */
+  private async detail(tx: Tx, access: AccessContext, id: string) {
+    const { rows } = await tx.query(`${REQUEST} where q.id = $1`, [id]);
+    const r = rows[0];
+    if (!r) throw notFound('Request');
+    const canAct = (await tx.query('select wfl.can_act($1, $2) as ok', [id, access.user.id])).rows[0].ok as boolean;
+    const acted = (await tx.query('select 1 from wfl.request_history where request_id = $1 and actor_id = $2 limit 1', [id, access.user.id])).rowCount;
+    const isRequester = r.requesterId === access.user.id;
+    const { rows: g } = await tx.query('select group_id from org.institutions where id = $1', [r.institutionId]);
+    const viewer = !!g[0] && access.hasInInstitution(V, g[0].group_id, r.institutionId);
+    if (!isRequester && !canAct && !acted && !viewer) throw notFound('Request');
+    const { rows: history } = await tx.query(
+      `select id, action, step_seq as "step", comment, created_at as "at", actor_name as "by" from wfl.request_history where request_id = $1 order by id`,
+      [id],
+    );
+    const assignees =
+      r.status === 'in_progress'
+        ? (await tx.query('select wfl.assignee_names($1) as names', [id])).rows[0].names
+        : [];
+    return {
+      ...r,
+      history,
+      assignees,
+      canAct,
+      canWithdraw: isRequester && r.status === 'in_progress',
+      canComment: isRequester || canAct || !!acted,
+    };
+  }
+
+  // ------------------------------------------------------------ helpers
+
+  private async workflow(tx: Tx, id: string) {
+    const { rows } = await tx.query(`${WORKFLOW} where w.id = $1`, [id]);
+    if (!rows[0]) throw notFound('Workflow');
+    return rows[0] as { institutionId: string; version: number } & Record<string, unknown>;
+  }
+
+  private async type(tx: Tx, id: string) {
+    const { rows } = await tx.query(`${TYPE} where t.id = $1`, [id]);
+    if (!rows[0]) throw notFound('Request type');
+    return rows[0] as { institutionId: string; version: number } & Record<string, unknown>;
+  }
+
+  private async institution(tx: Tx, access: AccessContext, institutionId: string, perms: string[]): Promise<Target & { groupId: string }> {
+    const { rows } = await tx.query('select group_id from org.institutions where id = $1', [institutionId]);
+    if (!rows[0] || !perms.some((p) => access.hasInInstitution(p, rows[0].group_id, institutionId))) throw notFound('Institution');
+    return { groupId: rows[0].group_id, institutionId };
+  }
+
+  private run<T>(access: AccessContext, fn: (tx: Tx) => Promise<T>) {
+    return this.db.tx(access, async (tx) => {
+      try {
+        return await fn(tx);
+      } catch (e) {
+        const code = (e as { code?: string }).code;
+        const msg = (e as Error).message ?? '';
+        const nice = msg.charAt(0).toUpperCase() + msg.slice(1);
+        if (code === 'P0002') throw notFound(msg.startsWith('request type') ? 'Request type' : 'Request');
+        if (code === 'UC412') throw precondition();
+        if (code === '22023') throw new Problem(422, 'validation', 'Validation failed', nice);
+        if (code === '42501') throw new Problem(403, 'forbidden', 'You do not have permission for this action', nice);
+        if (code === '55000') throw new Problem(409, 'conflict', 'Conflict', nice);
+        if (code === '23505') throw new Problem(409, 'conflict', 'Conflict', 'That name is already used in this institution');
+        throw e;
+      }
+    });
+  }
+}
+
+const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');

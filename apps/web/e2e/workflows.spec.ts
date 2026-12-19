@@ -1,0 +1,107 @@
+import { readFileSync } from 'node:fs';
+import { expect, type Page, test } from '@playwright/test';
+import { MFA_FILE, OUTBOX } from '../playwright.config';
+import { E2E, linkFromOutbox, signIn } from './fixtures';
+
+// Runs after the email and SMS stories. The college appoints a vice principal, sets up an
+// approval workflow for staff letters, and Faculty One asks for an experience letter, which the
+// vice principal approves with a comment.
+test.describe.configure({ mode: 'serial' });
+
+const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
+const asAdmin = (page: Page) => signIn(page, E2E.admin.email, E2E.admin.password, readFileSync(MFA_FILE, 'utf8').trim());
+const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026!' };
+const vp = { name: 'Meera Kulkarni', email: 'vp.meera@demo.test', password: 'Approve-Carefully-2026!' };
+const COLLEGE = 'Demo Arts and Commerce College';
+const TITLE = 'Experience letter for visa';
+
+test('the office appoints a vice principal and sets up a workflow for staff letters', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Users', exact: true }).click();
+  await page.getByRole('button', { name: 'Invite user' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Full name').fill(vp.name);
+  await d.getByLabel('Email').fill(vp.email);
+  await d.getByLabel('Role').selectOption({ label: 'Vice Principal' });
+  await d.getByLabel('Applies to').selectOption({ label: 'Institution' });
+  await d.getByLabel('Institution').last().selectOption({ label: COLLEGE });
+  await d.getByRole('button', { name: 'Send invitation' }).click();
+  await expect(d).toBeHidden();
+
+  await nav(page).getByRole('link', { name: 'Approval workflows' }).click();
+  await expect(page.getByRole('heading', { name: 'Approval workflows' })).toBeVisible();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('button', { name: 'New workflow' }).click();
+  d = page.getByRole('dialog');
+  await d.getByRole('textbox', { name: 'Name *', exact: true }).fill('Staff letters');
+  const step = d.getByRole('group', { name: 'Step 1' });
+  await step.getByRole('textbox', { name: 'Step name *' }).fill("Vice principal's approval");
+  await step.getByRole('combobox', { name: 'Decided by *' }).selectOption({ label: 'Vice Principal' });
+  await step.getByLabel('Where').selectOption('institution');
+  await step.getByLabel('Hours').fill('24');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await expect(page.getByRole('listitem', { name: 'Staff letters' })).toContainText("Vice principal's approval: Vice Principal, whole institution, within 24 hours");
+
+  await nav(page).getByRole('link', { name: 'Request types' }).click();
+  await expect(page.getByRole('heading', { name: 'Request types' })).toBeVisible();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('button', { name: 'New request type' }).click();
+  d = page.getByRole('dialog');
+  await d.getByRole('textbox', { name: 'Name *', exact: true }).fill('Experience letter');
+  await d.getByRole('combobox', { name: 'Workflow *' }).selectOption({ label: 'Staff letters' });
+  await d.getByRole('combobox', { name: 'Who can ask *' }).selectOption({ label: 'Staff' });
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await expect(page.getByRole('table', { name: 'Request types' })).toContainText('Experience letter');
+});
+
+test('the vice principal sets a password from the invitation', async ({ page }) => {
+  const link = await linkFromOutbox(OUTBOX, vp.email);
+  await page.goto(link);
+  const pw = page.locator('input[type="password"]');
+  for (let i = 0; i < (await pw.count()); i++) await pw.nth(i).fill(vp.password);
+  await page.getByRole('button', { name: /set password|save|reset/i }).click();
+  await expect(page.getByText(/password (has been )?(set|changed|updated)|sign in/i).first()).toBeVisible();
+});
+
+test('Faculty One asks for an experience letter', async ({ page }) => {
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'Requests', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Requests', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'New request' }).click();
+  const d = page.getByRole('dialog');
+  await d.getByRole('combobox', { name: 'Kind of request *' }).selectOption({ label: 'Experience letter' });
+  await expect(d).toContainText('It needs 1 approval.');
+  await d.getByRole('textbox', { name: 'Title *' }).fill(TITLE);
+  await d.getByLabel('Details').fill('For the embassy, covering 2024 to date.');
+  await d.getByRole('button', { name: 'Submit request' }).click();
+  await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Steps' })).toContainText(`can be decided by ${vp.name}`);
+  await expect(page.getByText('In progress')).toBeVisible();
+});
+
+test('the vice principal approves it with a comment, and Faculty One sees the outcome', async ({ page }) => {
+  await signIn(page, vp.email, vp.password);
+  await nav(page).getByRole('link', { name: 'Approvals', exact: true }).click();
+  await page.getByRole('listitem', { name: TITLE }).getByRole('link', { name: TITLE }).click();
+  await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+  await page.getByLabel('Comment or reason').fill('Signed copy is ready at the office.');
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.getByText('Approved', { exact: true })).toBeVisible();
+  await nav(page).getByRole('link', { name: 'Approvals', exact: true }).click();
+  await expect(page.getByText('Nothing here.')).toBeVisible();
+
+  await page.context().clearCookies();
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'Requests', exact: true }).click();
+  const item = page.getByRole('region', { name: 'My requests' }).getByRole('listitem', { name: TITLE });
+  await expect(item).toContainText('Approved');
+  await item.getByRole('link', { name: TITLE }).click();
+  const history = page.getByRole('region', { name: 'History' });
+  await expect(history).toContainText(`${vp.name} approved (step 1)`);
+  await expect(history).toContainText('Signed copy is ready at the office.');
+  // The decision also reached Faculty One's inbox.
+  await page.goto('/notifications');
+  await expect(page.getByText(`Approved: ${TITLE}`)).toBeVisible();
+});

@@ -43,6 +43,8 @@ import {
 } from './ntf/delivery.controller';
 import { DeliveryService } from './ntf/delivery.service';
 import { Transport } from './ntf/transport';
+import { RequestsController, RequestTypesController, WorkflowsController } from './wfl/workflow.controller';
+import { WorkflowService } from './wfl/workflow.service';
 import { FeedbackService } from './fbk/feedback.service';
 import { GrievanceCategoriesController, GrievancesController, MyGrievancesController } from './grv/grievances.controller';
 import { GrievancesService } from './grv/grievances.service';
@@ -201,6 +203,9 @@ export class AppModule {
         NotificationTemplatesController,
         MyNotificationPreferencesController,
         NotificationDeliveriesController,
+        WorkflowsController,
+        RequestTypesController,
+        RequestsController,
         AnnouncementsController,
       ],
       providers: [
@@ -244,6 +249,7 @@ export class AppModule {
         DashboardService,
         ReportsService,
         DeliveryService,
+        WorkflowService,
       ],
     };
   }
