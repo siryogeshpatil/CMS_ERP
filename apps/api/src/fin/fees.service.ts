@@ -84,6 +84,12 @@ export const paymentPost = z.strictObject({
   reference: z.string().trim().min(2).max(100).optional(),
   paidOn: z.iso.date(),
 });
+export const feeSettingsPut = z.strictObject({
+  institutionId: uuid,
+  /** The workflow scholarships, freeships, discounts and concessions go through; null to decide them directly. */
+  concessionWorkflowId: uuid.nullable().default(null),
+});
+
 export const concessionPost = z.strictObject({
   schemeId: uuid,
   amount: positive.optional(),
@@ -144,9 +150,12 @@ const CONCESSION = `
          e.enrolment_no as "enrolmentNo", concat_ws(' ', st.first_name, st.last_name) as "studentName",
          c.scheme_id as "schemeId", c.scheme_name as "schemeName", c.kind, c.funded_by as "fundedBy", c.amount::float8 as amount, c.reference,
          c.reason, c.status, c.requested_by as "requestedById", ru.display_name as "requestedBy", du.display_name as "decidedBy",
-         c.decided_at as "decidedAt", c.decision_note as "decisionNote", c.created_at as "createdAt"
+         c.decided_at as "decidedAt", c.decision_note as "decisionNote", c.created_at as "createdAt",
+         c.workflow_request_id as "workflowRequestId", wq.status as "workflowStatus",
+         case when wq.status = 'in_progress' then wq.steps -> (wq.current_seq - 1) ->> 'name' end as "workflowStep"
     from fin.concessions c join fin.invoices i on i.id = c.invoice_id join stu.enrolments e on e.id = i.enrolment_id
-    join stu.students st on st.id = e.student_id join iam.users ru on ru.id = c.requested_by left join iam.users du on du.id = c.decided_by`;
+    join stu.students st on st.id = e.student_id join iam.users ru on ru.id = c.requested_by left join iam.users du on du.id = c.decided_by
+    left join wfl.requests wq on wq.id = c.workflow_request_id`;
 const REFUND = `
   select r.id, r.version, r.group_id as "groupId", r.institution_id as "institutionId", r.invoice_id as "invoiceId", i.number as "invoiceNumber",
          e.enrolment_no as "enrolmentNo", concat_ws(' ', st.first_name, st.last_name) as "studentName",
@@ -190,6 +199,52 @@ export class FeesService {
       if (!r.rowCount) throw precondition();
       return this.one(tx, access, `${HEAD} where h.id = $1`, id, 'Fee head', 'config');
     });
+  }
+
+  // ------------------------------------------------------------ settings
+
+  getSettings(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      const groupId = await this.groupOf(tx, institutionId);
+      if (!['fin.config.manage', 'fin.invoice.view'].some((p) => access.hasInInstitution(p, groupId, institutionId))) throw notFound('Institution');
+      return this.settingsOf(tx, institutionId);
+    });
+  }
+
+  putSettings(access: AccessContext, version: number | null, input: z.infer<typeof feeSettingsPut>) {
+    return this.db.tx(access, async (tx) => {
+      const groupId = await this.manageIn(tx, access, input.institutionId);
+      if (input.concessionWorkflowId) {
+        const wf = (await tx.query('select active from wfl.workflows where id = $1 and institution_id = $2', [input.concessionWorkflowId, input.institutionId])).rows[0];
+        if (!wf) throw invalid('Choose a workflow of this institution for fee relief');
+        if (!wf.active) throw invalid('This workflow is inactive');
+      }
+      const s = (await tx.query('select version from fin.settings where institution_id = $1', [input.institutionId])).rows[0];
+      if (!s) {
+        await tx.query(
+          'insert into fin.settings (institution_id, group_id, concession_workflow_id, created_by, updated_by) values ($1, $2, $3, $4, $4)',
+          [input.institutionId, groupId, input.concessionWorkflowId, access.user.id],
+        );
+      } else {
+        if (version === null) throw new Problem(428, 'precondition-required', 'If-Match required', 'Send the version you are changing');
+        const r = await tx.query('update fin.settings set concession_workflow_id = $2, updated_by = $3 where institution_id = $1 and version = $4', [
+          input.institutionId, input.concessionWorkflowId, access.user.id, version,
+        ]);
+        if (!r.rowCount) throw precondition();
+      }
+      return this.settingsOf(tx, input.institutionId);
+    });
+  }
+
+  private async settingsOf(tx: Tx, institutionId: string) {
+    const s = (
+      await tx.query(
+        `select f.version, f.concession_workflow_id as wf, w.name as wfname
+           from fin.settings f left join wfl.workflows w on w.id = f.concession_workflow_id where f.institution_id = $1`,
+        [institutionId],
+      )
+    ).rows[0];
+    return { institutionId, version: s?.version ?? null, concessionWorkflowId: s?.wf ?? null, concessionWorkflowName: s?.wfname ?? null };
   }
 
   listSchemes(access: AccessContext, institutionId?: string) {
@@ -458,6 +513,7 @@ export class FeesService {
       const c = await this.one(tx, access, `${CONCESSION} where c.id = $1`, id, 'Request', 'invoice');
       access.assert('fin.concession.approve', target(c));
       this.checkDecidable(access, c);
+      if (c.workflowStatus === 'in_progress') throw new Problem(409, 'conflict', 'Conflict', 'This relief is in an approval workflow; it is decided in Approvals');
       const r = await tx.query('update fin.concessions set status = $3::fin.decision, decision_note = $4, updated_by = $5 where id = $1 and version = $2', [
         id, version, input.decision, input.note ?? null, access.user.id,
       ]);

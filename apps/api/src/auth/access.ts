@@ -152,6 +152,11 @@ export class AccessContext {
     this.assertMfa(permission);
   }
 
+  /** MFA step-up for an act that a sensitive permission would cover, where the act is allowed some other way (such as a workflow step). */
+  requireMfaAs(permission: string): void {
+    this.assertMfa(permission);
+  }
+
   private assertMfa(permission: string): void {
     if (this.mfaPermissions.has(permission) && !this.mfaVerified) {
       throw new Problem(

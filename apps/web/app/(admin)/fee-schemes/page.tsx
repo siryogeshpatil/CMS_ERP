@@ -3,8 +3,10 @@
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { FUNDED, KIND, rupees } from '@/components/fees';
+import { useInstitutionChoice } from '@/components/library';
 import { Alert, Badge, Button, Dialog, EmptyState, Field, Input, PageHeader, Select, Textarea } from '@/components/ui';
 import { api, type Page, post } from '@/lib/api';
+import { useSession } from '@/lib/session';
 
 interface Scheme {
   id: string;
@@ -22,6 +24,91 @@ interface Scheme {
   active: boolean;
 }
 
+interface Settings {
+  institutionId: string;
+  version: number | null;
+  concessionWorkflowId: string | null;
+  concessionWorkflowName: string | null;
+}
+
+/** The approval workflow that relief goes through, per institution. */
+function ReliefWorkflow() {
+  const { institutionId, picker } = useInstitutionChoice();
+  const settings = useResource<Settings>(institutionId ? `/fee-settings?institutionId=${institutionId}` : null);
+  const [saved, setSaved] = useState(false);
+  const s = settings.data?.institutionId === institutionId ? settings.data : null;
+  return (
+    <div className="mb-6">
+      {picker}
+      {settings.error ? <Alert>{errorText(settings.error)}</Alert> : null}
+      {s ? (
+        <WorkflowForm
+          key={`${s.institutionId}:${s.version ?? 0}`}
+          s={s}
+          saved={saved}
+          onSaved={() => {
+            setSaved(true);
+            settings.reload();
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function WorkflowForm({ s, saved, onSaved }: { s: Settings; saved: boolean; onSaved: () => void }) {
+  const { can } = useSession();
+  const [workflow, setWorkflow] = useState(s.concessionWorkflowId ?? '');
+  const editable = can('fin.config.manage') && can('wfl.workflow.manage');
+  const workflows = useResource<{ data: { id: string; name: string; active: boolean }[] }>(editable ? `/workflows?institutionId=${s.institutionId}` : null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!editable) {
+    return (
+      <p className="text-sm">
+        Approval workflow for relief: {s.concessionWorkflowName ?? 'none; a second person decides it in Fee approvals'}.
+      </p>
+    );
+  }
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api('PUT', '/fee-settings', { body: { institutionId: s.institutionId, concessionWorkflowId: workflow || null }, ifMatch: s.version ?? undefined });
+      onSaved();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={save} aria-label="Relief approval" className="flex max-w-3xl flex-wrap items-end gap-3 rounded-lg border border-line bg-white p-4 text-sm">
+      {error ? <Alert>{error}</Alert> : saved ? <Alert tone="success">Saved</Alert> : null}
+      <div className="min-w-72 flex-1">
+        <Field label="Approval workflow for relief" hint="Each scholarship, freeship, discount or concession then goes through the workflow's steps in Approvals.">
+          {(id) => (
+            <Select id={id} value={workflow} onChange={(e) => setWorkflow(e.target.value)}>
+              <option value="">None: a second person decides it in Fee approvals</option>
+              {(workflows.data?.data ?? [])
+                .filter((x) => x.active || x.id === workflow)
+                .map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                  </option>
+                ))}
+            </Select>
+          )}
+        </Field>
+      </div>
+      <Button type="submit" busy={busy}>
+        Save
+      </Button>
+    </form>
+  );
+}
+
 const worth = (s: Scheme) => {
   const heads = s.headNames.length ? s.headNames.join(', ') : 'all fee heads';
   return s.basis === 'fixed' ? `${rupees(s.value)} off the invoice` : s.basis === 'percent' ? `${s.value}% of ${heads}` : `${heads} waived in full`;
@@ -34,9 +121,10 @@ export default function FeeSchemesPage() {
     <div>
       <PageHeader
         title="Scholarships, freeships and discounts"
-        description="Schemes that reduce what a student pays. Applying one to an invoice needs a second person to approve it."
+        description="Schemes that reduce what a student pays. Applying one to an invoice needs a second person to approve it, or the approval workflow chosen below."
         actions={<Button onClick={() => setEditing('new')}>New scheme</Button>}
       />
+      <ReliefWorkflow />
       {list.error ? (
         <Alert>{errorText(list.error)}</Alert>
       ) : !list.data ? (
