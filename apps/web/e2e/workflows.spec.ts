@@ -105,3 +105,48 @@ test('the vice principal approves it with a comment, and Faculty One sees the ou
   await page.goto('/notifications');
   await expect(page.getByText(`Approved: ${TITLE}`)).toBeVisible();
 });
+
+// A Thursday at least three weeks away, clear of the leave taken in the HR story.
+const leaveDay = (() => {
+  let d = new Date(Date.now() + 21 * 86400000);
+  while (d.getUTCDay() !== 4) d = new Date(d.getTime() + 86400000);
+  return d.toISOString().slice(0, 10);
+})();
+
+test('the office sends leave through the workflow, and the vice principal approves Faculty One’s leave', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Leave types and rules' }).click();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  const rules = page.getByRole('form', { name: 'Leave year and weekly off' });
+  await rules.getByLabel('Approval workflow for leave').selectOption({ label: 'Staff letters' });
+  await rules.getByRole('button', { name: 'Save' }).click();
+  await expect(rules).toContainText('Saved');
+
+  await page.context().clearCookies();
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'My HR' }).click();
+  await page.getByRole('button', { name: 'Apply for leave' }).click();
+  const d = page.getByRole('dialog');
+  const type = d.getByLabel('Leave type');
+  await type.selectOption((await type.locator('option', { hasText: 'Casual leave' }).getAttribute('value'))!);
+  await d.getByLabel('From').fill(leaveDay);
+  await d.getByLabel('Reason').fill('Sister’s wedding');
+  await d.getByRole('button', { name: 'Apply' }).click();
+  const item = page.getByRole('listitem', { name: `Casual leave ${leaveDay}` });
+  await expect(item).toContainText('Pending');
+  await expect(item).toContainText("With Vice principal's approval");
+
+  await page.context().clearCookies();
+  await signIn(page, vp.email, vp.password);
+  await nav(page).getByRole('link', { name: 'Approvals', exact: true }).click();
+  const task = page.getByRole('listitem', { name: /^Casual leave · / });
+  await expect(task).toContainText('Faculty One');
+  await task.getByRole('link').first().click();
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.getByText('Approved', { exact: true })).toBeVisible();
+
+  await page.context().clearCookies();
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'My HR' }).click();
+  await expect(page.getByRole('listitem', { name: `Casual leave ${leaveDay}` })).toContainText('Approved');
+});

@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import {
@@ -122,6 +123,11 @@ function Profile({ s, reload }: { s: Mine; reload: () => void }) {
                   <div>
                     <p>
                       {l.typeName}: {leaveDates(l)} ({l.days} {l.days === 1 ? 'day' : 'days'}) <Status map={LEAVE_STATUS} status={l.status} />
+                      {l.status === 'pending' && l.workflowStatus === 'in_progress' ? (
+                        <Link href={`/requests/${l.workflowRequestId}`} className="ml-2 text-brand hover:underline">
+                          With {l.workflowStep}
+                        </Link>
+                      ) : null}
                     </p>
                     <p className="text-muted">
                       {l.reason}
