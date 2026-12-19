@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { CATEGORY, EMPLOYMENT } from '@/components/hr';
+import { ImportButton } from '@/components/imports';
+import { useInstitutionChoice } from '@/components/library';
 import { type Staff, StaffDialog } from '@/components/staff-dialog';
 import { Alert, Badge, Button, EmptyState, Field, Input, PageHeader, Select } from '@/components/ui';
 import { query } from '@/lib/api';
@@ -15,14 +17,26 @@ export default function StaffPage() {
   const router = useRouter();
   const [f, setF] = useState({ category: '', status: 'active', q: '' });
   const [creating, setCreating] = useState(false);
-  const list = useResource<{ data: Staff[] }>(`/staff${query({ category: f.category || undefined, status: f.status || undefined, q: f.q.trim().length >= 2 ? f.q.trim() : undefined })}`);
+  const choice = useInstitutionChoice();
+  const manage = can('hrm.staff.manage');
+  const list = useResource<{ data: Staff[] }>(`/staff${query({ institutionId: choice.institutionId || undefined, category: f.category || undefined, status: f.status || undefined, q: f.q.trim().length >= 2 ? f.q.trim() : undefined })}`);
   return (
     <div>
       <PageHeader
         title="Staff"
         description="Teaching and non-teaching staff: their profiles, qualifications, research, programmes and leave."
-        actions={can('hrm.staff.manage') ? <Button onClick={() => setCreating(true)}>New staff profile</Button> : null}
+        actions={
+          manage ? (
+            <div className="flex items-center gap-2">
+              {choice.institutionId ? (
+                <ImportButton template="EM-v1" context={{ institutionId: choice.institutionId }} title="Import staff from Excel" onDone={list.reload} />
+              ) : null}
+              <Button onClick={() => setCreating(true)}>New staff profile</Button>
+            </div>
+          ) : null
+        }
       />
+      {choice.picker}
       <div className="mb-4 grid max-w-2xl grid-cols-3 gap-3">
         <Field label="Category">
           {(id) => (
