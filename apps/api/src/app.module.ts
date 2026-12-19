@@ -60,6 +60,8 @@ import {
 import { HrService } from './hr/hr.service';
 import { AlumniContributionsController, AlumniController, AlumniEventsController, MyAlumniController } from './alumni/alumni.controller';
 import { AlumniService } from './alumni/alumni.service';
+import { AttainmentController } from './obe/attainment.controller';
+import { AttainmentService } from './obe/attainment.service';
 import { MyOnlineExamsController, OnlineExamsController } from './onl/online-exams.controller';
 import { OnlineExamsService } from './onl/online-exams.service';
 import { RateLimiter } from './auth/rate-limit';
@@ -174,6 +176,7 @@ export class AppModule {
         AlumniEventsController,
         AlumniContributionsController,
         MyAlumniController,
+        AttainmentController,
         AnnouncementsController,
       ],
       providers: [
@@ -206,6 +209,7 @@ export class AppModule {
         PlacementsService,
         HrService,
         AlumniService,
+        AttainmentService,
       ],
     };
   }

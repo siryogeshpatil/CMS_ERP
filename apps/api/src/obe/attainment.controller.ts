@@ -1,0 +1,54 @@
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Put, Query } from '@nestjs/common';
+import { z } from 'zod';
+import type { AccessContext } from '../auth/access';
+import { Access, RequirePermission } from '../auth/decorators';
+import { parse, parseId, parseIfMatch, uuid } from '../common/validation';
+import * as S from './attainment.service';
+import { AttainmentService } from './attainment.service';
+
+const VIEW = ['obe.attainment.view', 'obe.mapping.manage', 'obe.settings.manage'];
+
+@Controller('attainment')
+export class AttainmentController {
+  constructor(private readonly s: AttainmentService) {}
+
+  @Get('settings') @RequirePermission(...VIEW)
+  settings(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.getSettings(a, parse(z.object({ institutionId: uuid }), q).institutionId);
+  }
+
+  @Put('settings') @RequirePermission('obe.settings.manage')
+  putSettings(@Access() a: AccessContext, @Headers('if-match') m: string | undefined, @Body() b: unknown) {
+    return this.s.putSettings(a, m ? parseIfMatch(m) : null, parse(S.settingsPut, b));
+  }
+
+  @Get('schemes') @RequirePermission(...VIEW)
+  schemes(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.listSchemes(a, parse(S.schemeQuery, q));
+  }
+
+  @Get('schemes/:id') @RequirePermission(...VIEW)
+  scheme(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.scheme(a, parseId(id));
+  }
+
+  @Put('schemes/:id/components/:cid/outcomes') @RequirePermission('obe.mapping.manage')
+  map(@Access() a: AccessContext, @Param('id') id: string, @Param('cid') cid: string, @Body() b: unknown) {
+    return this.s.mapComponent(a, parseId(id), parseId(cid), parse(S.mappingPut, b).coIds);
+  }
+
+  @Get('programme') @RequirePermission(...VIEW)
+  programme(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.programme(a, parse(S.programmeQuery, q));
+  }
+
+  @Put('po-indirect') @RequirePermission('obe.settings.manage')
+  putIndirect(@Access() a: AccessContext, @Body() b: unknown) {
+    return this.s.putIndirect(a, parse(S.indirectPut, b));
+  }
+
+  @Delete('po-indirect/:id') @HttpCode(204) @RequirePermission('obe.settings.manage')
+  async removeIndirect(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string) {
+    await this.s.removeIndirect(a, parseId(id), parseIfMatch(m));
+  }
+}
