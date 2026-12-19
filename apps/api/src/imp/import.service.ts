@@ -9,6 +9,7 @@ import { ExamsService } from '../exm/exams.service';
 import { cleanName, detect } from '../files/detect';
 import { FileStore } from '../files/file-store';
 import { QuestionsService } from '../qbk/questions.service';
+import { StudentsService } from '../stu/students.service';
 import { type Deps, type RowError, type SheetRow, type TemplateDef, TEMPLATES } from './templates';
 import { type Cell, readXlsx, SpreadsheetError, type Workbook, writeWorkbook } from './xlsx';
 
@@ -51,6 +52,7 @@ export class ImportService {
     private readonly store: FileStore,
     private readonly exams: ExamsService,
     private readonly questions: QuestionsService,
+    private readonly students: StudentsService,
   ) {}
 
   templates(access: AccessContext) {
@@ -136,7 +138,11 @@ export class ImportService {
       ...batch,
       issues,
       columns: headers,
-      preview: rows.slice(0, PREVIEW_ROWS).map((r) => ({ row: r.row, values: headers.map((h) => r.cells[h] ?? null), issues: issuesByRow.get(r.row) ?? [] })),
+      preview: rows.slice(0, PREVIEW_ROWS).map((r) => ({
+        row: r.row,
+        values: headers.map((h) => (def.sensitive?.includes(h) ? mask(r.cells[h] ?? null) : (r.cells[h] ?? null))),
+        issues: issuesByRow.get(r.row) ?? [],
+      })),
     };
   }
 
@@ -219,7 +225,15 @@ export class ImportService {
   /** The file as it was uploaded. */
   async file(access: AccessContext, id: string) {
     const f = await this.db.tx(access, async (tx) => {
-      await this.visible(tx, access, id);
+      const b = await this.visible(tx, access, id);
+      const def = TEMPLATES[b.template];
+      if (def?.sensitive?.length && b.createdBy !== access.user.id) {
+        const groupId = (await tx.query('select group_id from imp.batches where id = $1', [id])).rows[0].group_id as string;
+        // The original holds personal identifiers: only people who could have imported it themselves may download it.
+        if (!def.permissions.some((p) => access.has(p, { groupId, institutionId: b.institutionId }))) {
+          throw forbidden('This file holds personal identifiers; only the uploader and people who manage these records can download it');
+        }
+      }
       return (await tx.query('select file_key as key, file_name as name from imp.batches where id = $1', [id])).rows[0] as { key: string; name: string };
     });
     return { name: f.name, mediaType: XLSX, content: await this.store.read(f.key) };
@@ -241,9 +255,10 @@ export class ImportService {
       const text = `${e.level === 'warning' ? 'Warning: ' : ''}${e.column ? `${e.column}: ` : ''}${e.message}`;
       byRow.set(e.row, [...(byRow.get(e.row) ?? []), text]);
     }
+    const hidden = new Set((sheet[0] ?? []).flatMap((h, i) => (def.sensitive?.includes(String(h ?? '').trim()) ? [i] : [])));
     const width = Math.max(def.headers.length, ...sheet.map((r) => r.length));
-    const pad = (r: Cell[]) => [...r, ...Array<Cell>(Math.max(0, width - r.length)).fill(null)];
-    const rows: Cell[][] = sheet.map((r, i) => (i === 0 ? [...pad(r), 'Errors'] : [...pad(r), (byRow.get(i + 1) ?? []).join('; ')]));
+    const pad = (r: Cell[]) => [...r, ...Array<Cell>(Math.max(0, width - r.length)).fill(null)].map((c, i) => (hidden.has(i) ? mask(c) : c));
+    const rows: Cell[][] = sheet.map((r, i) => (i === 0 ? [...r, ...Array<Cell>(Math.max(0, width - r.length)).fill(null), 'Errors'] : [...pad(r), (byRow.get(i + 1) ?? []).join('; ')]));
     const general = byRow.get(0) ?? [];
     const base = f.name.replace(/\.xlsx$/i, '');
     return {
@@ -272,7 +287,7 @@ export class ImportService {
   }
 
   private deps(access: AccessContext): Deps {
-    return { exams: this.exams, questions: this.questions, read: (fn) => this.db.tx(access, fn) };
+    return { exams: this.exams, questions: this.questions, students: this.students, read: (fn) => this.db.tx(access, fn) };
   }
 
   /** The hidden sheet must name this template and the same context, so a file goes back where it came from. */
@@ -325,5 +340,11 @@ export class ImportService {
     return b;
   }
 }
+
+/** Shows only the last four characters of an identifier. */
+const mask = (v: Cell): Cell => {
+  const t = v === null ? '' : String(v).replace(/\s+/g, '');
+  return t ? `${'X'.repeat(Math.max(0, t.length - 4))}${t.slice(-4)}` : null;
+};
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');

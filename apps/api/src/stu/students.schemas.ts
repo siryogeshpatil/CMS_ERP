@@ -156,6 +156,14 @@ export const enrolmentListQuery = z.object({
   status: z.enum(['admitted', 'active', 'detained', 'transferred', 'withdrawn', 'completed', 'alumni']).optional(),
 });
 
+/** One checked row of a students import (ST-v1); the Aadhaar number stays encrypted until it is written. */
+export interface ImportedStudent {
+  student: Omit<StudentCreate, 'institutionId' | 'aadhaar'> & { aadhaarSealed?: string };
+  guardian?: z.infer<typeof guardianCreate>;
+  education?: z.infer<typeof educationCreate>;
+  enrolment: { divisionId: string | null; admittedOn: string; enrolmentNo?: string; prn?: string | null };
+}
+
 export type CategoryCreate = z.infer<typeof categoryCreate>;
 export type CategoryUpdate = z.infer<typeof categoryUpdate>;
 export type BatchCreate = z.infer<typeof batchCreate>;

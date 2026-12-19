@@ -40,9 +40,9 @@ export default function ImportHistoryPage() {
     <div>
       <PageHeader
         title="Excel imports"
-        description={`Every spreadsheet uploaded to import marks or questions: who uploaded it, when, the rows, the problems found and what was imported. The original file is kept. ${
+        description={`Every spreadsheet uploaded to import marks, questions or students: who uploaded it, when, the rows, the problems found and what was imported. The original file is kept. ${
           list.data?.canSeeAll ? 'You see every import in your institutions.' : 'You see your own imports.'
-        } Import from the mark sheet or question bank page.`}
+        } Import from a mark sheet, the question bank or a batch.`}
       />
       <div className="mb-4 grid gap-3 rounded-lg border border-line bg-white p-4 md:grid-cols-3">
         <label className="text-sm">
@@ -79,7 +79,7 @@ export default function ImportHistoryPage() {
       </div>
       {list.error ? <Alert>{errorText(list.error)}</Alert> : null}
       {list.data && !items.length ? (
-        <EmptyState title="No imports yet">Use “Import from Excel” on a mark sheet or in the question bank.</EmptyState>
+        <EmptyState title="No imports yet">Use “Import from Excel” on a mark sheet, in the question bank or on a batch.</EmptyState>
       ) : null}
       {items.length ? (
         <div className="overflow-x-auto rounded-lg border border-line bg-white">

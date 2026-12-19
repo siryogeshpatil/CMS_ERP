@@ -4,6 +4,9 @@ import { forbidden, Problem } from '../common/problem';
 import type { ExamsService } from '../exm/exams.service';
 import * as Q from '../qbk/questions.schemas';
 import type { QuestionsService } from '../qbk/questions.service';
+import * as ST from '../stu/students.schemas';
+import { normaliseAadhaar } from '../stu/identity';
+import type { StudentsService } from '../stu/students.service';
 import type { Cell, SheetSpec } from './xlsx';
 
 /** A filled row of the main sheet: its number in the spreadsheet (from 2) and its cells by header. */
@@ -26,6 +29,7 @@ export interface Checked {
 export interface Deps {
   exams: ExamsService;
   questions: QuestionsService;
+  students: StudentsService;
   /** A read in the caller's own transaction (row-level security applies). */
   read: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
 }
@@ -47,6 +51,8 @@ export interface TemplateDef {
   /** The main sheet's headers; required ones end up in `required`. */
   headers: string[];
   required: string[];
+  /** Columns holding personal identifiers: masked in previews and error reports. */
+  sensitive?: string[];
   build(access: AccessContext, ctx: Record<string, string>, deps: Deps): Promise<Built>;
   /** Where a batch belongs, checked against the user's access. */
   owner(access: AccessContext, ctx: Record<string, string>, deps: Deps): Promise<{ institutionId: string; groupId: string }>;
@@ -410,4 +416,245 @@ export const QUESTIONS: TemplateDef = {
   },
 };
 
-export const TEMPLATES: Record<string, TemplateDef> = { [MARKS.code]: MARKS, [QUESTIONS.code]: QUESTIONS };
+// ------------------------------------------------------------------ ST-v1: students into a batch
+
+const GENDERS: Record<string, 'female' | 'male' | 'transgender' | 'undisclosed'> = {
+  FEMALE: 'female', F: 'female', MALE: 'male', M: 'male', TRANSGENDER: 'transgender', T: 'transgender', UNDISCLOSED: 'undisclosed', 'PREFER NOT TO SAY': 'undisclosed',
+};
+const LEVELS: Record<string, string> = {
+  SECONDARY: 'secondary', SSC: 'secondary', '10TH': 'secondary', 'HIGHER SECONDARY': 'higher_secondary', HSC: 'higher_secondary', '12TH': 'higher_secondary',
+  DIPLOMA: 'diploma', UNDERGRADUATE: 'undergraduate', UG: 'undergraduate', POSTGRADUATE: 'postgraduate', PG: 'postgraduate', DOCTORATE: 'doctorate', OTHER: 'other',
+};
+const ST_HEADERS = [
+  'First Name', 'Middle Name', 'Last Name', 'Date of Birth', 'Gender', 'Category', 'Email', 'Mobile', 'Aadhaar', 'ABC ID',
+  'Division', 'Admission Date', 'Enrolment No', 'PRN',
+  'Guardian Relation', 'Guardian Name', 'Guardian Mobile', 'Guardian Email',
+  'Previous Level', 'Previous Qualification', 'Previous Board or University', 'Previous Institution', 'Previous Year of Passing', 'Previous Marks Obtained', 'Previous Marks Max',
+  'Consent Given By', 'Consent Notice Version',
+];
+/** A date typed as text (YYYY-MM-DD or DD-MM-YYYY, with - / or .) or stored by Excel as a day number. */
+export function isoDate(v: Cell): string | null {
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v) || v < 1 || v > 2958465) return null;
+    return new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400000).toISOString().slice(0, 10);
+  }
+  const t = str(v);
+  let y: number, m: number, d: number;
+  let x = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(t);
+  if (x) [y, m, d] = [+x[1], +x[2], +x[3]];
+  else if ((x = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(t))) [y, m, d] = [+x[3], +x[2], +x[1]];
+  else return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d ? date.toISOString().slice(0, 10) : null;
+}
+const text = (v: Cell) => str(v);
+const RECORD_NO = /^[A-Za-z0-9/_-]{2,40}$/;
+const issueColumn: Record<string, string> = {
+  firstName: 'First Name', middleName: 'Middle Name', lastName: 'Last Name', dateOfBirth: 'Date of Birth', email: 'Email', mobile: 'Mobile', abcId: 'ABC ID',
+  relation: 'Guardian Relation', name: 'Guardian Name', qualification: 'Previous Qualification', boardOrUniversity: 'Previous Board or University',
+  institutionName: 'Previous Institution', yearOfPassing: 'Previous Year of Passing', marksObtained: 'Previous Marks Obtained', marksMax: 'Previous Marks Max',
+  noticeVersion: 'Consent Notice Version', givenBy: 'Consent Given By', guardianName: 'Guardian Name',
+};
+
+async function batchContext(access: AccessContext, ctx: Record<string, string>, deps: Deps) {
+  return deps.read((tx) => deps.students.importContext(tx, access, ctx.batchId));
+}
+
+export const STUDENTS: TemplateDef = {
+  code: 'ST-v1',
+  title: 'Students',
+  sheet: 'Students',
+  permissions: ['stu.student.manage'],
+  contextKeys: ['batchId'],
+  headers: ST_HEADERS,
+  required: ['First Name', 'Date of Birth', 'Gender', 'Admission Date', 'Consent Given By', 'Consent Notice Version'],
+  sensitive: ['Aadhaar'],
+
+  async owner(access, ctx, deps) {
+    const c = await batchContext(access, ctx, deps);
+    return { institutionId: c.target.institutionId as string, groupId: c.target.groupId as string };
+  },
+
+  async build(access, ctx, deps) {
+    const c = await batchContext(access, ctx, deps);
+    const col = (h: string) => ST_HEADERS.indexOf(h);
+    return {
+      institutionId: c.target.institutionId as string,
+      groupId: c.target.groupId as string,
+      fileName: `students-${safeName(String(c.batch.code))}.xlsx`,
+      sheets: [
+        {
+          name: this.sheet,
+          header: true,
+          maxRow: 5001,
+          widths: ST_HEADERS.map((h) => (h.startsWith('Previous') || h.includes('Name') ? 20 : 14)),
+          lists: [
+            { col: col('Gender'), values: ['Female', 'Male', 'Transgender', 'Undisclosed'] },
+            ...(c.categories.length ? [{ col: col('Category'), values: c.categories.map((x) => x.code) }] : []),
+            ...(c.divisions.length ? [{ col: col('Division'), values: c.divisions.map((x) => x.code) }] : []),
+            { col: col('Previous Level'), values: ['Secondary', 'Higher secondary', 'Diploma', 'Undergraduate', 'Postgraduate', 'Doctorate', 'Other'] },
+            { col: col('Consent Given By'), values: ['Self', 'Guardian'] },
+          ],
+          rows: [ST_HEADERS],
+        },
+        {
+          name: 'How to fill',
+          widths: [28, 90],
+          rows: [
+            ['Batch', `${c.batch.code} · ${c.batch.name} (${c.programme})`],
+            ['One row', 'One new student, enrolled in this batch. Students who already have a record in your group are enrolled from their record, not imported.'],
+            ['Dates', 'Date of Birth and Admission Date as dates, or typed as YYYY-MM-DD or DD-MM-YYYY.'],
+            ['Gender', 'Female, Male, Transgender or Undisclosed.'],
+            ['Category', c.categories.length ? `One of: ${c.categories.map((x) => `${x.code} (${x.name})`).join(', ')}` : 'No categories are set up; leave empty.'],
+            ['Division', c.divisions.length ? `One of: ${c.divisions.map((x) => x.code).join(', ')}` : 'This batch has no divisions; leave empty.'],
+            ['Enrolment No', 'Leave empty to number students automatically.'],
+            ['Aadhaar', 'Optional, 12 digits. Used to find a person who already has a record; stored encrypted.'],
+            ['Guardian', 'Relation and name together; the guardian becomes the primary contact.'],
+            ['Previous education', 'Level, qualification, board or university and year together; marks obtained and maximum together.'],
+            ['Consent', 'Who agreed to the privacy notice (Self, or Guardian with the guardian’s name) and the notice version shown to them. Required by the DPDP Act.'],
+          ],
+        },
+      ],
+    };
+  },
+
+  async check(access, ctx, rows, deps) {
+    const c = await batchContext(access, ctx, deps);
+    const groupId = c.target.groupId as string;
+    const institutionId = c.target.institutionId as string;
+    const divisions = new Map(c.divisions.map((d) => [d.code.toUpperCase(), d.id]));
+    const categories = new Map(c.categories.map((d) => [d.code.toUpperCase(), d.id]));
+    const errors: RowError[] = [];
+    const warnings: RowError[] = [];
+    const payload: ST.ImportedStudent[] = [];
+    const seenNo = new Map<string, number>();
+    const seenAadhaar = new Map<string, number>();
+    const seenPerson = new Map<string, number>();
+    const wantedNos = rows.map((r) => text(r.cells['Enrolment No'])).filter(Boolean);
+    const takenNos = new Set(
+      await deps.read(async (tx) =>
+        (await tx.query('select upper(enrolment_no) as n from stu.enrolments where institution_id = $1 and upper(enrolment_no) = any($2::text[])', [institutionId, wantedNos.map((n) => n.toUpperCase())])).rows.map((x) => x.n as string),
+      ),
+    );
+    for (const { row, cells: r } of rows) {
+      const before = errors.length;
+      const err = (column: string, message: string) => errors.push({ row, column, message });
+      const dob = isoDate(r['Date of Birth']);
+      if (!dob) err('Date of Birth', 'A date such as 2007-08-15 or 15-08-2007');
+      else if (dob > new Date().toISOString().slice(0, 10)) err('Date of Birth', 'Cannot be in the future');
+      const admittedOn = isoDate(r['Admission Date']);
+      if (!admittedOn) err('Admission Date', 'A date such as 2026-07-01 or 01-07-2026');
+      const gender = GENDERS[str(r.Gender).toUpperCase()];
+      if (!gender) err('Gender', 'Female, Male, Transgender or Undisclosed');
+      const catText = str(r.Category).toUpperCase();
+      const categoryId = catText ? categories.get(catText) : null;
+      if (catText && !categoryId) err('Category', `"${str(r.Category)}" is not a category of your group`);
+      const divText = str(r.Division).toUpperCase();
+      const divisionId = divText ? divisions.get(divText) : null;
+      if (divText && !divisionId) err('Division', `"${str(r.Division)}" is not a division of this batch`);
+      const enrolmentNo = text(r['Enrolment No']);
+      if (enrolmentNo && !RECORD_NO.test(enrolmentNo)) err('Enrolment No', 'Letters, digits, / _ or -, 2 to 40 characters');
+      else if (enrolmentNo) {
+        const key = enrolmentNo.toUpperCase();
+        if (takenNos.has(key)) err('Enrolment No', `${enrolmentNo} is already used in this institution`);
+        else if (seenNo.has(key)) err('Enrolment No', `${enrolmentNo} appears again (row ${seenNo.get(key)})`);
+        seenNo.set(key, row);
+      }
+      let aadhaarSealed: string | undefined;
+      const aadhaarText = text(r.Aadhaar);
+      if (aadhaarText) {
+        const a = normaliseAadhaar(aadhaarText);
+        if (!a) err('Aadhaar', 'Not a valid Aadhaar number (12 digits with a valid check digit)');
+        else if (seenAadhaar.has(a)) err('Aadhaar', `The same Aadhaar number is in row ${seenAadhaar.get(a)}`);
+        else {
+          seenAadhaar.set(a, row);
+          const existing = await deps.read((tx) => deps.students.aadhaarTaken(tx, groupId, a));
+          if (existing) err('Aadhaar', `Student ${existing} in your group has this Aadhaar number; enrol that record instead`);
+          else aadhaarSealed = deps.students.sealAadhaar(a);
+        }
+      }
+      const prn = text(r.PRN);
+      if (prn && !RECORD_NO.test(prn)) err('PRN', 'Letters, digits, / _ or -, 2 to 40 characters');
+      const givenByText = str(r['Consent Given By']).toLowerCase();
+      const givenBy = givenByText === 'self' || givenByText === 'guardian' ? givenByText : null;
+      if (!givenBy) err('Consent Given By', 'Self or Guardian');
+      const guardianName = str(r['Guardian Name']);
+      const student = ST.studentCreate.omit({ institutionId: true, aadhaar: true }).safeParse({
+        firstName: str(r['First Name']),
+        middleName: str(r['Middle Name']) || null,
+        lastName: str(r['Last Name']) || null,
+        dateOfBirth: dob ?? '',
+        gender: gender ?? 'undisclosed',
+        categoryId: categoryId ?? null,
+        email: str(r.Email) || null,
+        mobile: text(r.Mobile) || null,
+        abcId: text(r['ABC ID']) || null,
+        consent: { noticeVersion: text(r['Consent Notice Version']), givenBy: givenBy ?? 'self', ...(givenBy === 'guardian' && guardianName ? { guardianName } : {}) },
+      });
+      if (!student.success) {
+        for (const i of student.error.issues) {
+          const key = String(i.path.at(-1));
+          if (key === 'dateOfBirth' || key === 'gender') continue;
+          err(issueColumn[key] ?? 'First Name', cap(i.message));
+        }
+      }
+      let guardian: ST.ImportedStudent['guardian'];
+      const relation = str(r['Guardian Relation']);
+      if (relation || guardianName || text(r['Guardian Mobile']) || str(r['Guardian Email'])) {
+        const g = ST.guardianCreate.safeParse({ relation, name: guardianName, mobile: text(r['Guardian Mobile']) || null, email: str(r['Guardian Email']) || null, isPrimary: true });
+        if (g.success) guardian = g.data;
+        else for (const i of g.error.issues) err(i.path[0] === 'mobile' ? 'Guardian Mobile' : i.path[0] === 'email' ? 'Guardian Email' : (issueColumn[String(i.path[0])] ?? 'Guardian Name'), cap(i.message));
+      }
+      let education: ST.ImportedStudent['education'];
+      const prev = ['Previous Level', 'Previous Qualification', 'Previous Board or University', 'Previous Institution', 'Previous Year of Passing', 'Previous Marks Obtained', 'Previous Marks Max'];
+      if (prev.some((h) => str(r[h]))) {
+        const level = LEVELS[str(r['Previous Level']).toUpperCase()];
+        if (!level) err('Previous Level', 'Secondary, Higher secondary, Diploma, Undergraduate, Postgraduate, Doctorate or Other');
+        const num = (h: string) => (str(r[h]) ? decimal(r[h]) : null);
+        const required = ['Previous Qualification', 'Previous Board or University'].filter((h) => str(r[h]).length < 2);
+        for (const h of required) err(h, 'Required with previous education, at least 2 characters');
+        const year = num('Previous Year of Passing');
+        if (year === null || !Number.isInteger(year) || year < 1950 || year > 2200) err('Previous Year of Passing', 'A year such as 2025');
+        const e = ST.educationCreate.safeParse({
+          level: level ?? 'other',
+          qualification: str(r['Previous Qualification']),
+          boardOrUniversity: str(r['Previous Board or University']),
+          institutionName: str(r['Previous Institution']) || null,
+          yearOfPassing: num('Previous Year of Passing') ?? 0,
+          marksObtained: num('Previous Marks Obtained'),
+          marksMax: num('Previous Marks Max'),
+        });
+        if (e.success) education = e.data;
+        else for (const i of e.error.issues.filter((x) => !['qualification', 'boardOrUniversity', 'yearOfPassing', 'level'].includes(String(x.path[0])))) err(issueColumn[String(i.path[0])] ?? 'Previous Qualification', cap(i.message));
+      }
+      if (errors.length > before || !student.success) continue;
+      const person = `${student.data.firstName.toLowerCase()}|${(student.data.lastName ?? '').toLowerCase()}|${dob}`;
+      if (seenPerson.has(person)) warnings.push({ row, column: 'First Name', message: `Same name and date of birth as row ${seenPerson.get(person)}` });
+      seenPerson.set(person, row);
+      const same = await deps.read(
+        async (tx) =>
+          (
+            await tx.query(
+              `select student_no from stu.students where group_id = $1 and lower(first_name) = lower($2) and lower(coalesce(last_name, '')) = lower($3) and date_of_birth = $4
+                  and ($5::text is null or mobile = $5) limit 1`,
+              [groupId, student.data.firstName, student.data.lastName ?? '', dob, student.data.mobile ?? null],
+            )
+          ).rows[0]?.student_no as string | undefined,
+      );
+      if (same) warnings.push({ row, column: 'First Name', message: `Student ${same} has the same name and date of birth${student.data.mobile ? ' and mobile' : ''}; check this is a different person` });
+      payload.push({
+        student: { ...student.data, ...(aadhaarSealed ? { aadhaarSealed } : {}) },
+        guardian,
+        education,
+        enrolment: { divisionId: divisionId ?? null, admittedOn: admittedOn!, ...(enrolmentNo ? { enrolmentNo } : {}), prn: prn || null },
+      });
+    }
+    return { payload, errors, warnings, rowsTotal: rows.length };
+  },
+
+  async write(access, ctx, payload, deps, _note, after) {
+    await deps.students.importStudents(access, ctx.batchId, payload as ST.ImportedStudent[], after);
+  },
+};
+
+export const TEMPLATES: Record<string, TemplateDef> = { [MARKS.code]: MARKS, [QUESTIONS.code]: QUESTIONS, [STUDENTS.code]: STUDENTS };
