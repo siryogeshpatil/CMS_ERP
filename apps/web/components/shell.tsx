@@ -121,6 +121,14 @@ const sections: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: 'Quality',
+    items: [
+      { href: '/co-attainment', label: 'CO attainment', permission: ['obe.attainment.view', 'obe.mapping.manage', 'obe.settings.manage'] },
+      { href: '/po-attainment', label: 'PO attainment', permission: ['obe.attainment.view', 'obe.mapping.manage', 'obe.settings.manage'] },
+      { href: '/attainment-rules', label: 'Attainment rules', permission: ['obe.attainment.view', 'obe.settings.manage'] },
+    ],
+  },
+  {
     title: 'Alumni',
     items: [
       { href: '/alumni-records', label: 'Alumni', permission: ['alu.alumni.view', 'alu.alumni.manage', 'alu.event.manage', 'alu.contribution.manage'] },

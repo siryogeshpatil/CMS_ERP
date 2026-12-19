@@ -1,0 +1,226 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
+
+let t: TestApp;
+let w: World;
+let instA: Client;
+let instC: Client;
+let hod: Client;
+let faculty: Client;
+const ids: Record<string, string> = {};
+const rules = { targetPercent: 60, levels: [{ level: 1, minPercent: 40 }, { level: 2, minPercent: 60 }, { level: 3, minPercent: 80 }], targetLevel: 2, poDirectWeight: 80 };
+
+type Co = { code: string; components: number; students: number; attained: number; percent: number | null; level: number | null; met: boolean | null };
+const cos = async (c: Client) => {
+  const r = await c.get(`/attainment/schemes/${ids.scheme}`);
+  if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+  return Object.fromEntries((r.body.outcomes as Co[]).map((o) => [o.code, o]));
+};
+
+/** Approves a mark sheet the way the marks workflow does: submitted, reviewed, approved. */
+const approve = (sheet: string) =>
+  owner(async (c) => {
+    for (const s of ['submitted', 'reviewed', 'approved']) await c.query(`update exm.mark_sheets set status = $2 where id = $1`, [sheet, s]);
+  });
+
+/**
+ * BSc Maths, semester 1, subject MTH101 with three course outcomes mapped to PO1, PO2 and PSO1.
+ * The subject's scheme has a unit test (CO1, CO2), an assignment (CO2) and an end-semester exam
+ * (CO1, CO3) for five students. The end-semester marks are not approved at first.
+ */
+beforeAll(async () => {
+  t = await startApp();
+  w = await seedWorld();
+  const groupAdmin = await Client.signIn(t, w.users.groupAdmin);
+  instA = await Client.signIn(t, w.users.instAdminA);
+  instC = await Client.signIn(t, w.users.instAdminC);
+  hod = await Client.signIn(t, w.users.hodA);
+  faculty = await Client.signIn(t, w.users.facultyA);
+
+  const authorityId = await owner(async (c) =>
+    (await c.query(`insert into org.awarding_authorities (authority_type, code, name) values ('university', $1, 'University O') returning id`, [`UO${w.suffix}`])).rows[0].id,
+  );
+  const reg = await groupAdmin.post('/regulations', { groupId: w.groups.g1, authorityId, code: 'RO', name: 'Regulation O' });
+  const rv = await groupAdmin.post('/regulation-versions', { regulationId: reg.body.id, effectiveFrom: '2025-01-01' });
+  await groupAdmin.postIf(`/regulation-versions/${rv.body.id}/publish`, rv.body.version);
+  const cat = await groupAdmin.post('/programme-categories', { groupId: w.groups.g1, code: 'UG', name: 'Undergraduate' });
+  for (const code of ['MTH101', 'MTH102']) {
+    ids[code] = (await instA.post('/subjects', { institutionId: w.institutions.a, departmentId: w.departments.a, code, name: `Maths ${code}`, subjectType: 'theory', credits: 4 })).body.id;
+  }
+  const p = await instA.post('/programmes', { institutionId: w.institutions.a, departmentId: w.departments.a, categoryId: cat.body.id, code: 'BSM', name: 'BSc Mathematics' });
+  const pv = await instA.post('/programme-versions', {
+    programmeId: p.body.id, versionLabel: '2025', regulationVersionId: rv.body.id, structureType: 'semester',
+    periodCount: 6, durationValue: 3, durationUnit: 'years', appliesFromBatch: 2025, periodLabel: 'Semester',
+  });
+  ids.pv = pv.body.id;
+  const st = (await instA.get(`/programme-versions/${ids.pv}/structure`)).body;
+  for (const code of ['MTH101', 'MTH102']) await instA.post(`/programme-periods/${st.periods[0].id}/subjects`, { subjectId: ids[code] });
+
+  for (const [kind, code] of [['PO', 'PO1'], ['PO', 'PO2'], ['PSO', 'PSO1']]) {
+    const r = await hod.post(`/programme-versions/${ids.pv}/programme-outcomes`, { kind, code, statement: `Outcome ${code} of the programme` });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    ids[code] = r.body.id;
+  }
+  for (const code of ['CO1', 'CO2', 'CO3']) {
+    ids[code] = (await hod.post(`/programme-versions/${ids.pv}/course-outcomes`, { subjectId: ids.MTH101, code, statement: `Course outcome ${code} of MTH101` })).body.id;
+  }
+  ids.other = (await hod.post(`/programme-versions/${ids.pv}/course-outcomes`, { subjectId: ids.MTH102, code: 'CO1', statement: 'Course outcome of MTH102' })).body.id;
+  for (const [co, links] of [['CO1', [['PO1', 3]]], ['CO2', [['PO1', 1], ['PO2', 2]]], ['CO3', [['PSO1', 3]]]] as const) {
+    const r = await hod.put(`/course-outcomes/${ids[co]}/mappings`, { mappings: links.map(([po, strength]) => ({ poId: ids[po], strength })) });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+  }
+  const cur = await instA.get(`/programme-versions/${ids.pv}`);
+  await instA.postIf(`/programme-versions/${ids.pv}/publish`, cur.body.version);
+  ids.batch = (await instA.post('/batches', { programmeVersionId: ids.pv, code: 'BSM-25', name: 'BSc Maths 2025', admissionYear: 2025 })).body.id;
+  ids.year = (await instA.post('/academic-years', { institutionId: w.institutions.a, label: 'AY-O', startDate: '2025-06-01', endDate: '2026-05-31' })).body.id;
+  const enrolments: string[] = [];
+  for (const name of ['Asha', 'Bala', 'Chitra', 'Dev', 'Esha']) {
+    const s = await instA.post('/students', {
+      institutionId: w.institutions.a, firstName: name, lastName: 'Kale', gender: 'female', dateOfBirth: '2006-01-10', consent: { noticeVersion: 'N1', givenBy: 'self' },
+    });
+    enrolments.push((await instA.post('/enrolments', { studentId: s.body.id, programmeVersionId: ids.pv, batchId: ids.batch, admittedOn: '2025-07-01' })).body.id);
+  }
+
+  // The scheme, its components and the marks (the exams tests cover how these are entered and approved).
+  const marks: Record<string, (number | 'absent' | 'exempt')[]> = {
+    UT1: [18, 12, 8, 'absent', 'exempt'],
+    ASG: [9, 5, 6, 7, 10],
+    END: [15, 10, 14, 12, 4],
+  };
+  await owner(async (c) => {
+    await c.query(`update stu.enrolments set status = 'active' where id = any ($1::uuid[])`, [enrolments]);
+    const type = (
+      await c.query(`insert into exm.exam_types (group_id, code, name, head) values ($1, $2, 'Internal', 'internal') returning id`, [w.groups.g1, `IN${w.suffix}`])
+    ).rows[0].id;
+    ids.scheme = (
+      await c.query(
+        `insert into exm.schemes (group_id, institution_id, programme_version_id, subject_id, academic_year_id, heads)
+         values ($1, $2, $3, $4, $5, '{"internal": {"formula": "sum", "outOf": 50}}') returning id`,
+        [w.groups.g1, w.institutions.a, ids.pv, ids.MTH101, ids.year],
+      )
+    ).rows[0].id;
+    for (const [seq, name, max] of [[1, 'UT1', 20], [2, 'ASG', 10], [3, 'END', 20]] as const) {
+      ids[name] = (
+        await c.query(
+          `insert into exm.scheme_components (group_id, institution_id, scheme_id, exam_type_id, seq, name, max_marks) values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+          [w.groups.g1, w.institutions.a, ids.scheme, type, seq, name, max],
+        )
+      ).rows[0].id;
+    }
+    await c.query(`update exm.schemes set status = 'approved' where id = $1`, [ids.scheme]);
+    for (const name of ['UT1', 'ASG', 'END']) {
+      const sheet = (
+        await c.query(`insert into exm.mark_sheets (group_id, institution_id, component_id, batch_id) values ($1, $2, $3, $4) returning id`, [
+          w.groups.g1, w.institutions.a, ids[name], ids.batch,
+        ])
+      ).rows[0].id;
+      ids[`sheet_${name}`] = sheet;
+      for (const [i, m] of marks[name].entries()) {
+        await c.query(`insert into exm.marks (group_id, institution_id, sheet_id, enrolment_id, attendance, marks) values ($1, $2, $3, $4, $5, $6)`, [
+          w.groups.g1, w.institutions.a, sheet, enrolments[i], typeof m === 'number' ? 'present' : m, typeof m === 'number' ? m : null,
+        ]);
+      }
+    }
+  });
+  await approve(ids.sheet_UT1);
+  await approve(ids.sheet_ASG);
+});
+afterAll(() => t.close());
+
+describe('attainment rules', () => {
+  it('keeps each institution’s target, levels and weights, set only by those allowed', async () => {
+    const empty = await faculty.get(`/attainment/settings?institutionId=${w.institutions.a}`);
+    expect(empty.status).toBe(200);
+    expect(empty.body).toMatchObject({ version: null, levels: [] });
+    // Without rules there is nothing to compute yet.
+    expect((await faculty.get(`/attainment/schemes/${ids.scheme}`)).body.outcomes).toBeNull();
+
+    const put = (c: Client, body: object, version?: number) => {
+      const r = c.agent.put('/api/v1/attainment/settings').set('X-CSRF-Token', c.csrf);
+      if (version !== undefined) r.set('If-Match', `"${version}"`);
+      return r.send({ institutionId: w.institutions.a, ...rules, ...body });
+    };
+    expect((await put(faculty, {})).status).toBe(403);
+    expect((await put(instC, {})).status).toBe(404);
+    const downhill = await put(instA, { levels: [{ level: 1, minPercent: 60 }, { level: 2, minPercent: 50 }] });
+    expect(downhill.status).toBe(422);
+    expect(downhill.body.detail).toMatch(/higher percentage/i);
+    expect((await put(instA, { levels: [{ level: 1, minPercent: 40 }, { level: 3, minPercent: 60 }] })).status).toBe(422);
+    expect((await put(instA, { targetLevel: 4 })).status).toBe(422);
+    const ok = await put(instA, {});
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toMatchObject({ version: 1, targetPercent: 60, targetLevel: 2, poDirectWeight: 80 });
+    expect((await put(instA, { targetPercent: 70 })).status).toBe(428);
+    expect((await put(instA, { targetPercent: 50 }, 1)).body.targetPercent).toBe(50);
+    expect((await put(instA, {}, 1)).status).toBe(412);
+    expect((await put(instA, {}, 2)).status).toBe(200);
+    expect((await instC.get(`/attainment/settings?institutionId=${w.institutions.a}`)).status).toBe(404);
+  });
+});
+
+describe('course outcome attainment', () => {
+  it('maps each assessment to the outcomes it assesses, within the subject', async () => {
+    const map = (c: Client, component: string, coIds: string[]) => c.put(`/attainment/schemes/${ids.scheme}/components/${ids[component]}/outcomes`, { coIds });
+    expect((await map(instC, 'UT1', [ids.CO1])).status).toBe(404);
+    expect((await map(faculty, 'UT1', [ids.other])).status).toBe(409);
+    expect((await map(faculty, 'UT1', [ids.CO1, ids.CO2, ids.CO3])).status).toBe(200);
+    // Replacing the list drops what is left out.
+    const r = await map(faculty, 'UT1', [ids.CO1, ids.CO2]);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.components.find((c: { name: string }) => c.name === 'UT1').coIds.sort()).toEqual([ids.CO1, ids.CO2].sort());
+    expect((await map(hod, 'ASG', [ids.CO2])).status).toBe(200);
+    expect((await map(faculty, 'END', [ids.CO1, ids.CO3])).status).toBe(200);
+    const list = await faculty.get(`/attainment/schemes?programmeVersionId=${ids.pv}`);
+    expect(list.body.data).toEqual([expect.objectContaining({ id: ids.scheme, subjectCode: 'MTH101', components: 3, mappedComponents: 3 })]);
+    expect((await instC.get(`/attainment/schemes?programmeVersionId=${ids.pv}`)).body.data).toEqual([]);
+  });
+
+  it('counts only approved marks, leaves exempt students out and counts absence as zero', async () => {
+    const c = await cos(faculty);
+    // CO1 from the unit test: 18/20 and 12/20 reach 60%; 8/20 and an absence do not; the exempt student is left out.
+    expect(c.CO1).toMatchObject({ components: 2, students: 4, attained: 2, percent: 50, level: 1, met: false });
+    // CO2 from the unit test and the assignment (out of 30, or 10 for the student exempt from the test).
+    expect(c.CO2).toMatchObject({ components: 2, students: 5, attained: 2, percent: 40, level: 1 });
+    // CO3 is assessed only in the end-semester exam, whose marks are not approved yet.
+    expect(c.CO3).toMatchObject({ components: 1, students: 0, percent: null, level: null, met: null });
+
+    await approve(ids.sheet_END);
+    const after = await cos(hod);
+    expect(after.CO1).toMatchObject({ students: 5, attained: 1, percent: 20, level: 0 });
+    expect(after.CO3).toMatchObject({ students: 5, attained: 3, percent: 60, level: 2, met: true });
+  });
+});
+
+describe('programme outcome attainment', () => {
+  it('weights CO levels by the CO–PO matrix and blends in indirect attainment 80:20', async () => {
+    const view = async () => {
+      const r = await faculty.get(`/attainment/programme?programmeVersionId=${ids.pv}&academicYearId=${ids.year}`);
+      if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+      return Object.fromEntries(r.body.outcomes.map((o: { code: string }) => [o.code, o]));
+    };
+    let po = await view();
+    // PO1: CO1 (strength 3, level 0) and CO2 (strength 1, level 1) give 1/4.
+    expect(po.PO1).toMatchObject({ mappedCos: 2, direct: 0.25, indirect: null, final: 0.25, met: false });
+    expect(po.PO2).toMatchObject({ direct: 1, final: 1 });
+    expect(po.PSO1).toMatchObject({ direct: 2, final: 2, met: true });
+
+    const indirect = { poId: ids.PO1, academicYearId: ids.year, level: 2, source: 'Programme exit survey 2026' };
+    expect((await faculty.put('/attainment/po-indirect', indirect)).status).toBe(403);
+    expect((await instA.put('/attainment/po-indirect', { ...indirect, level: 4 })).status).toBe(409);
+    expect((await instC.put('/attainment/po-indirect', indirect)).status).toBe(404);
+    const saved = await instA.put('/attainment/po-indirect', indirect);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    po = await view();
+    // 0.8 × 0.25 + 0.2 × 2
+    expect(po.PO1).toMatchObject({ direct: 0.25, indirect: { level: 2, source: 'Programme exit survey 2026' }, final: 0.6 });
+
+    // Recording it again replaces the level.
+    const again = await instA.put('/attainment/po-indirect', { ...indirect, level: 3 });
+    expect(again.body.id).toBe(saved.body.id);
+    expect((await view()).PO1.final).toBe(0.8);
+    expect((await instA.del(`/attainment/po-indirect/${again.body.id}`, again.body.version)).status).toBe(204);
+    expect((await view()).PO1).toMatchObject({ indirect: null, final: 0.25 });
+
+    expect((await instC.get(`/attainment/programme?programmeVersionId=${ids.pv}&academicYearId=${ids.year}`)).status).toBe(404);
+  });
+});

@@ -1,0 +1,334 @@
+import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import type { AccessContext, Target } from '../auth/access';
+import { DbService, type Tx } from '../common/db.service';
+import { notFound, Problem } from '../common/problem';
+import { uuid } from '../common/validation';
+
+const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
+const invalid = (detail: string) => new Problem(422, 'validation', 'Validation failed', detail);
+
+export const settingsPut = z.strictObject({
+  institutionId: uuid,
+  targetPercent: z.number().gt(0).max(100),
+  levels: z.array(z.strictObject({ level: z.number().int().min(1).max(5), minPercent: z.number().min(0).max(100) })).min(1).max(5),
+  targetLevel: z.number().gt(0).max(5),
+  poDirectWeight: z.number().min(0).max(100),
+});
+export const mappingPut = z.strictObject({ coIds: z.array(uuid).max(50) });
+export const schemeQuery = z.object({ programmeVersionId: uuid.optional(), academicYearId: uuid.optional() });
+export const programmeQuery = z.object({ programmeVersionId: uuid, academicYearId: uuid });
+export const indirectPut = z.strictObject({
+  poId: uuid,
+  academicYearId: uuid,
+  level: z.number().min(0).max(5),
+  source: z.string().trim().min(3).max(300),
+});
+
+export interface Rules {
+  targetPercent: number;
+  levels: { level: number; minPercent: number }[];
+  targetLevel: number;
+  poDirectWeight: number;
+}
+
+/** The attainment level reached when `percent` of students attain: the highest level whose threshold is met, or 0. */
+export function levelFor(rules: Rules, percent: number | null): number | null {
+  if (percent === null) return null;
+  let level = 0;
+  for (const l of [...rules.levels].sort((a, b) => a.level - b.level)) if (percent >= l.minPercent) level = l.level;
+  return level;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Direct PO attainment: CO levels weighted by their CO-PO mapping strength. */
+export function poDirect(links: { strength: number; level: number | null }[]): number | null {
+  const counted = links.filter((l) => l.level !== null);
+  const weight = counted.reduce((t, l) => t + l.strength, 0);
+  return weight ? round2(counted.reduce((t, l) => t + l.strength * (l.level as number), 0) / weight) : null;
+}
+
+/** PO attainment from direct and indirect, by the institution's weights; direct alone while no indirect level is recorded. */
+export function poFinal(rules: Rules, direct: number | null, indirect: number | null): number | null {
+  if (direct === null) return null;
+  if (indirect === null) return direct;
+  return round2((rules.poDirectWeight * direct + (100 - rules.poDirectWeight) * indirect) / 100);
+}
+
+type Row = Record<string, unknown>;
+const VIEW = ['obe.attainment.view', 'obe.mapping.manage', 'obe.settings.manage'];
+
+/** QAC-03 and QAC-04: CO attainment from mapped assessments, and PO attainment through the CO-PO matrix. */
+@Injectable()
+export class AttainmentService {
+  constructor(private readonly db: DbService) {}
+
+  // ------------------------------------------------------------ rules
+
+  getSettings(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      const t = { groupId: await this.groupOf(tx, institutionId), institutionId };
+      if (!VIEW.some((p) => access.hasInInstitution(p, t.groupId, institutionId))) throw notFound('Institution');
+      return { institutionId, ...((await this.rulesRow(tx, institutionId)) ?? { version: null, targetPercent: null, levels: [], targetLevel: null, poDirectWeight: null }) };
+    });
+  }
+
+  putSettings(access: AccessContext, version: number | null, input: z.infer<typeof settingsPut>) {
+    return this.run(access, async (tx) => {
+      const groupId = await this.groupOf(tx, input.institutionId);
+      access.assert('obe.settings.manage', { groupId, institutionId: input.institutionId });
+      const levels = JSON.stringify([...input.levels].sort((a, b) => a.level - b.level));
+      const cur = await this.rulesRow(tx, input.institutionId);
+      if (!cur) {
+        await tx.query(
+          `insert into obe.settings (group_id, institution_id, target_percent, levels, target_level, po_direct_weight, created_by, updated_by)
+           values ($1, $2, $3, $4, $5, $6, $7, $7)`,
+          [groupId, input.institutionId, input.targetPercent, levels, input.targetLevel, input.poDirectWeight, access.user.id],
+        );
+      } else {
+        if (version === null) throw new Problem(428, 'precondition-required', 'If-Match required', 'Send the version you are changing');
+        const r = await tx.query(
+          `update obe.settings set target_percent = $3, levels = $4, target_level = $5, po_direct_weight = $6, updated_by = $7
+            where institution_id = $1 and version = $2`,
+          [input.institutionId, version, input.targetPercent, levels, input.targetLevel, input.poDirectWeight, access.user.id],
+        );
+        if (!r.rowCount) throw precondition();
+      }
+      return { institutionId: input.institutionId, ...(await this.rulesRow(tx, input.institutionId)) };
+    });
+  }
+
+  // ------------------------------------------------------------ one subject (an assessment scheme)
+
+  /** Approved assessment schemes (one per subject and year), with how many of their components are mapped. */
+  listSchemes(access: AccessContext, q: z.infer<typeof schemeQuery>) {
+    return this.db.tx(access, async (tx) => {
+      const { rows } = await tx.query(
+        `select s.id, s.status, s.group_id as "groupId", s.institution_id as "institutionId", pr.department_id as "departmentId",
+                s.programme_version_id as "programmeVersionId", s.academic_year_id as "academicYearId",
+                pr.code || ' ' || v.version_label as "programmeLabel", sub.code as "subjectCode", sub.name as "subjectName", y.label as "yearLabel",
+                (select count(*)::int from exm.scheme_components c where c.scheme_id = s.id) as components,
+                (select count(distinct x.component_id)::int from obe.component_outcomes x join exm.scheme_components c on c.id = x.component_id
+                  where c.scheme_id = s.id) as "mappedComponents"
+           from exm.schemes s join acad.programme_versions v on v.id = s.programme_version_id join acad.programmes pr on pr.id = v.programme_id
+           join acad.subjects sub on sub.id = s.subject_id join acad.academic_years y on y.id = s.academic_year_id
+          where s.status <> 'draft' and ($1::uuid is null or s.programme_version_id = $1) and ($2::uuid is null or s.academic_year_id = $2)
+          order by y.start_date desc, "programmeLabel", sub.code limit 500`,
+        [q.programmeVersionId ?? null, q.academicYearId ?? null],
+      );
+      return { data: rows.filter((r) => VIEW.some((p) => access.has(p, target(r)))) };
+    });
+  }
+
+  scheme(access: AccessContext, schemeId: string) {
+    return this.db.tx(access, (tx) => this.schemeDetail(tx, access, schemeId));
+  }
+
+  /** Replaces the course outcomes one component assesses. */
+  mapComponent(access: AccessContext, schemeId: string, componentId: string, coIds: string[]) {
+    return this.run(access, async (tx) => {
+      const s = await this.schemeRow(tx, access, schemeId);
+      access.assert('obe.mapping.manage', target(s));
+      const c = (await tx.query('select 1 from exm.scheme_components where id = $1 and scheme_id = $2', [componentId, schemeId])).rows[0];
+      if (!c) throw notFound('Component');
+      const want = [...new Set(coIds)];
+      await tx.query('delete from obe.component_outcomes where component_id = $1 and co_id <> all ($2::uuid[])', [componentId, want]);
+      for (const co of want) {
+        await tx.query(
+          `insert into obe.component_outcomes (group_id, institution_id, component_id, co_id, created_by)
+           values ($1, $2, $3, $4, $5) on conflict (component_id, co_id) do nothing`,
+          [s.groupId, s.institutionId, componentId, co, access.user.id],
+        );
+      }
+      return this.schemeDetail(tx, access, schemeId);
+    });
+  }
+
+  // ------------------------------------------------------------ a programme in a year
+
+  programme(access: AccessContext, q: z.infer<typeof programmeQuery>) {
+    return this.db.tx(access, async (tx) => {
+      const pv = (
+        await tx.query(
+          `select v.id, v.group_id as "groupId", v.institution_id as "institutionId", p.department_id as "departmentId",
+                  p.code || ' ' || v.version_label as "programmeLabel", p.name as "programmeName"
+             from acad.programme_versions v join acad.programmes p on p.id = v.programme_id where v.id = $1`,
+          [q.programmeVersionId],
+        )
+      ).rows[0];
+      if (!pv || !VIEW.some((p) => access.has(p, target(pv)))) throw notFound('Programme version');
+      const year = (await tx.query('select id, label from acad.academic_years where id = $1 and institution_id = $2', [q.academicYearId, pv.institutionId])).rows[0];
+      if (!year) throw notFound('Academic year');
+      const rules = await this.rulesRow(tx, pv.institutionId);
+      const schemes = (
+        await tx.query(
+          `select s.id, sub.code as "subjectCode", sub.name as "subjectName" from exm.schemes s join acad.subjects sub on sub.id = s.subject_id
+            where s.programme_version_id = $1 and s.academic_year_id = $2 and s.status <> 'draft' order by sub.code`,
+          [pv.id, year.id],
+        )
+      ).rows;
+      const coLevel = new Map<string, number | null>();
+      const subjects = [];
+      for (const s of schemes) {
+        const cos = rules ? await this.coRows(tx, s.id, rules) : [];
+        for (const c of cos) coLevel.set(c.id as string, c.level as number | null);
+        subjects.push({ schemeId: s.id, subjectCode: s.subjectCode, subjectName: s.subjectName, cos: cos.map((c) => ({ id: c.id, code: c.code, level: c.level })) });
+      }
+      const pos = (
+        await tx.query(
+          `select o.id, o.kind, o.code, o.statement, i.id as "indirectId", i.version as "indirectVersion", i.level::float8 as "indirectLevel", i.source as "indirectSource"
+             from acad.programme_outcomes o left join obe.po_indirect i on i.po_id = o.id and i.academic_year_id = $2
+            where o.programme_version_id = $1 order by o.kind, o.code`,
+          [pv.id, year.id],
+        )
+      ).rows;
+      const links = (
+        await tx.query(
+          `select m.po_id as "poId", m.co_id as "coId", m.strength from acad.co_po_mappings m where m.programme_version_id = $1`,
+          [pv.id],
+        )
+      ).rows;
+      return {
+        programmeVersionId: pv.id,
+        programmeLabel: pv.programmeLabel,
+        programmeName: pv.programmeName,
+        institutionId: pv.institutionId,
+        academicYearId: year.id,
+        yearLabel: year.label,
+        rules,
+        subjects,
+        outcomes: pos.map((o) => {
+          const mine = links.filter((l) => l.poId === o.id && coLevel.has(l.coId)).map((l) => ({ strength: l.strength as number, level: coLevel.get(l.coId) ?? null }));
+          const direct = poDirect(mine);
+          const indirect = (o.indirectLevel as number | null) ?? null;
+          const final = rules ? poFinal(rules, direct, indirect) : null;
+          return {
+            id: o.id, kind: o.kind, code: o.code, statement: o.statement, mappedCos: mine.length, direct,
+            indirect: o.indirectId ? { id: o.indirectId, version: o.indirectVersion, level: indirect, source: o.indirectSource } : null,
+            final, met: final === null || !rules ? null : final >= rules.targetLevel,
+          };
+        }),
+      };
+    });
+  }
+
+  putIndirect(access: AccessContext, input: z.infer<typeof indirectPut>) {
+    return this.run(access, async (tx) => {
+      const po = (
+        await tx.query(
+          `select o.group_id as "groupId", o.institution_id as "institutionId", p.department_id as "departmentId"
+             from acad.programme_outcomes o join acad.programme_versions v on v.id = o.programme_version_id join acad.programmes p on p.id = v.programme_id
+            where o.id = $1`,
+          [input.poId],
+        )
+      ).rows[0];
+      if (!po || !VIEW.some((p) => access.has(p, target(po)))) throw notFound('Programme outcome');
+      access.assert('obe.settings.manage', target(po));
+      const { rows } = await tx.query(
+        `insert into obe.po_indirect (group_id, institution_id, po_id, academic_year_id, level, source, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $7)
+         on conflict (po_id, academic_year_id) do update set level = excluded.level, source = excluded.source, updated_by = excluded.updated_by
+         returning id, version, level::float8 as level, source`,
+        [po.groupId, po.institutionId, input.poId, input.academicYearId, input.level, input.source, access.user.id],
+      );
+      return rows[0];
+    });
+  }
+
+  removeIndirect(access: AccessContext, id: string, version: number) {
+    return this.run(access, async (tx) => {
+      const row = (await tx.query('select group_id as "groupId", institution_id as "institutionId" from obe.po_indirect where id = $1', [id])).rows[0];
+      if (!row) throw notFound('Indirect attainment');
+      access.assert('obe.settings.manage', target(row));
+      const r = await tx.query('delete from obe.po_indirect where id = $1 and version = $2', [id, version]);
+      if (!r.rowCount) throw precondition();
+    });
+  }
+
+  // ------------------------------------------------------------ helpers
+
+  private async schemeRow(tx: Tx, access: AccessContext, id: string) {
+    const s = (
+      await tx.query(
+        `select s.id, s.status, s.group_id as "groupId", s.institution_id as "institutionId", pr.department_id as "departmentId",
+                s.programme_version_id as "programmeVersionId", pr.code || ' ' || v.version_label as "programmeLabel", sub.code as "subjectCode",
+                sub.name as "subjectName", s.academic_year_id as "academicYearId", y.label as "yearLabel"
+           from exm.schemes s join acad.programme_versions v on v.id = s.programme_version_id join acad.programmes pr on pr.id = v.programme_id
+           join acad.subjects sub on sub.id = s.subject_id join acad.academic_years y on y.id = s.academic_year_id
+          where s.id = $1`,
+        [id],
+      )
+    ).rows[0];
+    if (!s || !VIEW.some((p) => access.has(p, target(s)))) throw notFound('Assessment scheme');
+    return s as Row;
+  }
+
+  private async schemeDetail(tx: Tx, access: AccessContext, id: string) {
+    const s = await this.schemeRow(tx, access, id);
+    const rules = await this.rulesRow(tx, s.institutionId as string);
+    const components = (
+      await tx.query(
+        `select c.id, c.seq, c.name, c.max_marks::float8 as "maxMarks", t.name as "examTypeName", t.head,
+                coalesce((select array_agg(x.co_id) from obe.component_outcomes x where x.component_id = c.id), '{}') as "coIds",
+                (select count(*)::int from exm.mark_sheets sh where sh.component_id = c.id) as sheets,
+                (select count(*)::int from exm.mark_sheets sh where sh.component_id = c.id and sh.status = 'approved') as "approvedSheets"
+           from exm.scheme_components c join exm.exam_types t on t.id = c.exam_type_id where c.scheme_id = $1 order by c.seq`,
+        [id],
+      )
+    ).rows;
+    const courseOutcomes = (
+      await tx.query(
+        `select o.id, o.code, o.statement from acad.course_outcomes o join exm.schemes sc on sc.subject_id = o.subject_id and sc.programme_version_id = o.programme_version_id
+          where sc.id = $1 order by o.code`,
+        [id],
+      )
+    ).rows;
+    return { ...s, rules, components, courseOutcomes, outcomes: rules ? await this.coRows(tx, id, rules) : null };
+  }
+
+  private async coRows(tx: Tx, schemeId: string, rules: Rules) {
+    const { rows } = await tx.query(
+      `select o.id, o.code, o.statement, t.components, t.students, t.attained, t.average_percent::float8 as "averagePercent"
+         from obe.co_tally($1, $2) t join acad.course_outcomes o on o.id = t.co_id order by o.code`,
+      [schemeId, rules.targetPercent],
+    );
+    return rows.map((r) => {
+      const percent = r.students ? round2((r.attained * 100) / r.students) : null;
+      const level = levelFor(rules, percent);
+      return { ...r, percent, level, met: level === null ? null : level >= rules.targetLevel };
+    });
+  }
+
+  private async rulesRow(tx: Tx, institutionId: string): Promise<(Rules & { version: number }) | null> {
+    const { rows } = await tx.query(
+      `select version, target_percent::float8 as "targetPercent", levels, target_level::float8 as "targetLevel", po_direct_weight::float8 as "poDirectWeight"
+         from obe.settings where institution_id = $1`,
+      [institutionId],
+    );
+    return rows[0] ?? null;
+  }
+
+  private async groupOf(tx: Tx, institutionId: string): Promise<string> {
+    const { rows } = await tx.query('select group_id from org.institutions where id = $1', [institutionId]);
+    if (!rows[0]) throw notFound('Institution');
+    return rows[0].group_id;
+  }
+
+  private run<T>(access: AccessContext, fn: (tx: Tx) => Promise<T>) {
+    return this.db.tx(access, async (tx) => {
+      try {
+        return await fn(tx);
+      } catch (e) {
+        const code = (e as { code?: string }).code;
+        const msg = (e as Error).message ?? '';
+        if (code === '22023') throw invalid(msg.charAt(0).toUpperCase() + msg.slice(1));
+        throw e;
+      }
+    });
+  }
+}
+
+function target(r: Row): Target {
+  return { groupId: r.groupId as string, institutionId: r.institutionId as string, departmentId: (r.departmentId as string | null) ?? null };
+}
