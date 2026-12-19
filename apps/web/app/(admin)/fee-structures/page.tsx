@@ -4,8 +4,11 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, useResource, VersionBadge } from '@/components/academics';
+import { ImportButton } from '@/components/imports';
+import { useInstitutionChoice } from '@/components/library';
 import { Alert, Button, Dialog, EmptyState, Field, Input, PageHeader, Select } from '@/components/ui';
 import { type Page, post } from '@/lib/api';
+import { useSession } from '@/lib/session';
 
 interface Structure {
   id: string;
@@ -22,19 +25,30 @@ interface Structure {
 export default function FeeStructuresPage() {
   const list = useResource<{ data: Structure[] }>('/fee-structures');
   const [open, setOpen] = useState(false);
+  const { can } = useSession();
+  const choice = useInstitutionChoice();
+  const manage = can('fin.config.manage');
   return (
     <div>
       <PageHeader
         title="Fee structures"
         description="What a batch pays in an academic year, head by head, with different amounts for a reservation category where needed. Publishing freezes it; then invoices can be raised."
-        actions={<Button onClick={() => setOpen(true)}>New fee structure</Button>}
+        actions={
+          <div className="flex items-center gap-2">
+            {manage && choice.institutionId ? (
+              <ImportButton template="FS-v1" context={{ institutionId: choice.institutionId }} title="Import fee structures from Excel" onDone={list.reload} />
+            ) : null}
+            <Button onClick={() => setOpen(true)}>New fee structure</Button>
+          </div>
+        }
       />
+      {manage ? choice.picker : null}
       {list.error ? (
         <Alert>{errorText(list.error)}</Alert>
       ) : !list.data ? (
         <p className="text-sm text-muted">Loading…</p>
       ) : !list.data.data.length ? (
-        <EmptyState title="No fee structures yet" />
+        <EmptyState title="No fee structures yet">Create one, or import several from Excel.</EmptyState>
       ) : (
         <ul className="divide-y divide-line rounded-lg border border-line bg-white">
           {list.data.data.map((s) => (

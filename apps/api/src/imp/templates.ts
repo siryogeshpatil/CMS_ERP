@@ -7,6 +7,7 @@ import type { QuestionsService } from '../qbk/questions.service';
 import type { HrService, ImportedStaff } from '../hr/hr.service';
 import type { CurriculumService, ImportedCurriculum } from '../acad/curriculum.service';
 import * as FB from '../fbk/feedback.schemas';
+import type { FeesService, ImportedStructure } from '../fin/fees.service';
 import type { AttendanceService, ImportedMark } from '../att/attendance.service';
 import { type FeedbackService, LIKERT_5 } from '../fbk/feedback.service';
 import * as ST from '../stu/students.schemas';
@@ -39,6 +40,7 @@ export interface Deps {
   curriculum: CurriculumService;
   feedback: FeedbackService;
   attendance: AttendanceService;
+  fees: FeesService;
   /** A read in the caller's own transaction (row-level security applies). */
   read: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
 }
@@ -1638,6 +1640,205 @@ export const RESULTS: TemplateDef = {
   },
 };
 
+// ------------------------------------------------------------------ FS-v1: fee structures
+
+const FS_HEADERS = ['Structure Code', 'Structure Name', 'Batch', 'Academic Year', 'Due Date', 'Fee Head Code', 'Fee Head Name', 'Refundable', 'Category', 'Amount'];
+const FEE_CODE = (max: number) => new RegExp(`^[A-Z0-9_-]{1,${max}}$`);
+
+async function feesContext(access: AccessContext, ctx: Record<string, string>, deps: Deps) {
+  return deps.read((tx) => deps.fees.importContext(tx, access, ctx.institutionId));
+}
+
+export const FEE_STRUCTURES: TemplateDef = {
+  code: 'FS-v1',
+  title: 'Fee structures',
+  sheet: 'Fee structures',
+  permissions: ['fin.config.manage'],
+  contextKeys: ['institutionId'],
+  headers: FS_HEADERS,
+  required: ['Structure Code', 'Fee Head Code', 'Amount'],
+
+  async owner(access, ctx, deps) {
+    return (await feesContext(access, ctx, deps)).target;
+  },
+
+  async build(access, ctx, deps) {
+    const c = await feesContext(access, ctx, deps);
+    const batches = c.batches.filter((b) => b.status === 'active');
+    return {
+      ...c.target,
+      fileName: `fee-structures-${safeName(c.institution.code)}.xlsx`,
+      sheets: [
+        {
+          name: this.sheet,
+          header: true,
+          maxRow: 5001,
+          widths: [18, 30, 16, 14, 12, 16, 28, 11, 12, 12],
+          lists: [
+            ...(batches.length ? [{ col: 2, values: batches.map((b) => b.code) }] : []),
+            ...(c.years.length ? [{ col: 3, values: c.years.map((y) => y.label) }] : []),
+            { col: 7, values: ['Yes', 'No'] },
+            ...(c.categories.length ? [{ col: 8, values: c.categories.map((x) => x.code) }] : []),
+          ],
+          rows: [FS_HEADERS],
+        },
+        {
+          name: 'Fee heads',
+          header: true,
+          widths: [16, 36, 11, 10],
+          rows: [['Fee Head Code', 'Fee Head Name', 'Refundable', 'Active'], ...c.heads.map((h) => [h.code, h.name, h.refundable ? 'Yes' : 'No', h.active ? 'Yes' : 'No'])],
+        },
+        {
+          name: 'Structures',
+          header: true,
+          widths: [18, 36, 12, 60],
+          rows: [
+            ['Structure Code', 'Structure Name', 'Status', 'What an import does'],
+            ...c.structures.map((x) => [x.code, x.name, x.status, x.status === 'draft' ? 'Replaces its details and all its lines' : 'Refused: a published or archived structure is frozen; use a new code']),
+          ],
+        },
+        {
+          name: 'How to fill',
+          widths: [22, 100],
+          rows: [
+            ['Institution', `${c.institution.code} · ${c.institution.name}`],
+            ['One row', 'One fee head of one fee structure. Rows with the same Structure Code make one structure.'],
+            ['Structure details', 'Structure Name, Batch, Academic Year and Due Date are needed on at least one row of a new structure and must agree where repeated. For a draft that exists, blank keeps what it has.'],
+            ['Category', 'Blank: the amount for every student. A category code: the amount for students of that category instead. Every structure needs a line for every student before it can be published.'],
+            ['Fee heads', `A code from the Fee heads sheet uses that head. A new code needs a Fee Head Name and is created, refundable unless Refundable is No.${c.categories.length ? '' : ' No categories are set up yet.'}`],
+            ['After import', 'Structures stay drafts: check each one on the Fee structures page, then publish it and raise invoices there.'],
+          ],
+        },
+      ],
+    };
+  },
+
+  async check(access, ctx, rows, deps) {
+    const c = await feesContext(access, ctx, deps);
+    const batches = new Map(c.batches.map((b) => [b.code.toUpperCase(), b]));
+    const years = new Map(c.years.map((y) => [y.label.toUpperCase(), y]));
+    const heads = new Map(c.heads.map((h) => [h.code, h]));
+    const categories = new Map(c.categories.map((x) => [x.code.toUpperCase(), x]));
+    const existing = new Map(c.structures.map((x) => [x.code, x]));
+    const errors: RowError[] = [];
+    const warnings: RowError[] = [];
+    const payload: (Omit<ImportedStructure, 'lines'> & { line: ImportedStructure['lines'][number] })[] = [];
+    type Detail = { value: string; row: number };
+    const details = new Map<string, { firstRow: number; name?: Detail; batch?: Detail; year?: Detail; due?: Detail; everyone: boolean; rows: number[] }>();
+    const newHeads = new Map<string, { name: string; refundable: boolean; row: number }>();
+    const seen = new Map<string, number>();
+    const warnedHeads = new Set<string>();
+    for (const { row, cells: r } of rows) {
+      const before = errors.length;
+      const err = (column: string, message: string) => errors.push({ row, column, message });
+      const code = str(r['Structure Code']).toUpperCase();
+      if (!FEE_CODE(30).test(code)) err('Structure Code', code ? 'Letters, digits, _ or -, up to 30' : 'Missing');
+      const ex = existing.get(code);
+      if (ex && ex.status !== 'draft') err('Structure Code', `${code} is ${ex.status}, and frozen; use a new code for a new structure`);
+      const name = str(r['Structure Name']);
+      if (name && (name.length < 2 || name.length > 200)) err('Structure Name', '2 to 200 characters');
+      const bText = str(r.Batch);
+      const batch = bText ? batches.get(bText.toUpperCase()) : undefined;
+      if (bText && !batch) err('Batch', `${bText} is not a batch of this institution`);
+      else if (batch && batch.status !== 'active') err('Batch', `${batch.code} is ${batch.status}`);
+      const yText = str(r['Academic Year']);
+      const year = yText ? years.get(yText.toUpperCase()) : undefined;
+      if (yText && !year) err('Academic Year', `${yText} is not an academic year of this institution`);
+      const dText = str(r['Due Date']);
+      const due = dText ? isoDate(r['Due Date']) : null;
+      if (dText && !due) err('Due Date', 'A date, such as 2026-07-31 or 31/07/2026');
+      const hCode = str(r['Fee Head Code']).toUpperCase();
+      const hName = str(r['Fee Head Name']);
+      const refText = str(r.Refundable).toUpperCase();
+      const refundable = refText ? YES_NO[refText] : true;
+      if (refundable === undefined) err('Refundable', 'Yes or No');
+      let head: ImportedStructure['lines'][number]['head'] | null = null;
+      if (!FEE_CODE(20).test(hCode)) err('Fee Head Code', hCode ? 'Letters, digits, _ or -, up to 20' : 'Missing');
+      else {
+        const h = heads.get(hCode);
+        if (h && !h.active) err('Fee Head Code', `${hCode} is inactive; make it active on the fee heads page first`);
+        else if (h) {
+          head = { id: h.id, code: h.code, name: h.name, refundable: h.refundable };
+          if (((hName && hName !== h.name) || (refText && refundable !== h.refundable)) && !warnedHeads.has(hCode)) {
+            warnedHeads.add(hCode);
+            warnings.push({ row, column: 'Fee Head Name', message: `${hCode} exists as ${h.name}${h.refundable ? '' : ' (not refundable)'}; it is used as it is` });
+          }
+        } else if (hName.length < 2 || hName.length > 120) err('Fee Head Name', hName ? '2 to 120 characters' : `${hCode} is a new fee head: give its name`);
+        else {
+          const prev = newHeads.get(hCode);
+          if (prev && (prev.name !== hName || prev.refundable !== refundable)) err('Fee Head Name', `${hCode} is described differently in row ${prev.row}`);
+          else if (!prev && refundable !== undefined) {
+            newHeads.set(hCode, { name: hName, refundable, row });
+            warnings.push({ row, column: 'Fee Head Code', message: `${hCode} (${hName}) is a new fee head and will be created${refundable ? '' : ', not refundable'}` });
+          }
+          head = { id: null, code: hCode, name: hName, refundable: refundable ?? true };
+        }
+      }
+      const cText = str(r.Category);
+      const category = cText ? categories.get(cText.toUpperCase()) : undefined;
+      if (cText && !category) err('Category', c.categories.length ? `Use one of ${c.categories.map((x) => x.code).join(', ')}, or leave it blank for every student` : 'No categories are set up; leave it blank');
+      const amount = decimal(r.Amount);
+      if (str(r.Amount) === '') err('Amount', 'Missing');
+      else if (amount === null || amount < 0 || amount > 100_000_000) err('Amount', 'Rupees, from 0 to 10,00,00,000');
+      else if (!twoDp(amount)) err('Amount', 'At most two decimal places');
+      if (errors.length > before) continue;
+
+      const d = details.get(code) ?? { firstRow: row, everyone: false, rows: [] };
+      details.set(code, d);
+      const agree = (key: 'name' | 'batch' | 'year' | 'due', column: string, value: string | undefined) => {
+        if (!value) return;
+        const prev = d[key];
+        if (prev && prev.value !== value) err(column, `${code} has a different ${column.toLowerCase()} in row ${prev.row}`);
+        else if (!prev) d[key] = { value, row };
+      };
+      agree('name', 'Structure Name', name || undefined);
+      agree('batch', 'Batch', batch?.id);
+      agree('year', 'Academic Year', year?.id);
+      agree('due', 'Due Date', due ?? undefined);
+      if (errors.length > before) continue;
+      const key = `${code}|${head!.code}|${category?.id ?? ''}`;
+      if (seen.has(key)) {
+        err(category ? 'Category' : 'Fee Head Code', `${head!.code}${category ? ` for ${category.code}` : ''} appears again in ${code} (row ${seen.get(key)})`);
+        continue;
+      }
+      seen.set(key, row);
+      if (!category) d.everyone = true;
+      d.rows.push(payload.length);
+      payload.push({
+        code, structureId: ex?.id ?? null, name: '', batchId: '', academicYearId: '', dueDate: '',
+        line: { head: head!, categoryId: category?.id ?? null, amount: amount! },
+      });
+    }
+    for (const [code, d] of details) {
+      const ex = existing.get(code);
+      const missing = [
+        !d.name && !ex ? 'Structure Name' : null, !d.batch && !ex ? 'Batch' : null, !d.year && !ex ? 'Academic Year' : null, !d.due && !ex ? 'Due Date' : null,
+      ].filter((x): x is string => !!x);
+      for (const column of missing) errors.push({ row: d.firstRow, column, message: `${code} is a new fee structure: give its ${column.toLowerCase()} in one of its rows` });
+      if (ex) warnings.push({ row: d.firstRow, column: 'Structure Code', message: `${code} is a draft: the file replaces its ${ex.lines} line(s)` });
+      if (!d.everyone) warnings.push({ row: d.firstRow, column: 'Category', message: `${code} has no amount for every student (a row with Category blank); it cannot be published until it does` });
+      if (missing.length) continue;
+      for (const i of d.rows) {
+        Object.assign(payload[i], {
+          name: d.name?.value ?? ex!.name, batchId: d.batch?.value ?? ex!.batchId, academicYearId: d.year?.value ?? ex!.academicYearId, dueDate: d.due?.value ?? ex!.dueDate,
+        });
+      }
+    }
+    return { payload, errors, warnings, rowsTotal: rows.length };
+  },
+
+  async write(access, ctx, payload, deps, _note, after) {
+    const by = new Map<string, ImportedStructure>();
+    for (const p of payload as (Omit<ImportedStructure, 'lines'> & { line: ImportedStructure['lines'][number] })[]) {
+      const { line, ...st } = p;
+      const s = by.get(st.code) ?? { ...st, lines: [] };
+      s.lines.push(line);
+      by.set(st.code, s);
+    }
+    await deps.fees.importStructures(access, ctx.institutionId, [...by.values()], after);
+  },
+};
+
 export const TEMPLATES: Record<string, TemplateDef> = {
   [MARKS.code]: MARKS,
   [QUESTIONS.code]: QUESTIONS,
@@ -1647,4 +1848,5 @@ export const TEMPLATES: Record<string, TemplateDef> = {
   [FEEDBACK.code]: FEEDBACK,
   [ATTENDANCE.code]: ATTENDANCE,
   [RESULTS.code]: RESULTS,
+  [FEE_STRUCTURES.code]: FEE_STRUCTURES,
 };

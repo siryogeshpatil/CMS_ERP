@@ -307,6 +307,40 @@ test('the office imports a feedback form from Excel and publishes it', async ({ 
   await expect(page.getByText('Version 1 is published.')).toBeVisible();
 });
 
+test('the accounts office imports a hostel fee structure from Excel', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Fee structures', exact: true }).click();
+  await page.getByLabel('Institution').selectOption({ label: 'Demo Arts and Commerce College' });
+  await page.getByRole('button', { name: 'Import from Excel' }).click();
+  const d = page.getByRole('dialog');
+  await expect(d.getByRole('heading', { name: 'Import fee structures from Excel' })).toBeVisible();
+  const wb = await downloadTemplate(page);
+  expect(wb.sheets.find((x) => x.name === 'Fee heads')!.rows.map((r) => r[0])).toContain('TUI');
+  const head = wb.sheets[0].rows[0];
+  const row = (x: Record<string, Cell>) => head.map((h) => x[String(h)] ?? null);
+  await attach(
+    page,
+    wb,
+    'Fee structures',
+    [
+      head,
+      row({ 'Structure Code': 'BCOM-HOSTEL', 'Structure Name': 'BCom hostel 2026-27', Batch: 'BCOM-2026', 'Academic Year': '2026-27', 'Due Date': '2027-06-30', 'Fee Head Code': 'HOSTEL', 'Fee Head Name': 'Hostel fee', Amount: 24000 }),
+      row({ 'Structure Code': 'BCOM-HOSTEL', 'Fee Head Code': 'TUI', Amount: 0 }),
+    ],
+    'hostel.xlsx',
+  );
+  await expect(d.getByText('hostel.xlsx: 2 rows, no problems, 1 warning.')).toBeVisible();
+  await expect(d.getByText('HOSTEL (Hostel fee) is a new fee head and will be created')).toBeVisible();
+  await d.getByRole('button', { name: 'Import 2 rows' }).click();
+  await expect(d.getByText('Imported 2 rows from hostel.xlsx.')).toBeVisible();
+  await d.getByRole('button', { name: 'Close' }).last().click();
+  await page.getByRole('link', { name: /BCom hostel 2026-27/ }).click();
+  await expect(page.getByRole('heading', { name: 'BCom hostel 2026-27' })).toBeVisible();
+  await expect(page.getByLabel('Line 1 fee head').locator('option:checked')).toHaveText('Hostel fee');
+  await expect(page.getByLabel('Line 1 amount')).toHaveValue('24000');
+  await expect(page.getByRole('region', { name: 'Fee lines' })).toContainText('₹24,000.00');
+});
+
 test('the admin sees every import with its problems and files', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Excel imports', exact: true }).click();

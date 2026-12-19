@@ -101,6 +101,17 @@ export const queueQuery = z.object({ institutionId: uuid.optional(), status: z.e
 export const reportQuery = z.object({ institutionId: uuid, from: z.iso.date(), to: z.iso.date() });
 
 type Row = Record<string, unknown>;
+/** One fee structure from an FS-v1 file: a new draft, or an existing draft whose details and lines it replaces. */
+export interface ImportedStructure {
+  code: string;
+  structureId: string | null;
+  name: string;
+  batchId: string;
+  academicYearId: string;
+  dueDate: string;
+  lines: { head: { id: string | null; code: string; name: string; refundable: boolean }; categoryId: string | null; amount: number }[];
+}
+
 const target = (r: Row) => ({ groupId: r.groupId as string, institutionId: r.institutionId as string });
 
 const HEAD = `select h.id, h.version, h.group_id as "groupId", h.institution_id as "institutionId", h.code, h.name, h.description, h.refundable, h.active from fin.fee_heads h`;
@@ -569,6 +580,82 @@ export class FeesService {
     const { rows } = await tx.query(sql, [id]);
     if (!rows[0] || !this.can(access, rows[0], area)) throw notFound(what);
     return rows[0] as Row & { version: number };
+  }
+
+  // ------------------------------------------------------------ fee structures from Excel (FS-v1)
+
+  /** What an FS-v1 import for an institution needs: its batches, years, fee heads, categories and structures. */
+  async importContext(tx: Tx, access: AccessContext, institutionId: string) {
+    const groupId = await this.manageIn(tx, access, institutionId);
+    const q = async <T>(sql: string, args: unknown[]) => (await tx.query(sql, args)).rows as T[];
+    return {
+      target: { groupId, institutionId },
+      institution: (await tx.query('select code, name from org.institutions where id = $1', [institutionId])).rows[0] as { code: string; name: string },
+      batches: await q<{ id: string; code: string; name: string; status: string }>(
+        `select id, code::text as code, name, status::text as status from acad.batches where institution_id = $1 order by code`,
+        [institutionId],
+      ),
+      years: await q<{ id: string; label: string }>('select id, label from acad.academic_years where institution_id = $1 order by start_date', [institutionId]),
+      heads: await q<{ id: string; code: string; name: string; refundable: boolean; active: boolean }>(
+        'select id, code, name, refundable, active from fin.fee_heads where institution_id = $1 order by code',
+        [institutionId],
+      ),
+      categories: await q<{ id: string; code: string; name: string }>(
+        `select id, code::text as code, name from stu.reservation_categories where group_id = $1 and status = 'active' order by code`,
+        [groupId],
+      ),
+      structures: await q<{ id: string; code: string; name: string; batchId: string; academicYearId: string; dueDate: string; status: string; lines: number }>(
+        `select s.id, s.code, s.name, s.batch_id as "batchId", s.academic_year_id as "academicYearId", to_char(s.due_date, 'YYYY-MM-DD') as "dueDate",
+                s.status::text as status, (select count(*)::int from fin.fee_structure_lines l where l.structure_id = s.id) as lines
+           from fin.fee_structures s where s.institution_id = $1 order by s.code`,
+        [institutionId],
+      ),
+    };
+  }
+
+  /** Writes FS-v1 structures as drafts: new fee heads first, then each structure and its lines. Publishing stays a separate step. */
+  importStructures(access: AccessContext, institutionId: string, list: ImportedStructure[], after: (tx: Tx, ids: string[]) => Promise<void>) {
+    return this.db.tx(access, async (tx) => {
+      const ctx = await this.importContext(tx, access, institutionId);
+      const heads = new Map(ctx.heads.map((h) => [h.code, h.id]));
+      const ids: string[] = [];
+      for (const st of list) {
+        for (const l of st.lines) {
+          if (l.head.id || heads.has(l.head.code)) continue;
+          const { rows } = await tx.query(
+            `insert into fin.fee_heads (group_id, institution_id, code, name, refundable, created_by, updated_by) values ($1, $2, $3, $4, $5, $6, $6) returning id`,
+            [ctx.target.groupId, institutionId, l.head.code, l.head.name, l.head.refundable, access.user.id],
+          );
+          heads.set(l.head.code, rows[0].id);
+          ids.push(rows[0].id);
+        }
+        let id = st.structureId;
+        if (id) {
+          const now = ctx.structures.find((x) => x.id === id);
+          if (now?.status !== 'draft') throw new Problem(409, 'conflict', 'Conflict', `Fee structure ${st.code} is no longer a draft; upload the file again`);
+          await tx.query('update fin.fee_structures set name = $2, batch_id = $3, academic_year_id = $4, due_date = $5, updated_by = $6 where id = $1', [
+            id, st.name, st.batchId, st.academicYearId, st.dueDate, access.user.id,
+          ]);
+          await tx.query('delete from fin.fee_structure_lines where structure_id = $1', [id]);
+        } else {
+          if (ctx.structures.some((x) => x.code === st.code)) throw new Problem(409, 'conflict', 'Conflict', `Fee structure ${st.code} was created meanwhile; upload the file again`);
+          const { rows } = await tx.query(
+            `insert into fin.fee_structures (group_id, institution_id, code, name, batch_id, academic_year_id, due_date, created_by, updated_by)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $8) returning id`,
+            [ctx.target.groupId, institutionId, st.code, st.name, st.batchId, st.academicYearId, st.dueDate, access.user.id],
+          );
+          id = rows[0].id as string;
+        }
+        for (const l of st.lines) {
+          await tx.query('insert into fin.fee_structure_lines (structure_id, institution_id, head_id, category_id, amount) values ($1, $2, $3, $4, $5)', [
+            id, institutionId, l.head.id ?? heads.get(l.head.code), l.categoryId, toDb(l.amount),
+          ]);
+        }
+        ids.push(id!);
+      }
+      await after(tx, ids);
+      return ids;
+    });
   }
 
   private async structure(tx: Tx, access: AccessContext, id: string) {
