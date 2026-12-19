@@ -41,6 +41,7 @@ const tabs = [
   { href: '/portal/fees', label: 'Fees' },
   { href: '/portal/library', label: 'Library' },
   { href: '/portal/placements', label: 'Placements' },
+  { href: '/portal/requests', label: 'Requests' },
 ];
 const alumniTab = { href: '/portal/alumni', label: 'Alumni' };
 
