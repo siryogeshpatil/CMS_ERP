@@ -43,6 +43,11 @@ import {
   FeesReportController, FeeStructuresController, MyFeesController,
 } from './fin/fees.controller';
 import { FeesService } from './fin/fees.service';
+import {
+  LibraryController, LibraryCopiesController, LibraryFinesController, LibraryLoansController, LibraryPoliciesController,
+  LibraryReservationsController, LibraryTitlesController, MyLibraryController, StaffLibraryController,
+} from './library/library.controller';
+import { LibraryService } from './library/library.service';
 import { MyOnlineExamsController, OnlineExamsController } from './onl/online-exams.controller';
 import { OnlineExamsService } from './onl/online-exams.service';
 import { RateLimiter } from './auth/rate-limit';
@@ -128,6 +133,15 @@ export class AppModule {
         FeeRefundsController,
         FeesReportController,
         MyFeesController,
+        LibraryController,
+        LibraryPoliciesController,
+        LibraryTitlesController,
+        LibraryCopiesController,
+        LibraryLoansController,
+        LibraryReservationsController,
+        LibraryFinesController,
+        MyLibraryController,
+        StaffLibraryController,
         AnnouncementsController,
       ],
       providers: [
@@ -156,6 +170,7 @@ export class AppModule {
         NotificationsService,
         GrievancesService,
         FeesService,
+        LibraryService,
       ],
     };
   }
