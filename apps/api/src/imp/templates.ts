@@ -7,6 +7,7 @@ import type { QuestionsService } from '../qbk/questions.service';
 import type { HrService, ImportedStaff } from '../hr/hr.service';
 import type { CurriculumService, ImportedCurriculum } from '../acad/curriculum.service';
 import * as FB from '../fbk/feedback.schemas';
+import type { AlumniService, ImportedAlumnus } from '../alumni/alumni.service';
 import type { FeesService, ImportedStructure } from '../fin/fees.service';
 import type { AttendanceService, ImportedMark } from '../att/attendance.service';
 import { type FeedbackService, LIKERT_5 } from '../fbk/feedback.service';
@@ -41,6 +42,7 @@ export interface Deps {
   feedback: FeedbackService;
   attendance: AttendanceService;
   fees: FeesService;
+  alumni: AlumniService;
   /** A read in the caller's own transaction (row-level security applies). */
   read: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
 }
@@ -1839,6 +1841,171 @@ export const FEE_STRUCTURES: TemplateDef = {
   },
 };
 
+// ------------------------------------------------------------------ AL-v1: alumni
+
+const AL_HEADERS = [
+  'Enrolment No', 'Graduation Year', 'First Name', 'Middle Name', 'Last Name', 'Date of Birth', 'Gender', 'Admission Date', 'Consent Notice Version',
+  'Email', 'Mobile', 'City', 'Country', 'Occupation', 'Organisation', 'Designation', 'LinkedIn URL',
+];
+const OCCUPATIONS: Record<string, ImportedAlumnus['profile']['occupation']> = {
+  EMPLOYED: 'employed', 'SELF-EMPLOYED': 'self_employed', 'SELF EMPLOYED': 'self_employed', 'HIGHER STUDIES': 'higher_studies', PREPARING: 'preparing',
+  'NOT WORKING': 'not_working', OTHER: 'other',
+};
+const PERSON_NAME = (s: string) => s.length >= 1 && s.length <= 100;
+
+async function alumniContext(access: AccessContext, ctx: Record<string, string>, deps: Deps) {
+  return deps.read((tx) => deps.alumni.importContext(tx, access, ctx.batchId));
+}
+
+export const ALUMNI: TemplateDef = {
+  code: 'AL-v1',
+  title: 'Alumni',
+  sheet: 'Alumni',
+  permissions: ['alu.alumni.manage'],
+  contextKeys: ['batchId'],
+  headers: AL_HEADERS,
+  required: ['Enrolment No', 'Graduation Year'],
+  sensitive: ['Date of Birth', 'Email', 'Mobile'],
+
+  async owner(access, ctx, deps) {
+    return (await alumniContext(access, ctx, deps)).target;
+  },
+
+  async build(access, ctx, deps) {
+    const c = await alumniContext(access, ctx, deps);
+    const how = (status: string, alumni: boolean) =>
+      alumni ? 'Alumnus: the file updates the details it gives' : status === 'completed' ? 'Completed: becomes an alumnus' : `${cap(status)}: refused until completed`;
+    return {
+      ...c.target,
+      fileName: `alumni-${safeName(c.batch.code)}.xlsx`,
+      sheets: [
+        {
+          name: this.sheet,
+          header: true,
+          maxRow: 10001,
+          widths: [18, 10, 16, 16, 16, 13, 12, 13, 14, 28, 15, 16, 14, 15, 28, 24, 36],
+          lists: [
+            { col: 6, values: ['Female', 'Male', 'Transgender', 'Undisclosed'] },
+            { col: 13, values: ['Employed', 'Self-employed', 'Higher studies', 'Preparing', 'Not working', 'Other'] },
+          ],
+          rows: [AL_HEADERS],
+        },
+        {
+          name: 'Enrolments',
+          header: true,
+          widths: [18, 30, 12, 50],
+          rows: [
+            ['Enrolment No', 'Name', 'Status', 'What an import does'],
+            ...c.enrolments.map((e) => [e.enrolmentNo, [e.firstName, e.lastName].filter(Boolean).join(' '), e.status, how(e.status, !!e.alumniId)]),
+          ],
+        },
+        {
+          name: 'How to fill',
+          widths: [22, 100],
+          rows: [
+            ['Batch', `${c.batch.code} · ${c.batch.name} (admitted ${c.batch.admissionYear})`],
+            ['One row', 'One graduate of this batch. Enrolment No and Graduation Year are always needed.'],
+            ['On record', 'An enrolment listed on the Enrolments sheet: a completed one becomes an alumnus, and an alumnus gets the details the row gives (blank keeps what is there). Name columns are not used.'],
+            [
+              'Not on record',
+              c.cannotCreate
+                ? `A graduate who is not on the Enrolments sheet cannot be added here: ${c.cannotCreate}.`
+                : 'A graduate who studied before this system: give First Name, Date of Birth, Gender, Admission Date and the version of the privacy notice they were given. A student record and a completed enrolment are made, then the alumni record.',
+            ],
+            ['Occupation', 'Employed, Self-employed, Higher studies, Preparing, Not working or Other.'],
+            ['Consent', 'Whether the institution may contact them, and whether other alumni may find them, is decided only by the alumnus, from the alumni portal.'],
+          ],
+        },
+      ],
+    };
+  },
+
+  async check(access, ctx, rows, deps) {
+    const c = await alumniContext(access, ctx, deps);
+    const byNo = new Map(c.enrolments.map((e) => [e.enrolmentNo.toUpperCase(), e]));
+    const elsewhere = await deps.read((tx) =>
+      deps.alumni.enrolmentNosElsewhere(tx, c.target.institutionId, c.batch.id, rows.map((r) => str(r.cells['Enrolment No'])).filter(Boolean)),
+    );
+    const thisYear = new Date().getFullYear();
+    const today = new Date().toISOString().slice(0, 10);
+    const errors: RowError[] = [];
+    const warnings: RowError[] = [];
+    const payload: ImportedAlumnus[] = [];
+    const seen = new Map<string, number>();
+    for (const { row, cells: r } of rows) {
+      const before = errors.length;
+      const err = (column: string, message: string) => errors.push({ row, column, message });
+      const no = str(r['Enrolment No']);
+      if (!RECORD_NO.test(no)) err('Enrolment No', no ? 'Letters, digits, / _ or -, 2 to 40 characters' : 'Missing');
+      else if (seen.has(no.toUpperCase())) err('Enrolment No', `${no} appears again (row ${seen.get(no.toUpperCase())})`);
+      else if (elsewhere.has(no.toUpperCase())) err('Enrolment No', `${no} belongs to another batch of this institution`);
+      seen.set(no.toUpperCase(), row);
+      const yText = str(r['Graduation Year']);
+      const year = /^\d{4}$/.test(yText) ? Number(yText) : NaN;
+      if (!(year >= c.batch.admissionYear && year <= thisYear)) err('Graduation Year', yText ? `A year from ${c.batch.admissionYear} (admission) to ${thisYear}` : 'Missing');
+
+      const email = str(r.Email);
+      if (email && (!EMAIL.test(email) || email.length > 200)) err('Email', 'Not an email address');
+      const mobile = str(r.Mobile).replace(/[\s-]/g, '');
+      if (mobile && !MOBILE.test(mobile)) err('Mobile', '10 to 15 digits, optional +');
+      const opt = (column: string, min: number, max: number) => {
+        const v = str(r[column]);
+        if (v && (v.length < min || v.length > max)) err(column, `${min} to ${max} characters`);
+        return v || null;
+      };
+      const city = opt('City', 2, 100);
+      const country = opt('Country', 2, 100);
+      const organisation = opt('Organisation', 2, 200);
+      const designation = opt('Designation', 2, 200);
+      const occText = str(r.Occupation);
+      const occupation = occText ? OCCUPATIONS[occText.toUpperCase()] : null;
+      if (occText && !occupation) err('Occupation', 'Employed, Self-employed, Higher studies, Preparing, Not working or Other');
+      const linkedin = str(r['LinkedIn URL']);
+      if (linkedin && (!/^https:\/\/[^\s]+$/.test(linkedin) || linkedin.length > 500)) err('LinkedIn URL', 'A link starting with https://');
+      const profile = { email: email || null, mobile: mobile || null, city, country, occupation: occupation ?? null, organisation, designation, linkedinUrl: linkedin || null };
+
+      const e = byNo.get(no.toUpperCase());
+      let mode: ImportedAlumnus['mode'] = 'create';
+      let person: ImportedAlumnus['person'] = null;
+      if (e?.alumniId) mode = 'update';
+      else if (e?.status === 'completed') mode = 'convert';
+      else if (e) err('Enrolment No', `${e.enrolmentNo} is ${e.status}; only a completed enrolment becomes an alumnus`);
+      else if (RECORD_NO.test(no)) {
+        if (c.cannotCreate) err('Enrolment No', `${no} is not in this batch, and a new graduate cannot be added here: ${c.cannotCreate}`);
+        else {
+          const first = str(r['First Name']);
+          const middle = str(r['Middle Name']);
+          const last = str(r['Last Name']);
+          if (!PERSON_NAME(first)) err('First Name', first ? '1 to 100 characters' : `${no} is not on record: give the first name`);
+          if (middle && !PERSON_NAME(middle)) err('Middle Name', '1 to 100 characters');
+          if (last && !PERSON_NAME(last)) err('Last Name', '1 to 100 characters');
+          const dob = isoDate(r['Date of Birth']);
+          if (!dob) err('Date of Birth', str(r['Date of Birth']) ? 'A date, such as 2001-07-31 or 31/07/2001' : `${no} is not on record: give the date of birth`);
+          else if (`${Number(dob.slice(0, 4)) + 18}${dob.slice(4)}` > today) err('Date of Birth', 'A graduate under 18 cannot be added this way');
+          const gender = GENDERS[str(r.Gender).toUpperCase()];
+          if (!gender) err('Gender', str(r.Gender) ? 'Female, Male, Transgender or Undisclosed' : `${no} is not on record: give the gender`);
+          const admitted = isoDate(r['Admission Date']);
+          if (!admitted) err('Admission Date', str(r['Admission Date']) ? 'A date, such as 2019-07-01 or 01/07/2019' : `${no} is not on record: give the admission date`);
+          else if (admitted > today) err('Admission Date', 'Cannot be in the future');
+          const notice = str(r['Consent Notice Version']);
+          if (notice.length < 1 || notice.length > 40) err('Consent Notice Version', notice ? 'Up to 40 characters' : `${no} is not on record: give the version of the privacy notice they were given (DPDP Act)`);
+          if (errors.length === before) {
+            person = { firstName: first, middleName: middle || null, lastName: last || null, dateOfBirth: dob!, gender: gender!, admittedOn: admitted!, noticeVersion: notice };
+            warnings.push({ row, column: 'Enrolment No', message: `${no} is not on record: a student record, a completed enrolment and an alumni record will be created` });
+          }
+        }
+      }
+      if (errors.length > before) continue;
+      payload.push({ mode, enrolmentId: e?.id ?? null, enrolmentNo: e?.enrolmentNo ?? no, graduationYear: year, profile, person });
+    }
+    return { payload, errors, warnings, rowsTotal: rows.length };
+  },
+
+  async write(access, ctx, payload, deps, note, after) {
+    await deps.alumni.importAlumni(access, ctx.batchId, payload as ImportedAlumnus[], note, after);
+  },
+};
+
 export const TEMPLATES: Record<string, TemplateDef> = {
   [MARKS.code]: MARKS,
   [QUESTIONS.code]: QUESTIONS,
@@ -1849,4 +2016,5 @@ export const TEMPLATES: Record<string, TemplateDef> = {
   [ATTENDANCE.code]: ATTENDANCE,
   [RESULTS.code]: RESULTS,
   [FEE_STRUCTURES.code]: FEE_STRUCTURES,
+  [ALUMNI.code]: ALUMNI,
 };

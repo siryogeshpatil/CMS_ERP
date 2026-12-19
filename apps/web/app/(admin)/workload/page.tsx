@@ -5,6 +5,7 @@ import { errorText, useResource } from '@/components/academics';
 import { useInstitutionChoice } from '@/components/library';
 import { Alert, Badge, EmptyState, Field, Input, PageHeader } from '@/components/ui';
 import { query } from '@/lib/api';
+import { todayIn } from '@/lib/dates';
 
 interface Row {
   staffId: string;
@@ -28,10 +29,12 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Teaching workload from the timetable and the lectures actually taken. */
 export default function WorkloadPage() {
-  const { institutionId, picker } = useInstitutionChoice();
+  const { institutionId, timezone, picker } = useInstitutionChoice();
   const now = new Date();
-  const [f, setF] = useState({ from: iso(new Date(now.getTime() - 27 * 86400000)), to: iso(now) });
-  const r = useResource<{ institutionId: string; weeks: number; data: Row[] }>(institutionId && f.from && f.to ? `/hr/workload${query({ institutionId, from: f.from, to: f.to })}` : null);
+  const [f, setF] = useState({ from: iso(new Date(now.getTime() - 27 * 86400000)), to: '' });
+  // An empty "to" means today in the institution's own time zone.
+  const to = f.to || todayIn(timezone);
+  const r = useResource<{ institutionId: string; weeks: number; data: Row[] }>(institutionId && f.from ? `/hr/workload${query({ institutionId, from: f.from, to })}` : null);
   const d = r.data?.institutionId === institutionId ? r.data : null;
   return (
     <div>
@@ -42,7 +45,7 @@ export default function WorkloadPage() {
       <div className="print:hidden">{picker}</div>
       <div className="mb-4 grid max-w-md grid-cols-2 gap-3 print:hidden">
         <Field label="From">{(id) => <Input id={id} type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />}</Field>
-        <Field label="To">{(id) => <Input id={id} type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} />}</Field>
+        <Field label="To">{(id) => <Input id={id} type="date" value={to} onChange={(e) => setF({ ...f, to: e.target.value })} />}</Field>
       </div>
       {r.error ? <Alert>{errorText(r.error)}</Alert> : null}
       {!institutionId ? null : !d ? (

@@ -30,7 +30,7 @@ export function FineBadge({ status }: { status: string }) {
 
 /** Picks the institution a library screen works on; chosen automatically when the user reaches only one. */
 export function useInstitutionChoice() {
-  const list = useResource<Page<{ id: string; name: string }>>('/institutions?limit=200');
+  const list = useResource<Page<{ id: string; name: string; timezone?: string }>>('/institutions?limit=200');
   const [chosen, setChosen] = useState('');
   const insts = list.data?.data ?? [];
   const institutionId = chosen || (insts.length === 1 ? insts[0].id : '');
@@ -51,7 +51,8 @@ export function useInstitutionChoice() {
         </Field>
       </div>
     ) : null;
-  return { institutionId, picker, loading: !list.data && !list.error };
+  const timezone = insts.find((i) => i.id === institutionId)?.timezone;
+  return { institutionId, timezone, picker, loading: !list.data && !list.error };
 }
 
 export interface FineReceiptData {

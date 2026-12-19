@@ -6,6 +6,7 @@ import { rupees } from '@/components/fees';
 import { COPY_STATUS, FINE_KIND, useInstitutionChoice } from '@/components/library';
 import { Alert, Field, Input, PageHeader } from '@/components/ui';
 import { query } from '@/lib/api';
+import { todayIn } from '@/lib/dates';
 
 interface Report {
   catalogue: { printTitles: number; digitalResources: number; copies: Record<string, number> };
@@ -19,10 +20,12 @@ interface Report {
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 export default function LibraryReportPage() {
-  const { institutionId, picker } = useInstitutionChoice();
+  const { institutionId, timezone, picker } = useInstitutionChoice();
   const now = new Date();
-  const [f, setF] = useState({ from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: iso(now) });
-  const r = useResource<Report>(institutionId && f.from && f.to ? `/library/report${query({ institutionId, from: f.from, to: f.to })}` : null);
+  const [f, setF] = useState({ from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: '' });
+  // An empty "to" means today in the institution's own time zone.
+  const to = f.to || todayIn(timezone);
+  const r = useResource<Report>(institutionId && f.from ? `/library/report${query({ institutionId, from: f.from, to })}` : null);
   const d = r.data;
   return (
     <div>
@@ -30,7 +33,7 @@ export default function LibraryReportPage() {
       <div className="print:hidden">{picker}</div>
       <div className="mb-4 grid max-w-md grid-cols-2 gap-3 print:hidden">
         <Field label="From">{(id) => <Input id={id} type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />}</Field>
-        <Field label="To">{(id) => <Input id={id} type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} />}</Field>
+        <Field label="To">{(id) => <Input id={id} type="date" value={to} onChange={(e) => setF({ ...f, to: e.target.value })} />}</Field>
       </div>
       {r.error ? <Alert>{errorText(r.error)}</Alert> : null}
       {!institutionId ? null : !d ? (

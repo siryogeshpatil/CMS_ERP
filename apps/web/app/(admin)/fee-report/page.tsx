@@ -5,6 +5,7 @@ import { errorText, useResource } from '@/components/academics';
 import { FUNDED, KIND, MODE, rupees } from '@/components/fees';
 import { Alert, Field, Input, PageHeader, Select } from '@/components/ui';
 import { type Page, query } from '@/lib/api';
+import { todayIn } from '@/lib/dates';
 
 interface Dues {
   invoices: number;
@@ -27,12 +28,14 @@ interface Report {
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 export default function FeeReportPage() {
-  const institutions = useResource<Page<{ id: string; name: string }>>('/institutions?limit=200');
+  const institutions = useResource<Page<{ id: string; name: string; timezone?: string }>>('/institutions?limit=200');
   const now = new Date();
-  const [f, setF] = useState({ institutionId: '', from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: iso(now) });
+  const [f, setF] = useState({ institutionId: '', from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: '' });
   const insts = institutions.data?.data ?? [];
   const institutionId = f.institutionId || (insts.length === 1 ? insts[0].id : '');
-  const r = useResource<Report>(institutionId && f.from && f.to ? `/fees/report${query({ institutionId, from: f.from, to: f.to })}` : null);
+  // An empty "to" means today in the institution's own time zone.
+  const to = f.to || todayIn(insts.find((i) => i.id === institutionId)?.timezone);
+  const r = useResource<Report>(institutionId && f.from ? `/fees/report${query({ institutionId, from: f.from, to })}` : null);
   const d = r.data;
   return (
     <div>
@@ -51,7 +54,7 @@ export default function FeeReportPage() {
           )}
         </Field>
         <Field label="Collected from">{(id) => <Input id={id} type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />}</Field>
-        <Field label="Collected to">{(id) => <Input id={id} type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} />}</Field>
+        <Field label="Collected to">{(id) => <Input id={id} type="date" value={to} onChange={(e) => setF({ ...f, to: e.target.value })} />}</Field>
       </div>
       {r.error ? <Alert>{errorText(r.error)}</Alert> : null}
       {!institutionId ? (

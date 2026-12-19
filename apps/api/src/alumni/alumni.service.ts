@@ -6,6 +6,8 @@ import { Mailer } from '../auth/mailer';
 import { DbService, type Tx } from '../common/db.service';
 import { conflict, notFound, Problem, unprocessable } from '../common/problem';
 import { uuid } from '../common/validation';
+import { targetOf } from '../acad/acad.service';
+import { StudentsService } from '../stu/students.service';
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
 const invalid = (detail: string) => new Problem(422, 'validation', 'Validation failed', detail);
@@ -19,6 +21,30 @@ const rupees = z
 const year = z.number().int().min(1950).max(2200);
 const occupation = z.enum(['employed', 'self_employed', 'higher_studies', 'preparing', 'not_working', 'other']);
 const https = z.url({ protocol: /^https$/ }).max(500);
+
+/** Profile fields an alumni import may set; null leaves a field as it is. */
+export interface ImportedProfile {
+  email: string | null;
+  mobile: string | null;
+  city: string | null;
+  country: string | null;
+  occupation: z.infer<typeof occupation> | null;
+  organisation: string | null;
+  designation: string | null;
+  linkedinUrl: string | null;
+}
+/** One graduate from an alumni file: an enrolment to convert, an alumni record to update, or a graduate to create. */
+export interface ImportedAlumnus {
+  mode: 'convert' | 'update' | 'create';
+  enrolmentId: string | null;
+  enrolmentNo: string;
+  graduationYear: number;
+  profile: ImportedProfile;
+  person: {
+    firstName: string; middleName: string | null; lastName: string | null; dateOfBirth: string;
+    gender: 'female' | 'male' | 'transgender' | 'undisclosed'; admittedOn: string; noticeVersion: string;
+  } | null;
+}
 
 // ------------------------------------------------------------ input schemas
 
@@ -163,6 +189,7 @@ export class AlumniService {
   constructor(
     private readonly db: DbService,
     private readonly mailer: Mailer,
+    private readonly students: StudentsService,
   ) {}
 
   // ------------------------------------------------------------ alumni records
@@ -257,6 +284,131 @@ export class AlumniService {
       }
       return { converted: rows.length, portalAccess: access_ };
     });
+  }
+
+  // ------------------------------------------------------------ alumni from Excel (AL-v1)
+
+  /** What an alumni import for a batch needs: its enrolments, and whether new graduates can be created in it. */
+  async importContext(tx: Tx, access: AccessContext, batchId: string) {
+    const { rows: b } = await tx.query(
+      `select b.id, b.code::text as code, b.name, b.status::text as status, b.admission_year as "admissionYear", b.programme_version_id as "programmeVersionId",
+              b.group_id as "groupId", b.institution_id as "institutionId", p.department_id as "departmentId", v.status::text as "versionStatus"
+         from acad.batches b join acad.programme_versions v on v.id = b.programme_version_id join acad.programmes p on p.id = v.programme_id
+        where b.id = $1`,
+      [batchId],
+    );
+    if (!b[0]) throw notFound('Batch');
+    const batch = b[0];
+    const inst = { groupId: batch.groupId as string, institutionId: batch.institutionId as string };
+    access.assert('alu.alumni.manage', inst);
+    const enrolments = (
+      await tx.query(
+        `select e.id, e.enrolment_no::text as "enrolmentNo", e.status::text as status, st.first_name as "firstName", st.last_name as "lastName",
+                to_char(st.date_of_birth, 'YYYY-MM-DD') as "dateOfBirth", a.id as "alumniId"
+           from stu.enrolments e join stu.students st on st.id = e.student_id left join alu.alumni a on a.enrolment_id = e.id
+          where e.batch_id = $1 order by e.enrolment_no`,
+        [batchId],
+      )
+    ).rows as { id: string; enrolmentNo: string; status: string; firstName: string; lastName: string | null; dateOfBirth: string; alumniId: string | null }[];
+    const why =
+      batch.status !== 'active'
+        ? `the batch ${batch.code} is inactive`
+        : batch.versionStatus !== 'published'
+          ? 'its programme version is not published'
+          : !access.has('stu.student.manage', inst) || !access.has('stu.enrolment.manage', targetOf(batch))
+            ? 'you cannot create student records and enrolments here'
+            : null;
+    return {
+      target: inst,
+      batch: { id: batchId, code: batch.code as string, name: batch.name as string, admissionYear: batch.admissionYear as number, programmeVersionId: batch.programmeVersionId as string },
+      enrolments,
+      /** Why graduates without a record cannot be created here, or null when they can. */
+      cannotCreate: why,
+    };
+  }
+
+  /** Enrolment numbers already used in the institution outside this batch. */
+  async enrolmentNosElsewhere(tx: Tx, institutionId: string, batchId: string, nos: string[]) {
+    const { rows } = await tx.query('select enrolment_no::text as no from stu.enrolments where institution_id = $1 and batch_id <> $2 and enrolment_no = any ($3::citext[])', [
+      institutionId, batchId, nos,
+    ]);
+    return new Set(rows.map((r) => (r.no as string).toUpperCase()));
+  }
+
+  /**
+   * Writes an AL-v1 file in one transaction: completed enrolments become alumni (with the portal
+   * role for those with an account), alumni records get the file's details, and graduates with no
+   * record get a student record with the consent notice, an enrolment taken through to completion,
+   * and an alumni record. Consent to be contacted is never given here; only the alumnus can.
+   */
+  importAlumni(access: AccessContext, batchId: string, rows: ImportedAlumnus[], note: string, after: (tx: Tx, ids: string[]) => Promise<void>) {
+    return this.db.tx(
+      access,
+      async (tx) => {
+        const ctx = await this.importContext(tx, access, batchId);
+        const byId = new Map(ctx.enrolments.map((e) => [e.id, e]));
+        const ids: string[] = [];
+        const changed = (no: string) => conflict(`${no} changed after the file was checked; upload the file again`);
+        for (const r of rows) {
+          const p = r.profile;
+          if (r.mode === 'update') {
+            const e = byId.get(r.enrolmentId!);
+            if (!e?.alumniId) throw changed(r.enrolmentNo);
+            await tx.query(
+              `update alu.alumni set graduation_year = $2, email = coalesce($3, email), mobile = coalesce($4, mobile), city = coalesce($5, city),
+                      country = coalesce($6, country), occupation = coalesce($7::alu.occupation, occupation), organisation = coalesce($8, organisation),
+                      designation = coalesce($9, designation), linkedin_url = coalesce($10, linkedin_url), updated_by = $11
+                where id = $1`,
+              [e.alumniId, r.graduationYear, p.email, p.mobile, p.city, p.country, p.occupation, p.organisation, p.designation, p.linkedinUrl, access.user.id],
+            );
+            ids.push(e.alumniId);
+            continue;
+          }
+          let enrolmentId: string;
+          if (r.mode === 'convert') {
+            const e = byId.get(r.enrolmentId!);
+            if (e?.status !== 'completed') throw changed(r.enrolmentNo);
+            enrolmentId = e.id;
+          } else {
+            if (ctx.cannotCreate) throw conflict(`Graduates without a record cannot be created: ${ctx.cannotCreate}`);
+            if (ctx.enrolments.some((e) => e.enrolmentNo.toUpperCase() === r.enrolmentNo.toUpperCase())) throw changed(r.enrolmentNo);
+            const x = r.person!;
+            const student = await this.students.createStudentIn(tx, access, {
+              institutionId: ctx.target.institutionId, firstName: x.firstName, middleName: x.middleName, lastName: x.lastName, dateOfBirth: x.dateOfBirth,
+              gender: x.gender, email: p.email, mobile: p.mobile,
+              consent: { purpose: 'admission_and_academic_records', noticeVersion: x.noticeVersion, givenBy: 'self' },
+            });
+            const enrolment = await this.students.createEnrolmentIn(tx, access, {
+              studentId: student.id as string, programmeVersionId: ctx.batch.programmeVersionId, batchId, admittedOn: x.admittedOn, enrolmentNo: r.enrolmentNo,
+            });
+            enrolmentId = enrolment.id;
+            // An enrolment starts as admitted; walk it through the allowed steps, each kept in the status history.
+            for (const to of ['active', 'completed']) {
+              await tx.query(`update stu.enrolments set status = $2::stu.enrolment_status, updated_by = $3 where id = $1`, [enrolmentId, to, access.user.id]);
+            }
+          }
+          const { rows: who } = await tx.query(
+            `select e.group_id as "groupId", e.institution_id as "institutionId", st.email, st.mobile, st.user_id as "userId"
+               from stu.enrolments e join stu.students st on st.id = e.student_id where e.id = $1`,
+            [enrolmentId],
+          );
+          await tx.query(`update stu.enrolments set status = 'alumni', updated_by = $2 where id = $1`, [enrolmentId, access.user.id]);
+          const { rows: made } = await tx.query(
+            `insert into alu.alumni (group_id, institution_id, enrolment_id, student_id, graduation_year, email, mobile, city, country, occupation,
+                                     organisation, designation, linkedin_url, created_by, updated_by)
+             select group_id, institution_id, id, student_id, $2, $3, $4, $5, $6, $7::alu.occupation, $8, $9, $10, $11, $11 from stu.enrolments where id = $1
+             returning id`,
+            [enrolmentId, r.graduationYear, p.email ?? who[0].email, p.mobile ?? who[0].mobile, p.city, p.country, p.occupation, p.organisation, p.designation,
+              p.linkedinUrl, access.user.id],
+          );
+          if (who[0].userId) await this.giveRole(tx, access, who[0].userId, who[0].groupId, who[0].institutionId);
+          ids.push(made[0].id as string);
+        }
+        await after(tx, ids);
+        return ids;
+      },
+      { reason: note },
+    );
   }
 
   /** Gives an alumnus the alumni portal: links (or creates) their account and grants the alumni role. */
