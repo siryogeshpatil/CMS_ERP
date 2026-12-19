@@ -39,6 +39,7 @@ export default defineConfig({
     { name: 'alumni', testMatch: 'alumni.spec.ts', dependencies: ['hr'] },
     { name: 'attainment', testMatch: 'attainment.spec.ts', dependencies: ['alumni'] },
     { name: 'accreditation', testMatch: 'accreditation.spec.ts', dependencies: ['attainment'] },
+    { name: 'early-warning', testMatch: 'early-warning.spec.ts', dependencies: ['accreditation'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
