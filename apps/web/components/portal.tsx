@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { errorText, useResource } from './academics';
@@ -42,12 +42,21 @@ const tabs = [
   { href: '/portal/library', label: 'Library' },
   { href: '/portal/placements', label: 'Placements' },
 ];
+const alumniTab = { href: '/portal/alumni', label: 'Alumni' };
 
 /** Phone-first frame for the student portal: a header, the enrolment choice and tabs at the bottom. */
 export function PortalShell({ children }: { children: React.ReactNode }) {
   const { me, can, signOut } = useSession();
   const pathname = usePathname();
+  const router = useRouter();
   const allowed = can('portal.self.view');
+  const alumnus = can('alu.self.view');
+  // The alumni page needs no enrolment; an alumnus without student access lands there.
+  const alumniPage = pathname.startsWith(alumniTab.href);
+  const shown = [...(allowed ? tabs : []), ...(alumnus ? [alumniTab] : [])];
+  useEffect(() => {
+    if (!allowed && alumnus && !alumniPage) router.replace(alumniTab.href);
+  }, [allowed, alumnus, alumniPage, router]);
   const list = useResource<{ data: MyEnrolment[] }>(allowed ? '/me/enrolments' : null);
   const [chosen, setChosen] = useState('');
   const data = list.data?.data;
@@ -64,7 +73,7 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
       <header className="bg-navy px-4 py-3 text-white">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm font-semibold">UCMAQS · Student portal</p>
+            <p className="text-sm font-semibold">UCMAQS · {allowed ? 'Student portal' : 'Alumni portal'}</p>
             <p className="truncate text-xs text-white/70">{me.user.displayName}</p>
           </div>
           <div className="flex shrink-0 items-center gap-3 text-sm">
@@ -85,10 +94,12 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
       <nav aria-label="Portal" className="sticky top-0 z-10 hidden border-b border-line bg-white md:block">
-        <TabLinks pathname={pathname} className="mx-auto max-w-3xl px-4" />
+        <TabLinks tabs={shown} pathname={pathname} className="mx-auto max-w-3xl px-4" />
       </nav>
       <main id="main" className="mx-auto w-full max-w-3xl flex-1 p-4 pb-24 md:pb-8">
-        {!allowed ? (
+        {alumniPage && alumnus ? (
+          children
+        ) : !allowed && alumnus ? null : !allowed ? (
           <Alert>
             Your account has no student portal access. <Link href="/" className="underline">Go to the staff workspace</Link>.
           </Alert>
@@ -119,13 +130,13 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
         )}
       </main>
       <nav aria-label="Portal sections" className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-white md:hidden">
-        <TabLinks pathname={pathname} className="px-2" />
+        <TabLinks tabs={shown} pathname={pathname} className="px-2" />
       </nav>
     </div>
   );
 }
 
-function TabLinks({ pathname, className }: { pathname: string; className?: string }) {
+function TabLinks({ tabs, pathname, className }: { tabs: { href: string; label: string }[]; pathname: string; className?: string }) {
   return (
     <ul className={cn('flex overflow-x-auto', className)}>
       {tabs.map((t) => {
