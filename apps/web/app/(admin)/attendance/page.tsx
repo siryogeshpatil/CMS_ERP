@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { type ClassChoice, ClassPicker, StandingBadge } from '@/components/teaching';
+import { ImportButton } from '@/components/imports';
 import { Alert, Button, EmptyState, PageHeader } from '@/components/ui';
 import { post, query } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -92,6 +93,9 @@ export default function AttendanceReportPage() {
                 <input type="checkbox" checked={defaultersOnly} onChange={(e) => setDefaultersOnly(e.target.checked)} />
                 Defaulters only
               </label>
+              {can('att.mark.own') || can('att.mark.any') ? (
+                <ImportButton template="AT-v1" context={{ batchId: cls.batchId }} title="Import attendance from Excel" label="Import attendance" onDone={s.reload} />
+              ) : null}
               {can('att.alert.send') ? (
                 <Button variant="secondary" busy={busy} onClick={alert}>
                   Send shortage alerts

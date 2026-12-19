@@ -72,11 +72,14 @@ export function ImportButton({
   template,
   context,
   title,
+  label = 'Import from Excel',
   onDone,
 }: {
   template: string;
   context: Record<string, string>;
   title: string;
+  /** The button's text, where a page has more than one import. */
+  label?: string;
   onDone: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -132,7 +135,7 @@ export function ImportButton({
   return (
     <>
       <Button variant="secondary" onClick={() => setOpen(true)}>
-        Import from Excel
+        {label}
       </Button>
       <Dialog open={open} title={title} onClose={close} wide>
         {error ? (

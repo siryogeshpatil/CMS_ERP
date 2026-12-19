@@ -164,6 +164,25 @@ test('the office imports new staff with their accounts from Excel', async ({ pag
   await expect(page.getByRole('region', { name: 'Qualifications' }).getByRole('listitem', { name: 'MCom' })).toBeVisible();
 });
 
+test('the office back-enters attendance for a new student from Excel', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Batches', exact: true }).click();
+  await page.getByRole('row', { name: /BCOM-2026/ }).getByRole('link', { name: 'Divisions' }).click();
+  await expect(page.getByRole('heading', { name: BATCH })).toBeVisible();
+  await page.getByRole('button', { name: 'Import attendance' }).click();
+  const d = page.getByRole('dialog');
+  await expect(d.getByRole('heading', { name: 'Import attendance from Excel' })).toBeVisible();
+  const wb = await downloadTemplate(page);
+  const lectures = wb.sheets.find((x) => x.name === 'Lectures')!.rows;
+  const lecture = lectures.find((r) => String(r[5]).startsWith('Marked; window open'))!;
+  expect(lecture[0]).toBe('DAC-LEC-00001');
+  const head = wb.sheets[0].rows[0];
+  await attach(page, wb, 'Attendance', [head, ['DAC-LEC-00001', 'DAC-IMP-001', 'P', null, null]], 'yesterday.xlsx');
+  await expect(d.getByText('yesterday.xlsx: 1 row, no problems.')).toBeVisible();
+  await d.getByRole('button', { name: 'Import 1 row' }).click();
+  await expect(d.getByText('Imported 1 row from yesterday.xlsx.')).toBeVisible();
+});
+
 test('the office loads a new curriculum version from Excel', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Programmes', exact: true }).click();

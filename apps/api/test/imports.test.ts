@@ -106,7 +106,7 @@ describe('spreadsheet reader and writer', () => {
 describe('offline marks (MK-v1)', () => {
   it('offers templates by permission, and only for mark sheets the user teaches', async () => {
     const codes = (await faculty.get('/imports/templates')).body.map((x: { code: string }) => x.code);
-    expect(codes).toEqual(['MK-v1', 'QB-v1']);
+    expect(codes).toEqual(['MK-v1', 'QB-v1', 'AT-v1']);
     expect((await instB.get(`/imports/templates/MK-v1?sheetId=${sheetId}`)).status).toBe(404);
     expect((await faculty.get('/imports/templates/MK-v1')).status).toBe(422);
     expect((await faculty.get(`/imports/templates/XX-v1?sheetId=${sheetId}`)).status).toBe(404);
