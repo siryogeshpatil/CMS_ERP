@@ -126,6 +126,9 @@ const sections: { title: string; items: NavItem[] }[] = [
       { href: '/co-attainment', label: 'CO attainment', permission: ['obe.attainment.view', 'obe.mapping.manage', 'obe.settings.manage'] },
       { href: '/po-attainment', label: 'PO attainment', permission: ['obe.attainment.view', 'obe.mapping.manage', 'obe.settings.manage'] },
       { href: '/attainment-rules', label: 'Attainment rules', permission: ['obe.attainment.view', 'obe.settings.manage'] },
+      { href: '/accreditation-data', label: 'Accreditation data', permission: ['qa.data.view', 'qa.data.manage', 'qa.data.verify'] },
+      { href: '/accreditation-evidence', label: 'Evidence', permission: ['qa.data.view', 'qa.data.manage', 'qa.data.verify'] },
+      { href: '/accreditation-frameworks', label: 'Frameworks', permission: ['qa.framework.manage', 'qa.data.view', 'qa.data.manage', 'qa.data.verify'] },
     ],
   },
   {

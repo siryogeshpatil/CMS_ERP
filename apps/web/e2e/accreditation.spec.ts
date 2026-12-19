@@ -1,0 +1,126 @@
+import { readFileSync } from 'node:fs';
+import { expect, type Page, test } from '@playwright/test';
+import { MFA_FILE } from '../playwright.config';
+import { E2E, signIn } from './fixtures';
+
+// Runs after the attainment stories. The IQAC office sets up NAAC for the whole group as data (a
+// 2024 manual with a criterion, a key indicator and two metrics), publishes it, records a value
+// for 2026-27 with an uploaded document as evidence, finalises it and sees readiness move.
+test.describe.configure({ mode: 'serial' });
+
+const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
+const asAdmin = (page: Page) => signIn(page, E2E.admin.email, E2E.admin.password, readFileSync(MFA_FILE, 'utf8').trim());
+const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026!' };
+const COLLEGE = 'Demo Arts and Commerce College';
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+
+test('the office builds and publishes the NAAC 2024 manual as data', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Frameworks' }).click();
+  await expect(page.getByRole('heading', { name: 'Accreditation frameworks' })).toBeVisible();
+  await page.getByRole('button', { name: 'New framework' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Used by').selectOption({ label: 'Every institution of the group' });
+  await d.getByLabel('Code').fill('NAAC');
+  await d.getByLabel('Name').fill('NAAC Assessment and Accreditation');
+  await d.getByLabel('Accrediting body').fill('NAAC');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await page.getByRole('row', { name: 'NAAC' }).getByRole('link', { name: 'NAAC' }).click();
+  await expect(page.getByRole('heading', { name: 'NAAC · NAAC Assessment and Accreditation' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'New version' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Label').fill('2024 manual');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('heading', { name: 'NAAC · 2024 manual' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add criterion' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Code').fill('1');
+  await d.getByLabel('Title').fill('Curricular Aspects');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  const c1 = page.getByRole('region', { name: 'Criterion 1', exact: true });
+  await c1.getByRole('button', { name: 'Add key indicator' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Code').fill('1.1');
+  await d.getByLabel('Title').fill('Curriculum Design and Development');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  const ki = page.getByRole('region', { name: 'Criterion 1.1', exact: true });
+  await expect(ki).toContainText('Key indicator');
+
+  await ki.getByRole('button', { name: 'Add metric' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Code').fill('1.1.1');
+  await d.getByRole('textbox', { name: 'Metric *' }).fill('Programmes where syllabus revision was carried out');
+  await d.getByRole('combobox', { name: 'Value *' }).selectOption({ label: 'Percentage' });
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await c1.getByRole('button', { name: 'Add metric' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Code').fill('1.2.1');
+  await d.getByRole('textbox', { name: 'Metric *' }).fill('Feedback on the curriculum from stakeholders');
+  await d.getByLabel('Kind').selectOption({ label: 'Qualitative' });
+  await d.getByRole('combobox', { name: 'Value *' }).selectOption({ label: 'Description' });
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await expect(page.getByRole('listitem', { name: 'Metric 1.1.1' })).toContainText('Quantitative · Percentage');
+
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+  await expect(page.getByText('Published and frozen')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add criterion' })).toHaveCount(0);
+});
+
+test('the office records a value with evidence, finalises it and sees readiness', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Accreditation data' }).click();
+  await expect(page.getByRole('heading', { name: 'Accreditation data' })).toBeVisible();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByLabel('Framework version').selectOption({ label: 'NAAC · 2024 manual' });
+  await page.getByLabel('Academic year').selectOption({ label: '2026-27' });
+  const total = page.getByRole('row', { name: 'All criteria' });
+  await expect(total).toContainText('0 (0%)');
+
+  const metric = page.getByRole('listitem', { name: 'Metric 1.1.1' });
+  await expect(metric).toContainText('No value');
+  await metric.getByRole('button', { name: 'Record' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Value (%)').fill('85');
+  await d.getByLabel('Notes').fill('6 of 7 programmes revised by the Board of Studies');
+  await d.getByRole('button', { name: 'Save draft' }).click();
+  await expect(d).toBeHidden();
+  await expect(metric).toContainText('85%');
+  await expect(metric).toContainText('Draft');
+
+  await metric.getByRole('button', { name: 'Add evidence' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Title').fill('Board of Studies minutes 2026');
+  await d.getByLabel('File', { exact: true }).setInputFiles({ name: 'BoS minutes 2026.pdf', mimeType: 'application/pdf', buffer: PDF });
+  await expect(d.getByRole('checkbox', { name: /1\.1\.1/ })).toBeChecked();
+  await d.getByRole('button', { name: 'Add evidence' }).click();
+  await expect(d).toBeHidden();
+  await expect(metric.getByRole('link', { name: 'Board of Studies minutes 2026' })).toBeVisible();
+
+  await metric.getByRole('button', { name: 'Finalise' }).click();
+  await expect(metric).toContainText('Final');
+  await expect(metric.getByRole('button', { name: 'Record' })).toHaveCount(0);
+  await expect(total).toContainText('1 (50%)');
+  await expect(page.getByRole('row', { name: '1 · Curricular Aspects' })).toContainText('1 (50%)');
+
+  await nav(page).getByRole('link', { name: 'Evidence', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Accreditation evidence' })).toBeVisible();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  const row = page.getByRole('row', { name: 'Board of Studies minutes 2026' });
+  await expect(row).toContainText('1.1.1');
+  await expect(row.getByRole('link', { name: 'BoS minutes 2026.pdf' })).toBeVisible();
+});
+
+test('teachers have no accreditation screens', async ({ page }) => {
+  await signIn(page, faculty.email, faculty.password);
+  await expect(nav(page).getByRole('link', { name: 'CO attainment' })).toBeVisible();
+  await expect(nav(page).getByRole('link', { name: 'Accreditation data' })).toHaveCount(0);
+  await expect(nav(page).getByRole('link', { name: 'Frameworks' })).toHaveCount(0);
+});

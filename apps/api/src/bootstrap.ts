@@ -19,7 +19,8 @@ export async function createApp(config: AppConfig): Promise<INestApplication> {
   app.useBodyParser('raw', {
     limit: `${config.UPLOAD_MAX_MB}mb`,
     type: (req: { method?: string; url?: string; originalUrl?: string }) =>
-      req.method === 'POST' && /^\/api\/v1\/me\/enrolments\/[^/]+\/assignments\/[^/]+\/files$/.test((req.originalUrl ?? req.url ?? '').split('?')[0]),
+      req.method === 'POST' &&
+      /^\/api\/v1\/(me\/enrolments\/[^/]+\/assignments\/[^/]+\/files|accreditation\/files)$/.test((req.originalUrl ?? req.url ?? '').split('?')[0]),
   });
   app.useBodyParser('json', { limit: '1mb' });
   app.use((_req: Request, res: Response, next: NextFunction) => {
