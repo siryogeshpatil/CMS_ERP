@@ -6,6 +6,8 @@ import * as Q from '../qbk/questions.schemas';
 import type { QuestionsService } from '../qbk/questions.service';
 import type { HrService, ImportedStaff } from '../hr/hr.service';
 import type { CurriculumService, ImportedCurriculum } from '../acad/curriculum.service';
+import * as FB from '../fbk/feedback.schemas';
+import { type FeedbackService, LIKERT_5 } from '../fbk/feedback.service';
 import * as ST from '../stu/students.schemas';
 import { normaliseAadhaar } from '../stu/identity';
 import type { StudentsService } from '../stu/students.service';
@@ -34,6 +36,7 @@ export interface Deps {
   students: StudentsService;
   hr: HrService;
   curriculum: CurriculumService;
+  feedback: FeedbackService;
   /** A read in the caller's own transaction (row-level security applies). */
   read: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
 }
@@ -1103,10 +1106,190 @@ export const CURRICULUM: TemplateDef = {
   },
 };
 
+// ------------------------------------------------------------------ FB-v1: feedback questions
+
+const FB_HEADERS = ['Form Code', 'Form Name', 'Form Kind', 'Question Code', 'Question Text', 'Question Type', 'Mandatory', 'Rating Scale', 'Options', 'Help Text'];
+const FORM_KINDS: Record<string, string> = { LECTURE: 'lecture', SUBJECT: 'subject', FACULTY: 'faculty', COURSE: 'course', INSTITUTIONAL: 'institutional' };
+const Q_TYPES: Record<string, FB.Question['type']> = {
+  RATING: 'rating', MCQ: 'single', SINGLE: 'single', MULTI: 'multi', MSQ: 'multi', YESNO: 'yesno', 'YES/NO': 'yesno', TEXT: 'long', LONG: 'long', SHORT: 'short',
+};
+const FORM_CODE = /^[A-Za-z0-9_-]{2,20}$/;
+const QUESTION_CODE = /^[A-Za-z0-9_-]{1,20}$/;
+
+/** Blank or "Likert-5" for the standard five-point scale, or points such as "5=Excellent | 4=Good | 3=Fair". */
+export function parseScale(v: Cell): FB.Question['scale'] | string {
+  const t = str(v);
+  if (!t || /^likert[- ]?5$/i.test(t)) return LIKERT_5;
+  const points: { value: number; label: string }[] = [];
+  for (const item of t.split(/\r?\n|\|/).map((x) => x.trim()).filter(Boolean)) {
+    const m = /^(-?\d{1,2})\s*[=:]\s*(.{1,60})$/.exec(item);
+    if (!m || Math.abs(Number(m[1])) > 10) return `"${item.slice(0, 30)}": write points as 5=Excellent | 4=Good, values from -10 to 10`;
+    points.push({ value: Number(m[1]), label: m[2].trim() });
+  }
+  if (points.length < 2 || points.length > 11) return 'A scale has 2 to 11 points';
+  if (new Set(points.map((p) => p.value)).size !== points.length) return 'Each point needs its own value';
+  return points;
+}
+
+interface ImportedQuestionRow {
+  formCode: string;
+  formName: string;
+  kind: string | null;
+  question: FB.Question;
+}
+
+async function feedbackContext(access: AccessContext, ctx: Record<string, string>, deps: Deps) {
+  return deps.read((tx) => deps.feedback.importContext(tx, access, ctx.institutionId));
+}
+
+export const FEEDBACK: TemplateDef = {
+  code: 'FB-v1',
+  title: 'Feedback questions',
+  sheet: 'Questions',
+  permissions: ['fbk.form.manage'],
+  contextKeys: ['institutionId'],
+  headers: FB_HEADERS,
+  required: ['Form Code', 'Form Name', 'Question Code', 'Question Text', 'Question Type', 'Mandatory'],
+
+  async owner(access, ctx, deps) {
+    return (await feedbackContext(access, ctx, deps)).target;
+  },
+
+  async build(access, ctx, deps) {
+    const c = await feedbackContext(access, ctx, deps);
+    const col = (h: string) => FB_HEADERS.indexOf(h);
+    return {
+      ...c.target,
+      fileName: `feedback-questions-${safeName(c.institution.code)}.xlsx`,
+      sheets: [
+        {
+          name: this.sheet,
+          header: true,
+          maxRow: 2001,
+          widths: [12, 28, 14, 12, 60, 12, 10, 30, 40, 40],
+          lists: [
+            { col: col('Form Kind'), values: ['Lecture', 'Subject', 'Faculty', 'Course', 'Institutional'] },
+            { col: col('Question Type'), values: ['RATING', 'MCQ', 'MULTI', 'YESNO', 'TEXT', 'SHORT'] },
+            { col: col('Mandatory'), values: ['Yes', 'No'] },
+          ],
+          rows: [FB_HEADERS],
+        },
+        {
+          name: 'How to fill',
+          widths: [22, 100],
+          rows: [
+            ['Institution', `${c.institution.code} · ${c.institution.name}`],
+            ['One row', 'One question. Rows with the same Form Code make one form, in the order of the rows; give every question the form should have.'],
+            ['Form Code', 'A new code makes a new form (give its Form Kind). An existing code changes that form: its draft takes these questions, or, if it has no draft, a new draft version starts with them. Published versions never change.'],
+            ['Existing forms', c.forms.length ? c.forms.map((f) => `${f.code} (${f.name})`).join(', ') : 'None yet.'],
+            ['Form Kind', 'Lecture, Subject, Faculty, Course or Institutional. Needed for a new form only.'],
+            ['Question Type', 'RATING (a scale), MCQ (one choice), MULTI (several choices), YESNO, TEXT (a long answer) or SHORT (a short answer).'],
+            ['Rating Scale', 'For RATING only. Empty or Likert-5 for Excellent (5) to Poor (1), or your own points such as 5=Strongly agree | 4=Agree | 3=Neutral | 2=Disagree | 1=Strongly disagree'],
+            ['Options', 'For MCQ and MULTI only: 2 to 20 options separated by |'],
+            ['After importing', 'Forms stay drafts: preview them and publish from the feedback forms page.'],
+          ],
+        },
+      ],
+    };
+  },
+
+  async check(access, ctx, rows, deps) {
+    const c = await feedbackContext(access, ctx, deps);
+    const existing = new Map(c.forms.map((f) => [f.code.toUpperCase(), f]));
+    const errors: RowError[] = [];
+    const warnings: RowError[] = [];
+    const payload: ImportedQuestionRow[] = [];
+    const forms = new Map<string, { row: number; name: string; kind: string | null; codes: Map<string, number>; count: number }>();
+    for (const { row, cells: r } of rows) {
+      const before = errors.length;
+      const err = (column: string, message: string) => errors.push({ row, column, message });
+      const formCode = str(r['Form Code']);
+      const key = formCode.toUpperCase();
+      const formName = str(r['Form Name']);
+      const kindText = str(r['Form Kind']);
+      const kind = kindText ? FORM_KINDS[kindText.toUpperCase()] : null;
+      if (!FORM_CODE.test(formCode)) err('Form Code', 'Letters, digits, _ or -, 2 to 20 characters');
+      if (formName.length < 2 || formName.length > 200) err('Form Name', '2 to 200 characters');
+      if (kindText && !kind) err('Form Kind', 'Lecture, Subject, Faculty, Course or Institutional');
+      const known = existing.get(key);
+      let form = forms.get(key);
+      if (FORM_CODE.test(formCode) && !form) {
+        if (!known && !kindText) err('Form Kind', `Required: ${formCode} is a new form`);
+        if (known && kind && kind !== known.kind) err('Form Kind', `${known.code} is a ${known.kind} form; its kind cannot change`);
+        if (known && errors.length === before) {
+          warnings.push({
+            row,
+            column: 'Form Code',
+            message: known.draftId
+              ? `${known.code} has a draft: its questions are replaced by the questions in this file`
+              : `${known.code} is published: version ${known.lastNo + 1} starts as a draft with the questions in this file`,
+          });
+          if (formName && formName !== known.name) warnings.push({ row, column: 'Form Name', message: `${known.code} is named "${known.name}"; the name is not changed` });
+        }
+        if (errors.length === before) {
+          form = { row, name: formName, kind: kind ?? null, codes: new Map(), count: 0 };
+          forms.set(key, form);
+        }
+      } else if (form) {
+        if (formName && formName !== form.name) err('Form Name', `Row ${form.row} names ${formCode} "${form.name}"`);
+        if (kind && form.kind && kind !== form.kind) err('Form Kind', `Row ${form.row} gives ${formCode} another kind`);
+      }
+      const qCode = str(r['Question Code']);
+      if (!QUESTION_CODE.test(qCode)) err('Question Code', 'Letters, digits, _ or -, up to 20 characters');
+      else if (form?.codes.has(qCode.toUpperCase())) err('Question Code', `${qCode} appears again in ${formCode} (row ${form.codes.get(qCode.toUpperCase())})`);
+      const text = str(r['Question Text']);
+      if (text.length < 1 || text.length > 1000) err('Question Text', '1 to 1,000 characters');
+      const type = Q_TYPES[str(r['Question Type']).toUpperCase()];
+      if (!type) err('Question Type', 'RATING, MCQ, MULTI, YESNO, TEXT or SHORT');
+      const mandatory = YES_NO[str(r.Mandatory).toUpperCase()];
+      if (mandatory === undefined) err('Mandatory', 'Yes or No');
+      const scaleText = str(r['Rating Scale']);
+      let scale: FB.Question['scale'];
+      if (type === 'rating') {
+        const p = parseScale(r['Rating Scale']);
+        if (typeof p === 'string') err('Rating Scale', p);
+        else scale = p;
+      } else if (scaleText && type) err('Rating Scale', 'Only for RATING questions');
+      const options = str(r.Options).split('|').map((x) => x.trim()).filter(Boolean);
+      const choice = type === 'single' || type === 'multi';
+      if (choice) {
+        if (options.length < 2 || options.length > 20) err('Options', '2 to 20 options separated by |');
+        else if (new Set(options.map((o) => o.toLowerCase())).size !== options.length) err('Options', 'Each option once');
+        else if (options.some((o) => o.length > 200)) err('Options', 'At most 200 characters each');
+      } else if (options.length && type) err('Options', 'Only for MCQ and MULTI questions');
+      const help = str(r['Help Text']);
+      if (help.length > 500) err('Help Text', 'At most 500 characters');
+      if (errors.length > before || !form) continue;
+      form.codes.set(qCode.toUpperCase(), row);
+      form.count += 1;
+      if (form.count === 101) err('Question Code', `${formCode} has more than 100 questions`);
+      payload.push({
+        formCode: known?.code ?? formCode,
+        formName: form.name,
+        kind: form.kind,
+        question: { code: qCode, text, type: type!, mandatory: mandatory!, ...(help ? { help } : {}), ...(choice ? { options } : {}), ...(scale ? { scale } : {}) },
+      });
+    }
+    return { payload, errors, warnings, rowsTotal: rows.length };
+  },
+
+  async write(access, ctx, payload, deps, _note, after) {
+    const forms = new Map<string, { code: string; name: string; kind: string | null; questions: FB.Question[] }>();
+    for (const r of payload as ImportedQuestionRow[]) {
+      const key = r.formCode.toUpperCase();
+      const f = forms.get(key) ?? { code: r.formCode, name: r.formName, kind: r.kind, questions: [] };
+      f.questions.push(r.question);
+      forms.set(key, f);
+    }
+    await deps.feedback.importForms(access, ctx.institutionId, [...forms.values()], after);
+  },
+};
+
 export const TEMPLATES: Record<string, TemplateDef> = {
   [MARKS.code]: MARKS,
   [QUESTIONS.code]: QUESTIONS,
   [STUDENTS.code]: STUDENTS,
   [STAFF.code]: STAFF,
   [CURRICULUM.code]: CURRICULUM,
+  [FEEDBACK.code]: FEEDBACK,
 };

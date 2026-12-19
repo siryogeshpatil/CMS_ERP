@@ -6,7 +6,16 @@ import type * as S from './feedback.schemas';
 
 type Row = Record<string, unknown>;
 
-const LIKERT_5 = [
+/** One form from the feedback questions import (FB-v1), with its full list of questions. */
+export interface ImportedForm {
+  code: string;
+  name: string;
+  /** Only for a new form. */
+  kind: string | null;
+  questions: S.Question[];
+}
+
+export const LIKERT_5 = [
   { value: 5, label: 'Excellent' },
   { value: 4, label: 'Very good' },
   { value: 3, label: 'Good' },
@@ -159,6 +168,69 @@ export class FeedbackService {
       await tx.query(`update fbk.versions set status = 'retired' where form_id = $1 and status = 'published'`, [v.formId]);
       await tx.query(`update fbk.versions set status = 'published' where id = $1`, [id]);
       return this.formIn(tx, access, v.formId as string);
+    });
+  }
+
+  // ------------------------------------------------------------ Excel import (FB-v1)
+
+  /** The institution's forms by code, for checking an import; the caller must manage forms there. */
+  async importContext(tx: Tx, access: AccessContext, institutionId: string) {
+    const g = await tx.query('select group_id, code::text as code, name from org.institutions where id = $1', [institutionId]);
+    if (!g.rows[0]) throw notFound('Institution');
+    const target = { groupId: g.rows[0].group_id as string, institutionId };
+    access.assert('fbk.form.manage', target);
+    const forms = (
+      await tx.query(
+        `select f.id, f.code::text as code, f.name, f.kind::text as kind,
+                (select v.id from fbk.versions v where v.form_id = f.id and v.status = 'draft') as "draftId",
+                (select max(v.version_no) from fbk.versions v where v.form_id = f.id) as "lastNo"
+           from fbk.forms f where f.institution_id = $1`,
+        [institutionId],
+      )
+    ).rows as { id: string; code: string; name: string; kind: string; draftId: string | null; lastNo: number }[];
+    return { target, institution: { code: g.rows[0].code as string, name: g.rows[0].name as string }, forms };
+  }
+
+  /**
+   * Writes imported forms in one transaction: a new form gets version 1 as a draft; an existing form's
+   * draft takes the file's questions, or, when it has none, a new draft version is started from the file.
+   */
+  importForms(access: AccessContext, institutionId: string, forms: ImportedForm[], after: (tx: Tx, ids: string[]) => Promise<void>) {
+    return this.db.tx(access, async (tx) => {
+      const ctx = await this.importContext(tx, access, institutionId);
+      const existing = new Map(ctx.forms.map((f) => [f.code.toUpperCase(), f]));
+      const ids: string[] = [];
+      for (const f of forms) {
+        const json = JSON.stringify(f.questions);
+        const known = existing.get(f.code.toUpperCase());
+        let versionId: string;
+        if (!known) {
+          if (!f.kind) throw new Problem(422, 'validation', 'Validation failed', `Form ${f.code} is new and needs a kind`);
+          const { rows } = await tx.query(
+            `insert into fbk.forms (group_id, institution_id, code, name, kind, created_by, updated_by) values ($1, $2, $3, $4, $5, $6, $6) returning id`,
+            [ctx.target.groupId, institutionId, f.code, f.name, f.kind, access.user.id],
+          );
+          versionId = (
+            await tx.query(
+              `insert into fbk.versions (group_id, institution_id, form_id, version_no, questions, created_by, updated_by) values ($1, $2, $3, 1, $4::jsonb, $5, $5) returning id`,
+              [ctx.target.groupId, institutionId, rows[0].id, json, access.user.id],
+            )
+          ).rows[0].id;
+        } else if (known.draftId) {
+          await tx.query('update fbk.versions set questions = $2::jsonb, updated_by = $3 where id = $1', [known.draftId, json, access.user.id]);
+          versionId = known.draftId;
+        } else {
+          versionId = (
+            await tx.query(
+              `insert into fbk.versions (group_id, institution_id, form_id, version_no, questions, created_by, updated_by) values ($1, $2, $3, $4, $5::jsonb, $6, $6) returning id`,
+              [ctx.target.groupId, institutionId, known.id, known.lastNo + 1, json, access.user.id],
+            )
+          ).rows[0].id;
+        }
+        ids.push(versionId);
+      }
+      await after(tx, ids);
+      return ids;
     });
   }
 

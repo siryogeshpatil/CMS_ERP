@@ -30,7 +30,7 @@ const sections: { title: string; items: NavItem[] }[] = [
       {
         href: '/import-history',
         label: 'Excel imports',
-        permission: ['exm.marks.enter_own', 'exm.marks.enter_any', 'qbk.question.manage_own', 'qbk.question.manage_any', 'stu.student.manage', 'hrm.staff.manage', 'acad.programme.manage', 'imp.history.view'],
+        permission: ['exm.marks.enter_own', 'exm.marks.enter_any', 'qbk.question.manage_own', 'qbk.question.manage_any', 'stu.student.manage', 'hrm.staff.manage', 'acad.programme.manage', 'fbk.form.manage', 'imp.history.view'],
       },
     ],
   },

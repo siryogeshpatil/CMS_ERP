@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { type FbForm, KIND_LABELS } from '@/components/feedback';
+import { ImportButton } from '@/components/imports';
+import { useInstitutionChoice } from '@/components/library';
 import { Alert, Badge, Button, Dialog, EmptyState, Field, Input, PageHeader, Select } from '@/components/ui';
 import { type Page, post } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -14,13 +16,25 @@ export default function FeedbackFormsPage() {
   const router = useRouter();
   const forms = useResource<{ data: FbForm[] }>('/feedback/forms');
   const [creating, setCreating] = useState(false);
+  const choice = useInstitutionChoice();
+  const manage = can('fbk.form.manage');
   return (
     <div>
       <PageHeader
         title="Feedback forms"
         description="Questions students answer about lectures, subjects, teachers and the college. A published form is locked; changing it starts a new version, and feedback already sent keeps its version."
-        actions={can('fbk.form.manage') ? <Button onClick={() => setCreating(true)}>New form</Button> : null}
+        actions={
+          manage ? (
+            <div className="flex items-center gap-2">
+              {choice.institutionId ? (
+                <ImportButton template="FB-v1" context={{ institutionId: choice.institutionId }} title="Import feedback questions from Excel" onDone={forms.reload} />
+              ) : null}
+              <Button onClick={() => setCreating(true)}>New form</Button>
+            </div>
+          ) : null
+        }
       />
+      {manage ? choice.picker : null}
       {forms.error ? (
         <Alert>{errorText(forms.error)}</Alert>
       ) : !forms.data ? (

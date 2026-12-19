@@ -205,6 +205,38 @@ test('the office loads a new curriculum version from Excel', async ({ page }) =>
   await expect(sem1).toContainText('8 core credits');
 });
 
+test('the office imports a feedback form from Excel and publishes it', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Feedback forms', exact: true }).click();
+  await page.getByLabel('Institution').selectOption({ label: 'Demo Arts and Commerce College' });
+  await page.getByRole('button', { name: 'Import from Excel' }).click();
+  const d = page.getByRole('dialog');
+  await expect(d.getByRole('heading', { name: 'Import feedback questions from Excel' })).toBeVisible();
+  const wb = await downloadTemplate(page);
+  const head = wb.sheets[0].rows[0];
+  const row = (x: Record<string, Cell>) => head.map((h) => x[String(h)] ?? null);
+  const base = { 'Form Code': 'EXIT', 'Form Name': 'Course exit survey', 'Form Kind': 'Course', Mandatory: 'Yes' };
+  await attach(
+    page,
+    wb,
+    'Questions',
+    [
+      head,
+      row({ ...base, 'Question Code': 'E1', 'Question Text': 'The course met its stated outcomes', 'Question Type': 'RATING' }),
+      row({ ...base, 'Question Code': 'E2', 'Question Text': 'Which parts helped you most?', 'Question Type': 'MULTI', Options: 'Lectures | Practicals | Projects' }),
+      row({ ...base, 'Question Code': 'E3', 'Question Text': 'Suggestions', 'Question Type': 'TEXT', Mandatory: 'No' }),
+    ],
+    'exit-survey.xlsx',
+  );
+  await expect(d.getByText('exit-survey.xlsx: 3 rows, no problems.')).toBeVisible();
+  await d.getByRole('button', { name: 'Import 3 rows' }).click();
+  await expect(d.getByText('Imported 3 rows from exit-survey.xlsx.')).toBeVisible();
+  await d.getByRole('button', { name: 'Close' }).last().click();
+  await page.getByRole('link', { name: 'Course exit survey' }).click();
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await expect(page.getByText('Version 1 is published.')).toBeVisible();
+});
+
 test('the admin sees every import with its problems and files', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Excel imports', exact: true }).click();
