@@ -164,6 +164,47 @@ test('the office imports new staff with their accounts from Excel', async ({ pag
   await expect(page.getByRole('region', { name: 'Qualifications' }).getByRole('listitem', { name: 'MCom' })).toBeVisible();
 });
 
+test('the office loads a new curriculum version from Excel', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Programmes', exact: true }).click();
+  await page.getByRole('link', { name: 'Versions' }).first().click();
+  await page.getByRole('button', { name: 'New version' }).click();
+  const v = page.getByRole('dialog');
+  await v.getByLabel('Version label').fill('2028');
+  await v.getByLabel('Regulation').selectOption({ label: 'CBCS regulations 2026 · version 1' });
+  await v.getByLabel('First batch').fill('2028');
+  await v.getByRole('button', { name: 'Create draft' }).click();
+  await expect(page.getByRole('heading', { name: 'BCOM · version 2028' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Import from Excel' }).click();
+  const d = page.getByRole('dialog');
+  await expect(d.getByRole('heading', { name: 'Import subjects and curriculum from Excel' })).toBeVisible();
+  const wb = await downloadTemplate(page);
+  const head = wb.sheets[0].rows[0];
+  const row = (x: Record<string, Cell>) => head.map((h) => x[String(h)] ?? null);
+  await attach(
+    page,
+    wb,
+    'Curriculum',
+    [
+      head,
+      row({ 'Period No': 1, 'Subject Code': 'COM101' }),
+      row({
+        'Period No': 1, 'Subject Code': 'ECO110', 'Subject Name': 'Business Economics', 'Subject Type': 'Theory', Credits: 4, 'Lecture Hours': 4,
+        Units: 'Demand and supply (12) | Market structures (10)', 'Course Outcomes': 'CO1: Explains how prices are set [Understand]',
+      }),
+    ],
+    'bcom-2028.xlsx',
+  );
+  await expect(d.getByText('bcom-2028.xlsx: 2 rows, no problems.')).toBeVisible();
+  await d.getByRole('button', { name: 'Import 2 rows' }).click();
+  await expect(d.getByText('Imported 2 rows from bcom-2028.xlsx.')).toBeVisible();
+  await d.getByRole('button', { name: 'Close' }).last().click();
+  const sem1 = page.getByRole('region', { name: 'Semester 1' });
+  await expect(sem1.getByRole('cell', { name: 'ECO110', exact: true })).toBeVisible();
+  await expect(sem1).toContainText('8 core credits');
+});
+
 test('the admin sees every import with its problems and files', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Excel imports', exact: true }).click();

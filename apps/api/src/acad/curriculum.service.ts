@@ -2,8 +2,8 @@ import { Injectable } from '@nestjs/common';
 import type { AccessContext } from '../auth/access';
 import { filter, getRow, insertRow, listRows, type TableDef, updateRow } from '../common/crud';
 import { DbService, type Tx } from '../common/db.service';
-import { unprocessable } from '../common/problem';
-import { PROGRAMME_VERSIONS, PROGRAMMES, SUBJECTS, preconditionFailed, targetOf, writable } from './acad.service';
+import { conflict, unprocessable } from '../common/problem';
+import { CURRICULUM, PERIODS, PROGRAMME_VERSIONS, PROGRAMMES, SUBJECTS, preconditionFailed, targetOf, writable } from './acad.service';
 import type * as S from './curriculum.schemas';
 
 export const UNITS: TableDef = {
@@ -59,6 +59,23 @@ export const EVENTS: TableDef = {
 };
 
 type Row = { id: string; version: number; [k: string]: unknown };
+
+/** One checked row of the curriculum import (SB-v1): a subject in a period, with its syllabus units and course outcomes. */
+export interface ImportedCurriculum {
+  periodNo: number;
+  subjectCode: string;
+  /** Set on the first row of a subject that does not exist yet. */
+  newSubject?: { name: string; subjectType: string; credits: number; ltpHours: Record<string, number>; departmentId: string | null };
+  isElective: boolean;
+  electiveGroup: string | null;
+  creditsOverride: number | null;
+  units: { title: string; plannedHours: number | null }[];
+  outcomes: { code: string; statement: string; bloomLevel: string | null }[];
+}
+
+const PERIOD_WORD: Record<string, string> = {
+  annual: 'Year', semester: 'Semester', trimester: 'Trimester', term: 'Term', module: 'Module', credit: 'Period', custom: 'Period',
+};
 type ListQuery = { limit: number; cursor?: string };
 
 @Injectable()
@@ -441,6 +458,92 @@ export class CurriculumService {
       },
       { reason },
     );
+  }
+
+  // ---------------------------------------------------------- import (SB-v1)
+
+  /** What the curriculum template needs about a draft programme version, checked for the caller. */
+  async importContext(tx: Tx, access: AccessContext, programmeVersionId: string) {
+    const { pv, prog } = await this.version(tx, programmeVersionId);
+    const target = targetOf(prog);
+    access.assert('acad.programme.manage', target);
+    const subjects = (
+      await tx.query(
+        `select s.id, s.code::text as code, s.name, s.subject_type::text as "subjectType", s.credits::float8 as credits, s.status::text as status,
+                s.department_id as "departmentId", exists (select 1 from acad.syllabus_units u where u.subject_id = s.id) as "hasUnits"
+           from acad.subjects s where s.institution_id = $1`,
+        [prog.institutionId],
+      )
+    ).rows as { id: string; code: string; name: string; subjectType: string; credits: number; status: string; departmentId: string | null; hasUnits: boolean }[];
+    const periods = (await tx.query('select id, seq_no as "seqNo", label from acad.programme_periods where programme_version_id = $1 order by seq_no', [programmeVersionId]))
+      .rows as { id: string; seqNo: number; label: string }[];
+    const placed = (
+      await tx.query(
+        `select p.seq_no as "seqNo", c.subject_id as "subjectId" from acad.curriculum_subjects c join acad.programme_periods p on p.id = c.programme_period_id
+          where p.programme_version_id = $1`,
+        [programmeVersionId],
+      )
+    ).rows.map((r) => `${r.seqNo}|${r.subjectId}`);
+    const outcomes = (await tx.query('select subject_id || $2 || upper(code) as k from acad.course_outcomes where programme_version_id = $1', [programmeVersionId, '|'])).rows.map(
+      (r) => r.k as string,
+    );
+    const departments = (await tx.query(`select id, code::text as code, name from org.departments where institution_id = $1 and status = 'active' order by code`, [prog.institutionId]))
+      .rows as { id: string; code: string; name: string }[];
+    return {
+      target: target as { groupId: string; institutionId: string; departmentId?: string | null },
+      programme: { code: String(prog.code), name: String(prog.name) },
+      version: { label: String(pv.versionLabel), status: String(pv.status), periodCount: Number(pv.periodCount), periodWord: PERIOD_WORD[String(pv.structureType)] ?? 'Period' },
+      subjects,
+      periods,
+      placed: new Set(placed),
+      outcomes: new Set(outcomes),
+      departments,
+    };
+  }
+
+  /** Writes checked rows in one transaction: missing periods, new subjects, curriculum entries, syllabus units and course outcomes. */
+  importCurriculum(access: AccessContext, programmeVersionId: string, rows: ImportedCurriculum[], after: (tx: Tx, ids: string[]) => Promise<void>) {
+    return this.db.tx(access, async (tx) => {
+      const ctx = await this.importContext(tx, access, programmeVersionId);
+      if (ctx.version.status !== 'draft') throw conflict(`The programme version is ${ctx.version.status}; only a draft can change`);
+      const { groupId, institutionId } = ctx.target;
+      const periods = new Map(ctx.periods.map((p) => [p.seqNo, p.id]));
+      const subjects = new Map(ctx.subjects.map((x) => [x.code.toUpperCase(), x.id]));
+      const ids: string[] = [];
+      for (const r of rows) {
+        let periodId = periods.get(r.periodNo);
+        if (!periodId) {
+          const p = await insertRow<Row>(tx, writable(PERIODS), { groupId, institutionId, programmeVersionId, seqNo: r.periodNo, label: `${ctx.version.periodWord} ${r.periodNo}` }, access.user.id);
+          periodId = p.id;
+          periods.set(r.periodNo, periodId);
+        }
+        let subjectId = subjects.get(r.subjectCode.toUpperCase());
+        if (!subjectId) {
+          if (!r.newSubject) throw unprocessable(`Subject ${r.subjectCode} does not exist`);
+          access.assert('acad.subject.manage', { groupId, institutionId, departmentId: r.newSubject.departmentId });
+          const sub = await insertRow<Row>(tx, writable(SUBJECTS), { groupId, institutionId, code: r.subjectCode, ...r.newSubject }, access.user.id);
+          subjectId = sub.id;
+          subjects.set(r.subjectCode.toUpperCase(), subjectId);
+        }
+        const c = await insertRow<Row>(
+          tx,
+          writable(CURRICULUM),
+          { groupId, institutionId, programmePeriodId: periodId, subjectId, isElective: r.isElective, electiveGroup: r.electiveGroup, creditsOverride: r.creditsOverride },
+          access.user.id,
+        );
+        let seq = 0;
+        for (const u of r.units) {
+          seq += 1;
+          await insertRow<Row>(tx, writable(UNITS), { groupId, institutionId, subjectId, seqNo: seq, title: u.title, plannedHours: u.plannedHours }, access.user.id);
+        }
+        for (const o of r.outcomes) {
+          await insertRow<Row>(tx, writable(COURSE_OUTCOMES), { groupId, institutionId, programmeVersionId, subjectId, ...o }, access.user.id);
+        }
+        ids.push(c.id);
+      }
+      await after(tx, ids);
+      return ids;
+    });
   }
 
   // --------------------------------------------------------------- helpers

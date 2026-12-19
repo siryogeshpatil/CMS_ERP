@@ -5,6 +5,7 @@ import type { ExamsService } from '../exm/exams.service';
 import * as Q from '../qbk/questions.schemas';
 import type { QuestionsService } from '../qbk/questions.service';
 import type { HrService, ImportedStaff } from '../hr/hr.service';
+import type { CurriculumService, ImportedCurriculum } from '../acad/curriculum.service';
 import * as ST from '../stu/students.schemas';
 import { normaliseAadhaar } from '../stu/identity';
 import type { StudentsService } from '../stu/students.service';
@@ -32,6 +33,7 @@ export interface Deps {
   questions: QuestionsService;
   students: StudentsService;
   hr: HrService;
+  curriculum: CurriculumService;
   /** A read in the caller's own transaction (row-level security applies). */
   read: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
 }
@@ -867,4 +869,244 @@ export const STAFF: TemplateDef = {
   },
 };
 
-export const TEMPLATES: Record<string, TemplateDef> = { [MARKS.code]: MARKS, [QUESTIONS.code]: QUESTIONS, [STUDENTS.code]: STUDENTS, [STAFF.code]: STAFF };
+// ------------------------------------------------------------------ SB-v1: subjects and curriculum
+
+const SB_HEADERS = [
+  'Period No', 'Subject Code', 'Subject Name', 'Subject Type', 'Credits', 'Lecture Hours', 'Tutorial Hours', 'Practical Hours', 'Department',
+  'Elective', 'Elective Group', 'Credits Override', 'Units', 'Course Outcomes',
+];
+const SUBJECT_TYPES: Record<string, string> = {
+  THEORY: 'theory', PRACTICAL: 'practical', 'THEORY AND PRACTICAL': 'theory_practical', 'THEORY + PRACTICAL': 'theory_practical', 'THEORY_PRACTICAL': 'theory_practical',
+  PROJECT: 'project', INTERNSHIP: 'internship', SEMINAR: 'seminar', FIELDWORK: 'fieldwork', 'FIELD WORK': 'fieldwork', OTHER: 'other',
+};
+const SUBJECT_TYPE_LIST = 'Theory, Practical, Theory and practical, Project, Internship, Seminar, Fieldwork or Other';
+const YES_NO: Record<string, boolean> = { YES: true, Y: true, TRUE: true, NO: false, N: false, FALSE: false };
+const SUBJECT_CODE = /^[A-Za-z0-9_.-]{2,40}$/;
+const OUTCOME_CODE = /^[A-Za-z0-9_.-]{1,16}$/;
+const ELECTIVE_GROUP = /^[A-Za-z0-9 _-]{1,40}$/;
+const BLOOMS = ['remember', 'understand', 'apply', 'analyse', 'evaluate', 'create'];
+/** Items separated by | or new lines, with any "1." or "1)" numbering in front taken off. */
+const items = (v: Cell) =>
+  str(v)
+    .split(/\r?\n|\|/)
+    .map((x) => x.trim().replace(/^\d{1,2}\s*[.)]\s*/, ''))
+    .filter(Boolean);
+
+/** "Journal entries (10)" or "Journal entries (10 h)": a unit with its planned hours. */
+export function parseUnit(s: string): { title: string; plannedHours: number | null } | string {
+  const m = /^(.*?)\s*\((\d+(?:\.\d)?)\s*(?:h|hrs?|hours?)?\)$/i.exec(s);
+  const title = (m ? m[1] : s).trim();
+  if (title.length < 2 || title.length > 300) return `"${s.slice(0, 40)}": a unit title is 2 to 300 characters`;
+  const hours = m ? Number(m[2]) : null;
+  if (hours !== null && hours > 500) return `"${title.slice(0, 40)}": at most 500 hours`;
+  return { title, plannedHours: hours };
+}
+
+/** "CO1: Records transactions [Apply]": a course outcome with an optional Bloom level. */
+export function parseOutcome(s: string): { code: string; statement: string; bloomLevel: string | null } | string {
+  const m = /^([A-Za-z0-9_.-]{1,16})\s*[:–-]\s*(.+)$/.exec(s);
+  if (!m) return `"${s.slice(0, 40)}": write it as CO1: statement`;
+  let statement = m[2].trim();
+  let bloomLevel: string | null = null;
+  const b = /\s*\[([A-Za-z]+)\]$/.exec(statement);
+  if (b) {
+    bloomLevel = b[1].toLowerCase().replace('analyze', 'analyse');
+    if (!BLOOMS.includes(bloomLevel)) return `${m[1]}: [${b[1]}] is not a Bloom level (${BLOOMS.map(cap).join(', ')})`;
+    statement = statement.slice(0, b.index).trim();
+  }
+  if (statement.length < 5 || statement.length > 2000) return `${m[1]}: the statement is 5 to 2000 characters`;
+  return { code: m[1], statement, bloomLevel };
+}
+
+async function curriculumContext(access: AccessContext, ctx: Record<string, string>, deps: Deps) {
+  return deps.read((tx) => deps.curriculum.importContext(tx, access, ctx.programmeVersionId));
+}
+
+export const CURRICULUM: TemplateDef = {
+  code: 'SB-v1',
+  title: 'Subjects and curriculum',
+  sheet: 'Curriculum',
+  permissions: ['acad.programme.manage'],
+  contextKeys: ['programmeVersionId'],
+  headers: SB_HEADERS,
+  required: ['Period No', 'Subject Code'],
+
+  async owner(access, ctx, deps) {
+    const c = await curriculumContext(access, ctx, deps);
+    return { groupId: c.target.groupId, institutionId: c.target.institutionId };
+  },
+
+  async build(access, ctx, deps) {
+    const c = await curriculumContext(access, ctx, deps);
+    const col = (h: string) => SB_HEADERS.indexOf(h);
+    return {
+      groupId: c.target.groupId,
+      institutionId: c.target.institutionId,
+      fileName: `curriculum-${safeName(c.programme.code)}-${safeName(c.version.label)}.xlsx`,
+      sheets: [
+        {
+          name: this.sheet,
+          header: true,
+          maxRow: 1001,
+          widths: SB_HEADERS.map((h) => (h === 'Units' || h === 'Course Outcomes' ? 60 : h === 'Subject Name' ? 30 : 12)),
+          lists: [
+            { col: col('Subject Type'), values: ['Theory', 'Practical', 'Theory and practical', 'Project', 'Internship', 'Seminar', 'Fieldwork', 'Other'] },
+            { col: col('Elective'), values: ['No', 'Yes'] },
+            ...(c.departments.length ? [{ col: col('Department'), values: c.departments.map((d) => d.code) }] : []),
+          ],
+          rows: [SB_HEADERS],
+        },
+        {
+          name: 'How to fill',
+          widths: [22, 100],
+          rows: [
+            ['Programme', `${c.programme.code} · ${c.programme.name}, version ${c.version.label} (${c.version.periodCount} ${c.version.periodWord.toLowerCase()}s)`],
+            ['One row', 'One subject in one period. The same subject may appear in more than one period.'],
+            ['Period No', `1 to ${c.version.periodCount}. A period with no entry yet is added as "${c.version.periodWord} N".`],
+            ['Subject Code', 'A subject already set up in the institution is used as it is (its name, type, credits and hours are not changed). A new code makes a new subject: then give Subject Name and Subject Type.'],
+            ['Subject Type', SUBJECT_TYPE_LIST],
+            ['Hours', 'Lecture, tutorial and practical hours a week, 0 to 40.'],
+            ['Department', c.departments.length ? `Optional, for a new subject. One of: ${c.departments.map((d) => `${d.code} (${d.name})`).join(', ')}` : 'No departments are set up; leave empty.'],
+            ['Elective', 'Yes or No. Only electives have an Elective Group (students choose one subject from each group).'],
+            ['Credits Override', 'Optional: credits for this programme when they differ from the subject’s own.'],
+            ['Units', 'Optional, for a subject with no syllabus yet: units in order, separated by | or on new lines in the cell, each with its planned hours in brackets, such as: Basics of accounting (12) | Final accounts (15)'],
+            ['Course Outcomes', 'Optional: separated by | or new lines, each as CO1: statement, with a Bloom level in square brackets if you like, such as: CO1: Records business transactions in the journal [Apply]'],
+            ['Draft only', 'The programme version must be a draft. Once published, its curriculum is fixed.'],
+          ],
+        },
+      ],
+    };
+  },
+
+  async check(access, ctx, rows, deps) {
+    const c = await curriculumContext(access, ctx, deps);
+    if (c.version.status !== 'draft') throw new Problem(409, 'conflict', 'Conflict', `The programme version is ${c.version.status}; only a draft can change`);
+    const existing = new Map(c.subjects.map((x) => [x.code.toUpperCase(), x]));
+    const departments = new Map(c.departments.map((d) => [d.code.toUpperCase(), d.id]));
+    const errors: RowError[] = [];
+    const warnings: RowError[] = [];
+    const payload: ImportedCurriculum[] = [];
+    const placed = new Map<string, number>();
+    const created = new Map<string, number>();
+    const withUnits = new Map<string, number>();
+    const outcomes = new Map<string, number>();
+    const canManage = new Map<string, boolean>();
+    for (const { row, cells: r } of rows) {
+      const before = errors.length;
+      const err = (column: string, message: string) => errors.push({ row, column, message });
+      const periodNo = decimal(r['Period No']);
+      if (periodNo === null || !Number.isInteger(periodNo) || periodNo < 1 || periodNo > c.version.periodCount) err('Period No', `A whole number from 1 to ${c.version.periodCount}`);
+      const code = str(r['Subject Code']);
+      const key = code.toUpperCase();
+      if (!SUBJECT_CODE.test(code)) err('Subject Code', 'Letters, digits, _ . or -, 2 to 40 characters');
+      const subject = existing.get(key);
+      const name = str(r['Subject Name']);
+      const typeText = str(r['Subject Type']);
+      const type = typeText ? SUBJECT_TYPES[typeText.toUpperCase()] : undefined;
+      if (typeText && !type) err('Subject Type', SUBJECT_TYPE_LIST);
+      const num = (h: string, max: number, message: string) => {
+        if (!str(r[h])) return null;
+        const n = decimal(r[h]);
+        if (n === null || n < 0 || n > max || !twoDp(n)) {
+          err(h, message);
+          return null;
+        }
+        return n;
+      };
+      const credits = num('Credits', 60, 'From 0 to 60');
+      const ltp: Record<string, number> = {};
+      for (const [h, k] of [['Lecture Hours', 'lecture'], ['Tutorial Hours', 'tutorial'], ['Practical Hours', 'practical']] as const) {
+        const n = num(h, 40, 'From 0 to 40 hours a week');
+        if (n !== null) ltp[k] = n;
+      }
+      const deptText = str(r.Department).toUpperCase();
+      const departmentId = deptText ? departments.get(deptText) : null;
+      if (deptText && !departmentId) err('Department', `"${str(r.Department)}" is not a department of this institution`);
+      let newSubject: ImportedCurriculum['newSubject'];
+      if (subject) {
+        if (subject.status !== 'active') err('Subject Code', `${subject.code} is inactive; make it active first`);
+        const differs = (name && name !== subject.name) || (type && type !== subject.subjectType) || (credits !== null && credits !== subject.credits);
+        if (differs) warnings.push({ row, column: 'Subject Code', message: `${subject.code} already exists as "${subject.name}"; it is used as it is, without changing its name, type or credits` });
+      } else if (SUBJECT_CODE.test(code) && !created.has(key)) {
+        if (name.length < 2 || name.length > 300) err('Subject Name', 'Required for a new subject, 2 to 300 characters');
+        if (!type) err('Subject Type', `Required for a new subject: ${SUBJECT_TYPE_LIST}`);
+        const dept = departmentId ?? null;
+        const k = String(dept);
+        if (!canManage.has(k)) canManage.set(k, access.has('acad.subject.manage', { groupId: c.target.groupId, institutionId: c.target.institutionId, departmentId: dept }));
+        if (!canManage.get(k)) err('Subject Code', `${code} is a new subject, and you cannot add subjects${dept ? ' in this department' : ' here'}`);
+        if (type) newSubject = { name, subjectType: type, credits: credits ?? 0, ltpHours: ltp, departmentId: dept };
+      }
+      const electiveText = str(r.Elective).toUpperCase();
+      const isElective = electiveText ? YES_NO[electiveText] : false;
+      if (isElective === undefined) err('Elective', 'Yes or No');
+      const group = str(r['Elective Group']);
+      if (group && !isElective) err('Elective Group', 'Only for electives');
+      else if (group && !ELECTIVE_GROUP.test(group)) err('Elective Group', 'Letters, digits, spaces, _ or -, up to 40 characters');
+      const creditsOverride = num('Credits Override', 60, 'From 0 to 60');
+      const units: ImportedCurriculum['units'] = [];
+      const unitItems = items(r.Units);
+      if (unitItems.length > 50) err('Units', 'At most 50 units');
+      for (const u of unitItems.slice(0, 50)) {
+        const p = parseUnit(u);
+        if (typeof p === 'string') err('Units', p);
+        else units.push(p);
+      }
+      let addUnits = units.length > 0;
+      if (addUnits && subject?.hasUnits) {
+        warnings.push({ row, column: 'Units', message: `${subject.code} already has a syllabus; these units are not added` });
+        addUnits = false;
+      } else if (addUnits && withUnits.has(key)) {
+        warnings.push({ row, column: 'Units', message: `Units for ${code} are taken from row ${withUnits.get(key)}; these are not added` });
+        addUnits = false;
+      }
+      const cos: ImportedCurriculum['outcomes'] = [];
+      for (const o of items(r['Course Outcomes'])) {
+        const p = parseOutcome(o);
+        if (typeof p === 'string') {
+          err('Course Outcomes', p);
+          continue;
+        }
+        if (!OUTCOME_CODE.test(p.code)) err('Course Outcomes', `${p.code}: up to 16 letters, digits, _ . or -`);
+        const k = `${key}|${p.code.toUpperCase()}`;
+        if ((subject && c.outcomes.has(`${subject.id}|${p.code.toUpperCase()}`)) || outcomes.has(k)) {
+          err('Course Outcomes', `${p.code} is already an outcome of ${code} in this version${outcomes.has(k) ? ` (row ${outcomes.get(k)})` : ''}`);
+          continue;
+        }
+        outcomes.set(k, row);
+        cos.push(p);
+      }
+      if (errors.length > before) continue;
+      const placeKey = `${periodNo}|${key}`;
+      if ((subject && c.placed.has(`${periodNo}|${subject.id}`)) || placed.has(placeKey)) {
+        err('Subject Code', `${code} is already in period ${periodNo}${placed.has(placeKey) ? ` (row ${placed.get(placeKey)})` : ''}`);
+        continue;
+      }
+      placed.set(placeKey, row);
+      if (newSubject) created.set(key, row);
+      if (addUnits) withUnits.set(key, row);
+      payload.push({
+        periodNo: periodNo!,
+        subjectCode: subject?.code ?? code,
+        ...(newSubject ? { newSubject } : {}),
+        isElective: !!isElective,
+        electiveGroup: group || null,
+        creditsOverride,
+        units: addUnits ? units : [],
+        outcomes: cos,
+      });
+    }
+    return { payload, errors, warnings, rowsTotal: rows.length };
+  },
+
+  async write(access, ctx, payload, deps, _note, after) {
+    await deps.curriculum.importCurriculum(access, ctx.programmeVersionId, payload as ImportedCurriculum[], after);
+  },
+};
+
+export const TEMPLATES: Record<string, TemplateDef> = {
+  [MARKS.code]: MARKS,
+  [QUESTIONS.code]: QUESTIONS,
+  [STUDENTS.code]: STUDENTS,
+  [STAFF.code]: STAFF,
+  [CURRICULUM.code]: CURRICULUM,
+};

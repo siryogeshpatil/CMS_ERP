@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ConfirmAction, errorText, structureLabels, useResource, VersionBadge } from '@/components/academics';
 import { FormDialog } from '@/components/form-dialog';
+import { ImportButton } from '@/components/imports';
 import { StatusBadge } from '@/components/resource';
 import { Alert, Button, Dialog, Field, Input, PageHeader, Select } from '@/components/ui';
 import { api, get, type Page, post } from '@/lib/api';
@@ -102,6 +103,7 @@ export default function ProgrammeVersionPage() {
             >
               Outcomes
             </Link>
+            {canEdit ? <ImportButton template="SB-v1" context={{ programmeVersionId: id }} title="Import subjects and curriculum from Excel" onDone={s.reload} /> : null}
             {draft && can('acad.programme.publish') ? (
               <ConfirmAction
                 label="Publish"
