@@ -1,0 +1,1041 @@
+import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import type { AccessContext } from '../auth/access';
+import { DbService, type Tx } from '../common/db.service';
+import { forbidden, notFound, Problem } from '../common/problem';
+import { updateOf, uuid } from '../common/validation';
+
+const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
+const invalid = (detail: string) => new Problem(422, 'validation', 'Validation failed', detail);
+const conflict = (detail: string) => new Problem(409, 'conflict', 'Conflict', detail);
+
+const isoDate = z.iso.date();
+const opt = (max: number) => z.string().trim().min(1).max(max).nullable();
+const https = z.url({ protocol: /^https$/ }).max(500);
+const days = z.number().multipleOf(0.5);
+
+// ------------------------------------------------------------ inputs
+
+export const settingsPut = z.strictObject({
+  institutionId: uuid,
+  leaveYearStartMonth: z.number().int().min(1).max(12),
+  weeklyOff: z.array(z.number().int().min(1).max(7)).max(3),
+});
+
+const staffShape = {
+  employeeCode: z.string().trim().regex(/^[A-Za-z0-9/_-]{1,32}$/, 'letters, digits, /, _ or -, up to 32 characters'),
+  departmentId: uuid.nullable(),
+  category: z.enum(['teaching', 'non_teaching']),
+  employment: z.enum(['permanent', 'probation', 'contract', 'visiting', 'adhoc']),
+  designation: z.string().trim().min(2).max(100),
+  joinedOn: isoDate,
+  approvalRef: opt(100),
+  expectedWeeklyHours: z.number().min(0).max(60).multipleOf(0.5).nullable(),
+  priorExperienceMonths: z.number().int().min(0).max(600),
+};
+export const staffCreate = z.strictObject({
+  institutionId: uuid,
+  email: z.email().max(200),
+  ...staffShape,
+  departmentId: staffShape.departmentId.default(null),
+  approvalRef: staffShape.approvalRef.default(null),
+  expectedWeeklyHours: staffShape.expectedWeeklyHours.default(null),
+  priorExperienceMonths: staffShape.priorExperienceMonths.default(0),
+});
+export const staffUpdate = z.strictObject(
+  Object.fromEntries(Object.entries(staffShape).map(([k, v]) => [k, v.optional()])) as { [K in keyof typeof staffShape]: z.ZodOptional<(typeof staffShape)[K]> },
+);
+export const relievePost = z.strictObject({ relievedOn: isoDate, reason: z.string().trim().min(5).max(500) });
+export const staffQuery = z.object({
+  institutionId: uuid.optional(),
+  departmentId: uuid.optional(),
+  category: z.enum(['teaching', 'non_teaching']).optional(),
+  status: z.enum(['active', 'relieved']).optional(),
+  q: z.string().trim().min(2).max(100).optional(),
+});
+export const selfProfile = z.strictObject({
+  specialisation: opt(200).optional(),
+  bio: z.string().trim().max(2000).optional(),
+  orcid: z.string().trim().regex(/^[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$/, 'an ORCID iD such as 0000-0002-1825-0097').nullable().optional(),
+  scholarUrl: https.nullable().optional(),
+});
+
+const year = z.number().int().min(1950).max(2100);
+export const RECORDS = {
+  qualifications: {
+    table: 'hrm.qualifications',
+    label: 'Qualification',
+    schema: z.strictObject({
+      level: z.enum(['doctorate', 'mphil', 'postgraduate', 'graduate', 'diploma', 'eligibility_test', 'other']),
+      degree: z.string().trim().min(2).max(120),
+      subject: opt(120).default(null),
+      awardedBy: z.string().trim().min(2).max(200),
+      year,
+      grade: opt(40).default(null),
+    }),
+    columns: { level: 'level', degree: 'degree', subject: 'subject', awardedBy: 'awarded_by', year: 'year', grade: 'grade' },
+    order: 'year desc',
+  },
+  research: {
+    table: 'hrm.research',
+    label: 'Research entry',
+    schema: z
+      .strictObject({
+        kind: z.enum(['journal_article', 'conference_paper', 'book', 'book_chapter', 'patent', 'funded_project', 'phd_guided']),
+        title: z.string().trim().min(2).max(500),
+        venue: opt(300).default(null),
+        year,
+        identifier: opt(120).default(null),
+        indexing: z.array(z.enum(['scopus', 'web_of_science', 'ugc_care', 'peer_reviewed'])).max(4).default([]),
+        amount: z.number().min(0).max(1_000_000_000).multipleOf(0.01).nullable().default(null),
+        role: opt(80).default(null),
+        url: https.nullable().default(null),
+      })
+      .refine((v) => v.amount === null || v.kind === 'funded_project', { message: 'Only funded projects have an amount', path: ['amount'] }),
+    columns: { kind: 'kind', title: 'title', venue: 'venue', year: 'year', identifier: 'identifier', indexing: 'indexing', amount: 'amount', role: 'role', url: 'url' },
+    order: 'year desc, title',
+  },
+  development: {
+    table: 'hrm.development',
+    label: 'Programme',
+    schema: z
+      .strictObject({
+        kind: z.enum(['fdp', 'refresher', 'orientation', 'workshop', 'seminar', 'conference', 'short_term_course', 'mooc', 'other']),
+        title: z.string().trim().min(2).max(300),
+        organiser: z.string().trim().min(2).max(200),
+        mode: z.enum(['online', 'offline', 'hybrid']),
+        role: z.enum(['participant', 'resource_person', 'organiser']).default('participant'),
+        startDate: isoDate,
+        endDate: isoDate,
+      })
+      .refine((v) => v.endDate >= v.startDate, { message: 'The end date is before the start date', path: ['endDate'] }),
+    columns: { kind: 'kind', title: 'title', organiser: 'organiser', mode: 'mode', role: 'role', startDate: 'start_date', endDate: 'end_date' },
+    order: 'start_date desc',
+  },
+} as const;
+export type RecordKind = keyof typeof RECORDS;
+export const recordKind = z.enum(['qualifications', 'research', 'development']);
+
+export const leaveTypeFields = z.strictObject({
+  institutionId: uuid,
+  code: z.string().trim().regex(/^[A-Za-z0-9_-]{1,16}$/, 'letters, digits, _ or -, up to 16 characters'),
+  name: z.string().trim().min(2).max(80),
+  annualQuota: days.min(0).max(365).nullable(),
+  halfDayAllowed: z.boolean().default(true),
+  maxDaysAtOnce: days.min(0.5).max(365).nullable().default(null),
+  minNoticeDays: z.number().int().min(0).max(90).default(0),
+  forCategory: z.enum(['teaching', 'non_teaching']).nullable().default(null),
+});
+export const leaveTypeUpdate = z.strictObject({
+  name: z.string().trim().min(2).max(80).optional(),
+  annualQuota: days.min(0).max(365).nullable().optional(),
+  halfDayAllowed: z.boolean().optional(),
+  maxDaysAtOnce: days.min(0.5).max(365).nullable().optional(),
+  minNoticeDays: z.number().int().min(0).max(90).optional(),
+  forCategory: z.enum(['teaching', 'non_teaching']).nullable().optional(),
+  active: z.boolean().optional(),
+});
+export const adjustmentPost = z.strictObject({
+  staffId: uuid,
+  leaveTypeId: uuid,
+  leaveYear: z.number().int().min(2000).max(2100),
+  days: days.min(-365).max(365).refine((v) => v !== 0, 'not zero'),
+  reason: z.string().trim().min(5).max(500),
+});
+export const leaveApply = z.strictObject({
+  leaveTypeId: uuid,
+  fromDate: isoDate,
+  toDate: isoDate,
+  half: z.enum(['first_half', 'second_half']).nullable().default(null),
+  reason: z.string().trim().min(2).max(500),
+});
+export const leaveOnBehalf = leaveApply.extend({ staffId: uuid });
+export const leaveQuery = z.object({
+  institutionId: uuid.optional(),
+  departmentId: uuid.optional(),
+  staffId: uuid.optional(),
+  status: z.enum(['pending', 'approved', 'rejected', 'withdrawn', 'cancelled']).optional(),
+});
+export const decision = z.strictObject({ approve: z.boolean(), note: z.string().trim().max(500).default('') });
+export const reasonPost = z.strictObject({ reason: z.string().trim().min(5).max(500) });
+
+const criterion = z.strictObject({
+  key: z.string().regex(/^[a-z0-9_]{1,40}$/, 'lower-case letters, digits or _'),
+  label: z.string().trim().min(2).max(200),
+  max: z.number().int().min(1).max(1000),
+});
+const cycleShape = {
+  title: z.string().trim().min(2).max(120),
+  periodFrom: isoDate,
+  periodTo: isoDate,
+  criteria: z.array(criterion).min(1).max(20),
+  forCategory: z.enum(['teaching', 'non_teaching']).nullable(),
+  selfDue: isoDate.nullable(),
+};
+export const cycleCreate = z.strictObject({
+  institutionId: uuid,
+  ...cycleShape,
+  forCategory: cycleShape.forCategory.default(null),
+  selfDue: cycleShape.selfDue.default(null),
+});
+export const cycleUpdate = z.strictObject(
+  Object.fromEntries(Object.entries(cycleShape).map(([k, v]) => [k, v.optional()])) as { [K in keyof typeof cycleShape]: z.ZodOptional<(typeof cycleShape)[K]> },
+);
+const scores = z.record(z.string(), z.number());
+export const selfAppraisal = z.strictObject({ scores, note: z.string().trim().max(5000).default(''), submit: z.boolean() });
+export const review = z.strictObject({ scores, note: z.string().trim().min(5).max(5000) });
+export const acknowledge = z.strictObject({ comment: z.string().trim().max(2000).default('') });
+
+export const yearQuery = z.object({ leaveYear: z.coerce.number().int().min(2000).max(2100).optional() });
+export const workloadQuery = z.object({ institutionId: uuid, from: isoDate, to: isoDate, departmentId: uuid.optional() });
+export const reportQuery = z.object({ institutionId: uuid, fromYear: z.coerce.number().int().min(1950).max(2100).optional(), toYear: z.coerce.number().int().min(1950).max(2100).optional() });
+
+// ------------------------------------------------------------ queries
+
+type Row = Record<string, unknown>;
+type Target = { groupId: string; institutionId: string; departmentId?: string | null };
+const target = (r: Row): Target => ({ groupId: r.groupId as string, institutionId: r.institutionId as string, departmentId: (r.departmentId as string | null) ?? null });
+
+const STAFF = `
+  select s.id, s.version, s.group_id as "groupId", s.institution_id as "institutionId", i.name as "institutionName", s.user_id as "userId",
+         u.display_name as name, u.email::text as email, s.employee_code::text as "employeeCode", s.department_id as "departmentId",
+         d.name as "departmentName", s.category, s.employment, s.designation, s.joined_on::text as "joinedOn", s.approval_ref as "approvalRef",
+         s.expected_weekly_hours::float8 as "expectedWeeklyHours", s.prior_experience_months as "priorExperienceMonths",
+         s.specialisation, s.bio, s.orcid, s.scholar_url as "scholarUrl", s.status, s.relieved_on::text as "relievedOn", s.relieve_reason as "relieveReason"
+    from hrm.staff s join iam.users u on u.id = s.user_id join org.institutions i on i.id = s.institution_id
+    left join org.departments d on d.id = s.department_id`;
+const LEAVE = `
+  select r.id, r.version, r.group_id as "groupId", r.institution_id as "institutionId", r.staff_id as "staffId", s.department_id as "departmentId",
+         s.user_id as "userId", u.display_name as "staffName", s.employee_code::text as "employeeCode", d.name as "departmentName",
+         r.leave_type_id as "leaveTypeId", t.code::text as "typeCode", t.name as "typeName", r.leave_year as "leaveYear",
+         r.from_date::text as "fromDate", r.to_date::text as "toDate", r.half, r.days::float8 as days, r.reason, r.status,
+         dc.display_name as "decidedBy", r.decided_at as "decidedAt", r.decision_note as "decisionNote", r.cancelled_at as "cancelledAt",
+         r.cancel_reason as "cancelReason", r.created_at as "appliedAt"
+    from hrm.leave_requests r join hrm.staff s on s.id = r.staff_id join iam.users u on u.id = s.user_id
+    join hrm.leave_types t on t.id = r.leave_type_id left join org.departments d on d.id = s.department_id
+    left join iam.users dc on dc.id = r.decided_by`;
+const LEAVE_TYPE = `
+  select t.id, t.version, t.group_id as "groupId", t.institution_id as "institutionId", t.code::text as code, t.name,
+         t.annual_quota::float8 as "annualQuota", t.half_day_allowed as "halfDayAllowed", t.max_days_at_once::float8 as "maxDaysAtOnce",
+         t.min_notice_days as "minNoticeDays", t.for_category as "forCategory", t.active
+    from hrm.leave_types t`;
+const CYCLE = `
+  select c.id, c.version, c.group_id as "groupId", c.institution_id as "institutionId", c.title, c.period_from::text as "periodFrom",
+         c.period_to::text as "periodTo", c.criteria, c.for_category as "forCategory", c.self_due::text as "selfDue", c.status
+    from hrm.appraisal_cycles c`;
+const APPRAISAL = `
+  select a.id, a.version, a.group_id as "groupId", a.institution_id as "institutionId", a.cycle_id as "cycleId", a.staff_id as "staffId",
+         s.department_id as "departmentId", s.user_id as "userId", u.display_name as "staffName", s.employee_code::text as "employeeCode",
+         s.designation, d.name as "departmentName", a.status, a.self_scores as "selfScores", a.self_note as "selfNote", a.submitted_at as "submittedAt",
+         a.review_scores as "reviewScores", a.review_note as "reviewNote", rv.display_name as "reviewedBy", a.reviewed_at as "reviewedAt",
+         a.staff_comment as "staffComment", a.acknowledged_at as "acknowledgedAt"
+    from hrm.appraisals a join hrm.staff s on s.id = a.staff_id join iam.users u on u.id = s.user_id
+    left join org.departments d on d.id = s.department_id left join iam.users rv on rv.id = a.reviewed_by`;
+
+const recordSql = (k: RecordKind) => {
+  const cols = Object.entries(RECORDS[k].columns)
+    .map(([js, col]) => (col === 'amount' ? `x.amount::float8 as amount` : /date$/.test(col) ? `x.${col}::text as "${js}"` : `x.${col} as "${js}"`))
+    .join(', ');
+  const extra = k === 'development' ? ', x.days' : '';
+  return `select x.id, x.version, x.staff_id as "staffId", ${cols}${extra}, x.verified_at as "verifiedAt", vb.display_name as "verifiedBy"
+            from ${RECORDS[k].table} x left join iam.users vb on vb.id = x.verified_by`;
+};
+
+/** HRM-01: staff profiles, qualifications, research, development programmes, leave, workload and appraisal. */
+@Injectable()
+export class HrService {
+  constructor(private readonly db: DbService) {}
+
+  // ------------------------------------------------------------ settings
+
+  getSettings(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      const groupId = await this.groupOf(tx, institutionId);
+      if (!['hrm.staff.view', 'hrm.staff.manage', 'hrm.leave.approve'].some((p) => access.hasInInstitution(p, groupId, institutionId))) throw notFound('Institution');
+      return this.settingsOf(tx, institutionId);
+    });
+  }
+
+  putSettings(access: AccessContext, version: number | null, input: z.infer<typeof settingsPut>) {
+    return this.db.tx(access, async (tx) => {
+      const groupId = await this.groupOf(tx, input.institutionId);
+      access.assert('hrm.staff.manage', { groupId, institutionId: input.institutionId });
+      const off = [...new Set(input.weeklyOff)].sort();
+      const s = (await tx.query('select version from hrm.settings where institution_id = $1', [input.institutionId])).rows[0];
+      if (!s) {
+        await tx.query(
+          'insert into hrm.settings (institution_id, group_id, leave_year_start_month, weekly_off, created_by, updated_by) values ($1, $2, $3, $4, $5, $5)',
+          [input.institutionId, groupId, input.leaveYearStartMonth, off, access.user.id],
+        );
+      } else {
+        if (version === null) throw new Problem(428, 'precondition-required', 'If-Match required', 'Send the version you are changing');
+        const r = await tx.query('update hrm.settings set leave_year_start_month = $2, weekly_off = $3, updated_by = $4 where institution_id = $1 and version = $5', [
+          input.institutionId, input.leaveYearStartMonth, off, access.user.id, version,
+        ]);
+        if (!r.rowCount) throw precondition();
+      }
+      return this.settingsOf(tx, input.institutionId);
+    });
+  }
+
+  // ------------------------------------------------------------ staff
+
+  listStaff(access: AccessContext, q: z.infer<typeof staffQuery>) {
+    return this.db.tx(access, async (tx) => {
+      const { rows } = await tx.query(
+        `${STAFF} where ($1::uuid is null or s.institution_id = $1) and ($2::uuid is null or s.department_id = $2)
+           and ($3::hrm.staff_category is null or s.category = $3) and ($4::hrm.staff_status is null or s.status = $4)
+           and ($5::text is null or u.display_name ilike '%' || $5 || '%' or s.employee_code ilike $5 || '%' or u.email ilike $5 || '%')
+         order by s.status, u.display_name limit 1000`,
+        [q.institutionId ?? null, q.departmentId ?? null, q.category ?? null, q.status ?? null, q.q ?? null],
+      );
+      return { data: rows.filter((r) => this.canViewStaff(access, r)) };
+    });
+  }
+
+  createStaff(access: AccessContext, input: z.infer<typeof staffCreate>) {
+    return this.db.tx(access, async (tx) => {
+      const groupId = await this.groupOf(tx, input.institutionId);
+      access.assert('hrm.staff.manage', { groupId, institutionId: input.institutionId });
+      const u = (await tx.query(`select id, status from iam.users where email = $1`, [input.email])).rows[0];
+      if (!u) throw invalid(`No user account with the email ${input.email}. Invite them under Users first.`);
+      if (await this.isStudentOnly(tx, u.id, input.institutionId)) throw invalid('This account belongs to a student');
+      const { rows } = await tx.query(
+        `insert into hrm.staff (group_id, institution_id, user_id, employee_code, department_id, category, employment, designation, joined_on, approval_ref,
+                                expected_weekly_hours, prior_experience_months, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13) returning id`,
+        [
+          groupId, input.institutionId, u.id, input.employeeCode, input.departmentId, input.category, input.employment, input.designation, input.joinedOn,
+          input.approvalRef, input.expectedWeeklyHours, input.priorExperienceMonths, access.user.id,
+        ],
+      ).catch((e) => {
+        if ((e as { code?: string }).code === '23505') {
+          throw conflict(String((e as { constraint?: string }).constraint ?? '').includes('employee_code') ? 'Another staff member has this employee code' : 'This user already has a staff profile here');
+        }
+        throw e;
+      });
+      return this.staffDetail(tx, access, rows[0].id);
+    });
+  }
+
+  getStaff(access: AccessContext, id: string, leaveYear?: number) {
+    return this.db.tx(access, (tx) => this.staffDetail(tx, access, id, leaveYear));
+  }
+
+  updateStaff(access: AccessContext, id: string, version: number, input: z.infer<typeof staffUpdate>) {
+    return this.db.tx(access, async (tx) => {
+      const s = await this.staff(tx, access, id);
+      access.assert('hrm.staff.manage', target(s));
+      const map: Record<string, string> = {
+        employeeCode: 'employee_code', departmentId: 'department_id', category: 'category', employment: 'employment', designation: 'designation',
+        joinedOn: 'joined_on', approvalRef: 'approval_ref', expectedWeeklyHours: 'expected_weekly_hours', priorExperienceMonths: 'prior_experience_months',
+      };
+      await this.patch(tx, 'hrm.staff', id, version, map, input, access.user.id).catch((e) => {
+        if ((e as { code?: string }).code === '23505') throw conflict('Another staff member has this employee code');
+        throw e;
+      });
+      return this.staffDetail(tx, access, id);
+    });
+  }
+
+  relieve(access: AccessContext, id: string, version: number, input: z.infer<typeof relievePost>) {
+    return this.db.tx(access, async (tx) => {
+      const s = await this.staff(tx, access, id);
+      access.assert('hrm.staff.manage', target(s));
+      if (s.status === 'relieved') throw conflict('This staff member has already been relieved');
+      if (input.relievedOn < (s.joinedOn as string)) throw invalid('The relieving date is before the joining date');
+      const r = await tx.query(
+        `update hrm.staff set status = 'relieved', relieved_on = $3, relieve_reason = $4, updated_by = $5 where id = $1 and version = $2`,
+        [id, version, input.relievedOn, input.reason, access.user.id],
+      );
+      if (!r.rowCount) throw precondition();
+      // Approved leave after the relieving date is cancelled.
+      await tx.query(`select hrm.cancel_leave(id, version, 'Relieved on ' || $2) from hrm.leave_requests where staff_id = $1 and status = 'approved' and from_date > $3::date`, [
+        id, input.relievedOn, input.relievedOn,
+      ]);
+      return this.staffDetail(tx, access, id);
+    });
+  }
+
+  // ------------------------------------------------------------ records (qualifications, research, development)
+
+  addRecord(access: AccessContext, staffId: string, kind: RecordKind, body: unknown, self: boolean) {
+    const input = this.parseRecord(kind, body, false);
+    return this.db.tx(access, async (tx) => {
+      const s = self ? await this.ownStaff(tx, access, staffId) : await this.staff(tx, access, staffId);
+      if (!self) access.assert('hrm.staff.manage', target(s));
+      const cols = Object.keys(input).map((k) => (RECORDS[kind].columns as Record<string, string>)[k]);
+      const vals = Object.values(input);
+      const { rows } = await tx.query(
+        `insert into ${RECORDS[kind].table} (group_id, institution_id, staff_id, ${cols.join(', ')}, verified_at, verified_by, created_by, updated_by)
+         values ($1, $2, $3, ${cols.map((_, i) => `$${i + 4}`).join(', ')}, ${self ? 'null, null' : `now(), $${cols.length + 4}`}, $${cols.length + 4}, $${cols.length + 4})
+         returning id`,
+        [s.groupId, s.institutionId, staffId, ...vals, access.user.id],
+      );
+      return this.record(tx, kind, rows[0].id);
+    });
+  }
+
+  updateRecord(access: AccessContext, kind: RecordKind, id: string, version: number, body: unknown, self: boolean) {
+    const input = this.parseRecord(kind, body, true);
+    return this.db.tx(access, async (tx) => {
+      const rec = await this.recordOwner(tx, access, kind, id, self);
+      const merged = { ...rec, ...input } as Row;
+      // Re-check the whole record, so a partial change cannot break a rule across fields.
+      this.parseRecord(kind, Object.fromEntries(Object.keys(RECORDS[kind].columns).map((k) => [k, merged[k]])), false);
+      await this.patch(tx, RECORDS[kind].table, id, version, RECORDS[kind].columns as Record<string, string>, input, access.user.id);
+      return this.record(tx, kind, id);
+    });
+  }
+
+  removeRecord(access: AccessContext, kind: RecordKind, id: string, version: number, self: boolean) {
+    return this.db.tx(access, async (tx) => {
+      const rec = await this.recordOwner(tx, access, kind, id, self);
+      if (self && rec.verifiedAt) throw conflict('A verified entry can only be removed by HR');
+      const r = await tx.query(`delete from ${RECORDS[kind].table} where id = $1 and version = $2`, [id, version]);
+      if (!r.rowCount) throw precondition();
+    });
+  }
+
+  verifyRecord(access: AccessContext, kind: RecordKind, id: string, version: number, verified: boolean) {
+    return this.db.tx(access, async (tx) => {
+      await this.recordOwner(tx, access, kind, id, false);
+      const r = await tx.query(
+        `update ${RECORDS[kind].table} set verified_at = case when $3 then now() end, verified_by = case when $3 then $4::uuid end, updated_by = $4
+          where id = $1 and version = $2`,
+        [id, version, verified, access.user.id],
+      );
+      if (!r.rowCount) throw precondition();
+      return this.record(tx, kind, id);
+    });
+  }
+
+  // ------------------------------------------------------------ leave types and balances
+
+  listLeaveTypes(access: AccessContext, institutionId?: string) {
+    return this.db.tx(access, async (tx) => {
+      const { rows } = await tx.query(`${LEAVE_TYPE} where ($1::uuid is null or t.institution_id = $1) order by t.active desc, t.code`, [institutionId ?? null]);
+      return { data: rows.filter((r) => this.anyHr(access, r)) };
+    });
+  }
+
+  createLeaveType(access: AccessContext, input: z.infer<typeof leaveTypeFields>) {
+    return this.db.tx(access, async (tx) => {
+      const groupId = await this.groupOf(tx, input.institutionId);
+      access.assert('hrm.staff.manage', { groupId, institutionId: input.institutionId });
+      const { rows } = await tx.query(
+        `insert into hrm.leave_types (group_id, institution_id, code, name, annual_quota, half_day_allowed, max_days_at_once, min_notice_days, for_category, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) returning id`,
+        [groupId, input.institutionId, input.code, input.name, input.annualQuota, input.halfDayAllowed, input.maxDaysAtOnce, input.minNoticeDays, input.forCategory, access.user.id],
+      ).catch((e) => {
+        if ((e as { code?: string }).code === '23505') throw conflict(`There is already a leave type ${input.code}`);
+        throw e;
+      });
+      return (await tx.query(`${LEAVE_TYPE} where t.id = $1`, [rows[0].id])).rows[0];
+    });
+  }
+
+  updateLeaveType(access: AccessContext, id: string, version: number, input: z.infer<typeof leaveTypeUpdate>) {
+    return this.db.tx(access, async (tx) => {
+      const t = (await tx.query(`${LEAVE_TYPE} where t.id = $1`, [id])).rows[0];
+      if (!t || !this.anyHr(access, t)) throw notFound('Leave type');
+      access.assert('hrm.staff.manage', target(t));
+      const map = {
+        name: 'name', annualQuota: 'annual_quota', halfDayAllowed: 'half_day_allowed', maxDaysAtOnce: 'max_days_at_once', minNoticeDays: 'min_notice_days',
+        forCategory: 'for_category', active: 'active',
+      };
+      await this.patch(tx, 'hrm.leave_types', id, version, map, input, access.user.id);
+      return (await tx.query(`${LEAVE_TYPE} where t.id = $1`, [id])).rows[0];
+    });
+  }
+
+  addAdjustment(access: AccessContext, input: z.infer<typeof adjustmentPost>) {
+    return this.db.tx(access, async (tx) => {
+      const s = await this.staff(tx, access, input.staffId);
+      access.assert('hrm.staff.manage', target(s));
+      await tx.query(
+        'insert into hrm.leave_adjustments (group_id, institution_id, staff_id, leave_type_id, leave_year, days, reason) values ($1, $2, $3, $4, $5, $6, $7)',
+        [s.groupId, s.institutionId, s.id, input.leaveTypeId, input.leaveYear, input.days, input.reason],
+      );
+      return { balances: await this.balances(tx, s, input.leaveYear) };
+    }).catch((e) => this.mapRun(e, 'Leave type'));
+  }
+
+  // ------------------------------------------------------------ leave requests
+
+  listLeave(access: AccessContext, q: z.infer<typeof leaveQuery>) {
+    return this.db.tx(access, async (tx) => {
+      const { rows } = await tx.query(
+        `${LEAVE} where ($1::uuid is null or r.institution_id = $1) and ($2::uuid is null or s.department_id = $2) and ($3::uuid is null or r.staff_id = $3)
+           and ($4::hrm.leave_status is null or r.status = $4)
+         order by case when r.status = 'pending' then 0 else 1 end, r.from_date desc limit 500`,
+        [q.institutionId ?? null, q.departmentId ?? null, q.staffId ?? null, q.status ?? null],
+      );
+      const data = rows.filter((r) => this.canSeeLeave(access, r));
+      for (const r of data) {
+        r.canDecide = r.userId !== access.user.id && access.has('hrm.leave.approve', target(r));
+        if (r.status === 'pending') {
+          r.available = (await tx.query('select available::float8 as a from hrm.balance($1, $2, $3)', [r.staffId, r.leaveTypeId, r.leaveYear])).rows[0]?.a ?? null;
+        }
+        delete r.userId;
+      }
+      return { data };
+    });
+  }
+
+  applyOnBehalf(access: AccessContext, input: z.infer<typeof leaveOnBehalf>) {
+    return this.run(access, 'Staff member', async (tx) => {
+      const s = await this.staff(tx, access, input.staffId);
+      access.assert('hrm.staff.manage', target(s));
+      const id = (
+        await tx.query('select hrm.request_leave($1, $2, $3, $4, $5, $6, false) as id', [s.id, input.leaveTypeId, input.fromDate, input.toDate, input.half, input.reason])
+      ).rows[0].id;
+      return this.leave(tx, id);
+    });
+  }
+
+  decideLeave(access: AccessContext, id: string, version: number, input: z.infer<typeof decision>) {
+    return this.run(access, 'Leave request', async (tx) => {
+      const r = await this.leave(tx, id);
+      if (!this.canSeeLeave(access, r)) throw notFound('Leave request');
+      access.assert('hrm.leave.approve', target(r));
+      const ok = (await tx.query('select hrm.decide_leave($1, $2, $3, $4) as ok', [id, version, input.approve, input.note])).rows[0].ok;
+      if (!ok) throw precondition();
+      return this.leave(tx, id);
+    });
+  }
+
+  cancelLeave(access: AccessContext, id: string, version: number, reason: string) {
+    return this.run(access, 'Leave request', async (tx) => {
+      const r = await this.leave(tx, id);
+      if (!this.canSeeLeave(access, r)) throw notFound('Leave request');
+      if (!access.has('hrm.leave.approve', target(r)) && !access.has('hrm.staff.manage', target(r))) throw forbidden('Missing permission hrm.leave.approve');
+      const ok = (await tx.query('select hrm.cancel_leave($1, $2, $3) as ok', [id, version, reason])).rows[0].ok;
+      if (!ok) throw precondition();
+      return this.leave(tx, id);
+    });
+  }
+
+  // ------------------------------------------------------------ workload
+
+  workload(access: AccessContext, q: z.infer<typeof workloadQuery>) {
+    if (q.to < q.from) throw invalid('The end date is before the start date');
+    return this.db.tx(access, async (tx) => {
+      const groupId = await this.groupOf(tx, q.institutionId);
+      if (!access.hasInInstitution('hrm.report.view', groupId, q.institutionId)) throw forbidden('Missing permission hrm.report.view');
+      const weeks = (Date.parse(q.to) - Date.parse(q.from)) / 86400000 / 7 + 1 / 7;
+      const { rows } = await tx.query(
+        `with st as (
+           select s.id, s.group_id, s.institution_id, s.department_id, s.user_id, s.employee_code::text as code, u.display_name as name, d.name as dept,
+                  s.designation, s.expected_weekly_hours
+             from hrm.staff s join iam.users u on u.id = s.user_id left join org.departments d on d.id = s.department_id
+            where s.institution_id = $1 and s.category = 'teaching' and s.status = 'active' and ($4::uuid is null or s.department_id = $4))
+         select st.id as "staffId", st.group_id as "groupId", st.institution_id as "institutionId", st.department_id as "departmentId", st.code as "employeeCode",
+                st.name, st.dept as "departmentName", st.designation, st.expected_weekly_hours::float8 as "expectedWeeklyHours",
+                coalesce((select sum(extract(epoch from sl.end_time - sl.start_time)) / 3600 from tt.slots sl
+                            join tt.teaching_assignments a on a.id = sl.assignment_id and a.status = 'active'
+                            join acad.academic_terms t on t.id = a.term_id
+                           where a.faculty_user_id = st.user_id and a.institution_id = $1 and t.start_date <= $3 and t.end_date >= $2), 0)::float8 as "timetableHours",
+                (select count(*) from tt.lectures l where l.faculty_user_id = st.user_id and l.institution_id = $1 and l.lecture_date between $2 and $3
+                    and l.status = 'completed')::int as "lecturesTaken",
+                coalesce((select sum(extract(epoch from l.end_time - l.start_time)) / 3600 from tt.lectures l where l.faculty_user_id = st.user_id
+                            and l.institution_id = $1 and l.lecture_date between $2 and $3 and l.status = 'completed'), 0)::float8 as "hoursTaught",
+                (select count(*) from tt.lectures l where l.faculty_user_id = st.user_id and l.scheduled_faculty_user_id <> st.user_id and l.institution_id = $1
+                    and l.lecture_date between $2 and $3 and l.status = 'completed')::int as substitutions,
+                (select count(*) from tt.lectures l where l.scheduled_faculty_user_id = st.user_id and l.institution_id = $1 and l.lecture_date between $2 and $3
+                    and l.status = 'cancelled')::int as cancelled,
+                (select count(*) from tt.lectures l where l.faculty_user_id = st.user_id and l.institution_id = $1 and l.lecture_date between $2 and least($3, current_date)
+                    and l.status = 'scheduled')::int as "notMarked",
+                coalesce((select sum(hrm.leave_days($1, greatest(r.from_date, $2), least(r.to_date, $3), r.half)) from hrm.leave_requests r
+                           where r.staff_id = st.id and r.status = 'approved' and r.from_date <= $3 and r.to_date >= $2), 0)::float8 as "leaveDays"
+           from st order by st.dept nulls last, st.name`,
+        [q.institutionId, q.from, q.to, q.departmentId ?? null],
+      );
+      const data = rows
+        .filter((r) => access.has('hrm.report.view', target(r)))
+        .map((r) => {
+          const perWeek = Math.round((r.hoursTaught / weeks) * 10) / 10;
+          const flag = r.expectedWeeklyHours === null ? null : r.timetableHours < r.expectedWeeklyHours ? 'under' : r.timetableHours > r.expectedWeeklyHours ? 'over' : 'ok';
+          return { ...r, hoursTaughtPerWeek: perWeek, flag };
+        });
+      return { ...q, weeks: Math.round(weeks * 10) / 10, data };
+    });
+  }
+
+  // ------------------------------------------------------------ appraisal cycles
+
+  listCycles(access: AccessContext, institutionId?: string) {
+    return this.db.tx(access, async (tx) => {
+      const { rows } = await tx.query(
+        `${CYCLE.replace('from hrm.appraisal_cycles c', `, (select count(*) from hrm.appraisals a where a.cycle_id = c.id and a.status <> 'draft')::int as submitted,
+                (select count(*) from hrm.appraisals a where a.cycle_id = c.id and a.status in ('reviewed', 'acknowledged'))::int as reviewed
+           from hrm.appraisal_cycles c`)} where ($1::uuid is null or c.institution_id = $1) order by c.period_to desc, c.title`,
+        [institutionId ?? null],
+      );
+      return { data: rows.filter((r) => this.canSeeCycles(access, r)) };
+    });
+  }
+
+  createCycle(access: AccessContext, input: z.infer<typeof cycleCreate>) {
+    this.checkCycle(input);
+    return this.run(access, 'Institution', async (tx) => {
+      const groupId = await this.groupOf(tx, input.institutionId);
+      access.assert('hrm.staff.manage', { groupId, institutionId: input.institutionId });
+      const { rows } = await tx.query(
+        `insert into hrm.appraisal_cycles (group_id, institution_id, title, period_from, period_to, criteria, for_category, self_due, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) returning id`,
+        [groupId, input.institutionId, input.title, input.periodFrom, input.periodTo, JSON.stringify(input.criteria), input.forCategory, input.selfDue, access.user.id],
+      );
+      return this.cycleDetail(tx, access, rows[0].id);
+    });
+  }
+
+  getCycle(access: AccessContext, id: string) {
+    return this.db.tx(access, (tx) => this.cycleDetail(tx, access, id));
+  }
+
+  updateCycle(access: AccessContext, id: string, version: number, input: z.infer<typeof cycleUpdate>) {
+    return this.run(access, 'Appraisal cycle', async (tx) => {
+      const c = await this.cycle(tx, access, id);
+      access.assert('hrm.staff.manage', target(c));
+      this.checkCycle({ ...c, ...input } as z.infer<typeof cycleCreate>);
+      const map = { title: 'title', periodFrom: 'period_from', periodTo: 'period_to', criteria: 'criteria', forCategory: 'for_category', selfDue: 'self_due' };
+      const body = input.criteria ? { ...input, criteria: JSON.stringify(input.criteria) } : input;
+      await this.patch(tx, 'hrm.appraisal_cycles', id, version, map, body, access.user.id);
+      return this.cycleDetail(tx, access, id);
+    });
+  }
+
+  removeCycle(access: AccessContext, id: string, version: number) {
+    return this.run(access, 'Appraisal cycle', async (tx) => {
+      const c = await this.cycle(tx, access, id);
+      access.assert('hrm.staff.manage', target(c));
+      const r = await tx.query('delete from hrm.appraisal_cycles where id = $1 and version = $2', [id, version]);
+      if (!r.rowCount) throw precondition();
+    });
+  }
+
+  setCycleStatus(access: AccessContext, id: string, version: number, status: 'open' | 'closed') {
+    return this.run(access, 'Appraisal cycle', async (tx) => {
+      const c = await this.cycle(tx, access, id);
+      access.assert('hrm.staff.manage', target(c));
+      const r = await tx.query('update hrm.appraisal_cycles set status = $3, updated_by = $4 where id = $1 and version = $2', [id, version, status, access.user.id]);
+      if (!r.rowCount) throw precondition();
+      return this.cycleDetail(tx, access, id);
+    });
+  }
+
+  getAppraisal(access: AccessContext, id: string) {
+    return this.db.tx(access, async (tx) => {
+      const a = await this.appraisal(tx, id);
+      if (!a || a.status === 'draft' || !this.canSeeAppraisal(access, a)) throw notFound('Appraisal');
+      return this.appraisalDetail(tx, access, a);
+    });
+  }
+
+  reviewAppraisal(access: AccessContext, id: string, version: number, input: z.infer<typeof review>) {
+    return this.run(access, 'Appraisal', async (tx) => {
+      const a = await this.appraisal(tx, id);
+      if (!a || a.status === 'draft' || !this.canSeeAppraisal(access, a)) throw notFound('Appraisal');
+      access.assert('hrm.appraisal.review', target(a));
+      const ok = (await tx.query('select hrm.review_appraisal($1, $2, $3, $4) as ok', [id, version, JSON.stringify(input.scores), input.note])).rows[0].ok;
+      if (!ok) throw precondition();
+      return this.appraisalDetail(tx, access, (await this.appraisal(tx, id))!);
+    });
+  }
+
+  // ------------------------------------------------------------ report
+
+  report(access: AccessContext, q: z.infer<typeof reportQuery>) {
+    return this.db.tx(access, async (tx) => {
+      const groupId = await this.groupOf(tx, q.institutionId);
+      if (!access.hasInInstitution('hrm.report.view', groupId, q.institutionId)) throw forbidden('Missing permission hrm.report.view');
+      const now = new Date().getFullYear();
+      const fromYear = q.fromYear ?? now - 4;
+      const toYear = q.toYear ?? now;
+      if (toYear < fromYear) throw invalid('The end year is before the start year');
+      const p = [q.institutionId];
+      const staff = (
+        await tx.query(
+          `select s.category, s.employment, count(*)::int as n from hrm.staff s where s.institution_id = $1 and s.status = 'active' group by 1, 2 order by 1, 2`,
+          p,
+        )
+      ).rows;
+      const [teaching] = (
+        await tx.query(
+          `select count(*)::int as total,
+                  count(*) filter (where exists (select 1 from hrm.qualifications x where x.staff_id = s.id and x.level = 'doctorate'))::int as doctorates,
+                  count(*) filter (where exists (select 1 from hrm.qualifications x where x.staff_id = s.id and x.level = 'eligibility_test'))::int as "eligibilityTests",
+                  count(*) filter (where s.employment = 'permanent')::int as permanent,
+                  coalesce(round(avg((current_date - s.joined_on) / 365.25 + s.prior_experience_months / 12.0), 1), 0)::float8 as "averageExperienceYears"
+             from hrm.staff s where s.institution_id = $1 and s.status = 'active' and s.category = 'teaching'`,
+          p,
+        )
+      ).rows;
+      const byDesignation = (
+        await tx.query(`select designation, count(*)::int as n from hrm.staff where institution_id = $1 and status = 'active' group by 1 order by 2 desc, 1`, p)
+      ).rows;
+      const research = (
+        await tx.query(
+          `select x.year, x.kind, count(*)::int as n, count(*) filter (where 'scopus' = any (x.indexing))::int as scopus,
+                  count(*) filter (where 'web_of_science' = any (x.indexing))::int as "webOfScience", count(*) filter (where 'ugc_care' = any (x.indexing))::int as "ugcCare",
+                  coalesce(sum(x.amount), 0)::float8 as amount
+             from hrm.research x join hrm.staff s on s.id = x.staff_id
+            where s.institution_id = $1 and x.year between $2 and $3 and x.verified_at is not null group by 1, 2 order by 1 desc, 2`,
+          [q.institutionId, fromYear, toYear],
+        )
+      ).rows;
+      const development = (
+        await tx.query(
+          `select extract(year from x.start_date)::int as year, x.kind, count(*)::int as n, count(distinct x.staff_id)::int as staff, sum(x.days)::int as days
+             from hrm.development x join hrm.staff s on s.id = x.staff_id
+            where s.institution_id = $1 and extract(year from x.start_date) between $2 and $3 and x.verified_at is not null group by 1, 2 order by 1 desc, 2`,
+          [q.institutionId, fromYear, toYear],
+        )
+      ).rows;
+      const leaveYear = (await tx.query('select hrm.leave_year($1, hrm.today($1)) as y', p)).rows[0].y;
+      const leave = (
+        await tx.query(
+          `select t.code::text as code, t.name, count(r.id)::int as requests, coalesce(sum(r.days), 0)::float8 as days
+             from hrm.leave_types t left join hrm.leave_requests r on r.leave_type_id = t.id and r.status = 'approved' and r.leave_year = $2
+            where t.institution_id = $1 group by t.id, t.code, t.name order by t.code`,
+          [q.institutionId, leaveYear],
+        )
+      ).rows;
+      return { institutionId: q.institutionId, fromYear, toYear, leaveYear, staff, teaching, byDesignation, research, development, leave };
+    });
+  }
+
+  // ------------------------------------------------------------ the staff member's own HR
+
+  mine(access: AccessContext, leaveYear?: number) {
+    return this.db.tx(access, async (tx) => {
+      const { rows } = await tx.query(`${STAFF} where s.user_id = $1 order by s.status, i.name`, [access.user.id]);
+      const data = [];
+      for (const s of rows) data.push(await this.mineOne(tx, s, leaveYear));
+      return { data };
+    });
+  }
+
+  updateOwnProfile(access: AccessContext, staffId: string, version: number, input: z.infer<typeof selfProfile>) {
+    return this.db.tx(access, async (tx) => {
+      await this.ownStaff(tx, access, staffId);
+      await this.patch(tx, 'hrm.staff', staffId, version, { specialisation: 'specialisation', bio: 'bio', orcid: 'orcid', scholarUrl: 'scholar_url' }, input, access.user.id);
+      const s = (await tx.query(`${STAFF} where s.id = $1`, [staffId])).rows[0];
+      return this.mineOne(tx, s);
+    });
+  }
+
+  applyLeave(access: AccessContext, staffId: string, input: z.infer<typeof leaveApply>) {
+    return this.run(access, 'Staff member', async (tx) => {
+      const id = (
+        await tx.query('select hrm.request_leave($1, $2, $3, $4, $5, $6, true) as id', [staffId, input.leaveTypeId, input.fromDate, input.toDate, input.half, input.reason])
+      ).rows[0].id;
+      return this.leave(tx, id);
+    });
+  }
+
+  withdrawLeave(access: AccessContext, id: string) {
+    return this.run(access, 'Leave request', async (tx) => {
+      await tx.query('select hrm.withdraw_leave($1)', [id]);
+      return this.leave(tx, id);
+    });
+  }
+
+  saveOwnAppraisal(access: AccessContext, staffId: string, cycleId: string, input: z.infer<typeof selfAppraisal>) {
+    return this.run(access, 'Appraisal', async (tx) => {
+      const id = (await tx.query('select hrm.save_appraisal($1, $2, $3, $4, $5) as id', [cycleId, staffId, JSON.stringify(input.scores), input.note, input.submit])).rows[0].id;
+      return this.appraisal(tx, id);
+    });
+  }
+
+  acknowledgeAppraisal(access: AccessContext, id: string, comment: string) {
+    return this.run(access, 'Appraisal', async (tx) => {
+      await tx.query('select hrm.acknowledge_appraisal($1, $2)', [id, comment]);
+      return this.appraisal(tx, id);
+    });
+  }
+
+  // ------------------------------------------------------------ helpers
+
+  private canViewStaff(access: AccessContext, r: Row) {
+    const t = target(r);
+    return access.has('hrm.staff.view', t) || access.has('hrm.staff.manage', t);
+  }
+
+  private canSeeLeave(access: AccessContext, r: Row) {
+    const t = target(r);
+    return access.has('hrm.leave.approve', t) || access.has('hrm.staff.view', t) || access.has('hrm.staff.manage', t);
+  }
+
+  private canSeeAppraisal(access: AccessContext, r: Row) {
+    const t = target(r);
+    return access.has('hrm.appraisal.review', t) || access.has('hrm.staff.manage', t);
+  }
+
+  private canSeeCycles(access: AccessContext, r: Row) {
+    const g = r.groupId as string;
+    const i = r.institutionId as string;
+    return ['hrm.staff.manage', 'hrm.appraisal.review', 'hrm.staff.view'].some((p) => access.hasInInstitution(p, g, i));
+  }
+
+  /** Anyone who works with HR records at the institution, including department heads. */
+  private anyHr(access: AccessContext, r: Row) {
+    const g = r.groupId as string;
+    const i = r.institutionId as string;
+    return ['hrm.staff.view', 'hrm.staff.manage', 'hrm.leave.approve', 'hrm.report.view'].some((p) => access.hasInInstitution(p, g, i));
+  }
+
+  private async staff(tx: Tx, access: AccessContext, id: string) {
+    const r = (await tx.query(`${STAFF} where s.id = $1`, [id])).rows[0];
+    if (!r || !this.canViewStaff(access, r)) throw notFound('Staff member');
+    return r as Row & { id: string; version: number; groupId: string; institutionId: string };
+  }
+
+  private async ownStaff(tx: Tx, access: AccessContext, id: string) {
+    const r = (await tx.query(`${STAFF} where s.id = $1 and s.user_id = $2`, [id, access.user.id])).rows[0];
+    if (!r) throw notFound('Staff member');
+    if (r.status !== 'active') throw conflict('Your profile here is closed');
+    return r as Row & { id: string; version: number; groupId: string; institutionId: string };
+  }
+
+  private async staffDetail(tx: Tx, access: AccessContext, id: string, year?: number) {
+    const s = await this.staff(tx, access, id);
+    const leaveYear = year ?? (await tx.query('select hrm.leave_year($1, hrm.today($1)) as y', [s.institutionId])).rows[0].y;
+    return {
+      ...s,
+      ...(await this.records(tx, id)),
+      leaveYear,
+      balances: await this.balances(tx, s, leaveYear),
+      adjustments: (
+        await tx.query(
+          `select a.id, t.code::text as "typeCode", a.leave_year as "leaveYear", a.days::float8 as days, a.reason, a.created_at as "createdAt", u.display_name as "createdBy"
+             from hrm.leave_adjustments a join hrm.leave_types t on t.id = a.leave_type_id left join iam.users u on u.id = a.created_by
+            where a.staff_id = $1 order by a.created_at desc limit 50`,
+          [id],
+        )
+      ).rows,
+      leave: (await tx.query(`${LEAVE} where r.staff_id = $1 order by r.from_date desc limit 50`, [id])).rows.map(({ userId: _u, ...r }) => r),
+      canManage: access.has('hrm.staff.manage', target(s)),
+    };
+  }
+
+  private async records(tx: Tx, staffId: string) {
+    const out: Record<string, Row[]> = {};
+    for (const k of Object.keys(RECORDS) as RecordKind[]) {
+      out[k] = (await tx.query(`${recordSql(k)} where x.staff_id = $1 order by ${RECORDS[k].order.replace(/(^|, )/g, '$1x.')}`, [staffId])).rows;
+    }
+    return out as { qualifications: Row[]; research: Row[]; development: Row[] };
+  }
+
+  private async record(tx: Tx, kind: RecordKind, id: string) {
+    return (await tx.query(`${recordSql(kind)} where x.id = $1`, [id])).rows[0];
+  }
+
+  /** The record with its staff member, checked: own (unverified edits allowed) or HR. */
+  private async recordOwner(tx: Tx, access: AccessContext, kind: RecordKind, id: string, self: boolean) {
+    const rec = await this.record(tx, kind, id);
+    if (!rec) throw notFound(RECORDS[kind].label);
+    if (self) await this.ownStaff(tx, access, rec.staffId);
+    else {
+      const s = await this.staff(tx, access, rec.staffId).catch(() => {
+        throw notFound(RECORDS[kind].label);
+      });
+      access.assert('hrm.staff.manage', target(s));
+    }
+    return rec as Row;
+  }
+
+  private parseRecord(kind: RecordKind, body: unknown, partial: boolean): Row {
+    const schema: z.ZodType = partial ? updateOf(RECORDS[kind].schema as unknown as z.ZodObject) : RECORDS[kind].schema;
+    const r = schema.safeParse(body);
+    if (!r.success) {
+      throw new Problem(
+        422,
+        'validation',
+        'Validation failed',
+        r.error.issues[0]?.message ?? 'One or more fields are invalid',
+        r.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      );
+    }
+    const out = r.data as Row;
+    for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+    return out;
+  }
+
+  private async balances(tx: Tx, s: Row, leaveYear: number) {
+    return (
+      await tx.query(
+        `select t.id as "leaveTypeId", t.code::text as code, t.name, t.active, t.half_day_allowed as "halfDayAllowed", t.min_notice_days as "minNoticeDays",
+                b.quota::float8 as quota, b.adjusted::float8 as adjusted, b.taken::float8 as taken, b.pending::float8 as pending, b.available::float8 as available
+           from hrm.leave_types t, lateral hrm.balance($1, t.id, $3) b
+          where t.institution_id = $2 and (t.for_category is null or t.for_category = $4::hrm.staff_category)
+            and (t.active or b.taken > 0 or b.pending > 0 or b.adjusted <> 0)
+          order by t.code`,
+        [s.id, s.institutionId, leaveYear, s.category],
+      )
+    ).rows;
+  }
+
+  private async leave(tx: Tx, id: string) {
+    const r = (await tx.query(`${LEAVE} where r.id = $1`, [id])).rows[0];
+    if (!r) throw notFound('Leave request');
+    return r as Row & { version: number };
+  }
+
+  private async cycle(tx: Tx, access: AccessContext, id: string) {
+    const c = (await tx.query(`${CYCLE} where c.id = $1`, [id])).rows[0];
+    if (!c || !this.canSeeCycles(access, c)) throw notFound('Appraisal cycle');
+    return c as Row & { version: number; criteria: { key: string; label: string; max: number }[] };
+  }
+
+  private async cycleDetail(tx: Tx, access: AccessContext, id: string) {
+    const c = await this.cycle(tx, access, id);
+    // Everyone the cycle covers, with their appraisal if they have started one.
+    const { rows } = await tx.query(
+      `select s.id as "staffId", s.group_id as "groupId", s.institution_id as "institutionId", s.department_id as "departmentId", u.display_name as "staffName",
+              s.employee_code::text as "employeeCode", s.designation, d.name as "departmentName", a.id as "appraisalId", coalesce(a.status::text, 'not_started') as status,
+              (select sum(v::numeric) from jsonb_each_text(a.self_scores) e(k, v))::float8 as "selfTotal",
+              (select sum(v::numeric) from jsonb_each_text(a.review_scores) e(k, v))::float8 as "reviewTotal"
+         from hrm.staff s join iam.users u on u.id = s.user_id left join org.departments d on d.id = s.department_id
+         left join hrm.appraisals a on a.staff_id = s.id and a.cycle_id = $1
+        where s.institution_id = $2 and ($3::hrm.staff_category is null or s.category = $3) and (s.status = 'active' or a.id is not null)
+        order by d.name nulls last, u.display_name`,
+      [id, c.institutionId, c.forCategory],
+    );
+    const staff = rows
+      .filter((r) => this.canSeeAppraisal(access, r) || access.has('hrm.staff.view', target(r)))
+      .map((r) => ({
+        ...r,
+        // A draft is the staff member's own until they submit it.
+        appraisalId: r.status === 'draft' ? null : r.appraisalId,
+        selfTotal: r.status === 'draft' ? null : r.selfTotal,
+        canReview: r.status !== 'not_started' && r.status !== 'draft' && r.status !== 'acknowledged' && access.has('hrm.appraisal.review', target(r)),
+      }));
+    const maxTotal = c.criteria.reduce((t, k) => t + k.max, 0);
+    return { ...c, maxTotal, staff, canManage: access.has('hrm.staff.manage', target(c)) };
+  }
+
+  private async appraisal(tx: Tx, id: string) {
+    return (await tx.query(`${APPRAISAL} where a.id = $1`, [id])).rows[0] as (Row & { version: number; status: string; cycleId: string; staffId: string }) | undefined;
+  }
+
+  private async appraisalDetail(tx: Tx, access: AccessContext, a: Row & { cycleId: string; staffId: string }) {
+    const c = (await tx.query(`${CYCLE} where c.id = $1`, [a.cycleId])).rows[0];
+    const { userId, ...rest } = a;
+    return {
+      ...rest,
+      cycle: c,
+      facts: await this.facts(tx, a.staffId, c.periodFrom, c.periodTo),
+      canReview: userId !== access.user.id && rest.status !== 'acknowledged' && access.has('hrm.appraisal.review', target(a)),
+    };
+  }
+
+  /** What the records say about a staff member over a period, shown beside the appraisal. */
+  private async facts(tx: Tx, staffId: string, from: string, to: string) {
+    const [f] = (
+      await tx.query(
+        `select (select count(*) from hrm.research x where x.staff_id = s.id and x.year between extract(year from $2::date) and extract(year from $3::date))::int as research,
+                (select count(*) from hrm.research x where x.staff_id = s.id and x.year between extract(year from $2::date) and extract(year from $3::date)
+                    and x.indexing && array['scopus', 'web_of_science', 'ugc_care'])::int as "indexedResearch",
+                (select count(*) from hrm.development x where x.staff_id = s.id and x.start_date between $2 and $3)::int as programmes,
+                coalesce((select sum(x.days) from hrm.development x where x.staff_id = s.id and x.start_date between $2 and $3), 0)::int as "programmeDays",
+                (select count(*) from tt.lectures l where l.faculty_user_id = s.user_id and l.institution_id = s.institution_id and l.status = 'completed'
+                    and l.lecture_date between $2 and $3)::int as "lecturesTaken",
+                coalesce((select sum(r.days) from hrm.leave_requests r where r.staff_id = s.id and r.status = 'approved' and r.from_date between $2 and $3), 0)::float8 as "leaveDays"
+           from hrm.staff s where s.id = $1`,
+        [staffId, from, to],
+      )
+    ).rows;
+    return f;
+  }
+
+  private async mineOne(tx: Tx, s: Row, year?: number) {
+    const leaveYear = year ?? (await tx.query('select hrm.leave_year($1, hrm.today($1)) as y', [s.institutionId])).rows[0].y;
+    const settings = await this.settingsOf(tx, s.institutionId as string);
+    const cycles = (
+      await tx.query(
+        `${CYCLE} where c.institution_id = $1 and c.status <> 'draft' and (c.for_category is null or c.for_category = $2::hrm.staff_category)
+            and (c.status = 'open' or exists (select 1 from hrm.appraisals a where a.cycle_id = c.id and a.staff_id = $3))
+          order by c.period_to desc`,
+        [s.institutionId, s.category, s.id],
+      )
+    ).rows;
+    const appraisals = [];
+    for (const c of cycles) {
+      const a = (await tx.query(`${APPRAISAL} where a.cycle_id = $1 and a.staff_id = $2`, [c.id, s.id])).rows[0] ?? null;
+      appraisals.push({ cycle: c, appraisal: a ? (({ userId: _u, ...x }) => x)(a) : null, facts: await this.facts(tx, s.id as string, c.periodFrom, c.periodTo) });
+    }
+    const { userId: _u, ...profile } = s;
+    return {
+      ...profile,
+      ...(await this.records(tx, s.id as string)),
+      settings,
+      leaveYear,
+      balances: s.status === 'active' ? await this.balances(tx, s, leaveYear) : [],
+      leave: (await tx.query(`${LEAVE} where r.staff_id = $1 order by r.from_date desc limit 50`, [s.id])).rows.map(({ userId: _x, ...r }) => r),
+      appraisals,
+    };
+  }
+
+  private async settingsOf(tx: Tx, institutionId: string) {
+    const s = (await tx.query('select version, leave_year_start_month as m, weekly_off as off from hrm.settings where institution_id = $1', [institutionId])).rows[0];
+    return { institutionId, version: s?.version ?? null, leaveYearStartMonth: s?.m ?? 1, weeklyOff: s?.off ?? [7] };
+  }
+
+  private checkCycle(c: { periodFrom: string; periodTo: string; selfDue: string | null; criteria: { key: string }[] }) {
+    if (c.periodTo <= c.periodFrom) throw invalid('The period must end after it starts');
+    if (new Set(c.criteria.map((k) => k.key)).size !== c.criteria.length) throw invalid('Each criterion needs its own key');
+  }
+
+  private async isStudentOnly(tx: Tx, userId: string, institutionId: string) {
+    const { rows } = await tx.query(
+      `select bool_and(r.code in ('student', 'alumni')) as only from iam.user_role_assignments a join iam.roles r on r.id = a.role_id
+        where a.user_id = $1 and a.revoked_at is null and (a.institution_id = $2 or a.institution_id is null)`,
+      [userId, institutionId],
+    );
+    return rows[0]?.only === true;
+  }
+
+  /** Update the given fields of a versioned row. */
+  private async patch(tx: Tx, table: string, id: string, version: number, map: Record<string, string>, input: Record<string, unknown>, userId: string) {
+    const keys = Object.keys(input).filter((k) => map[k] && input[k] !== undefined);
+    const sets = keys.map((k, i) => `${map[k]} = $${i + 3}`);
+    const r = await tx.query(
+      `update ${table} set ${[...sets, `updated_by = $${keys.length + 3}`].join(', ')} where id = $1 and version = $2`,
+      [id, version, ...keys.map((k) => input[k]), userId],
+    );
+    if (!r.rowCount) throw precondition();
+  }
+
+  private async groupOf(tx: Tx, institutionId: string): Promise<string> {
+    const { rows } = await tx.query('select group_id from org.institutions where id = $1', [institutionId]);
+    if (!rows[0]) throw notFound('Institution');
+    return rows[0].group_id;
+  }
+
+  private mapRun(e: unknown, what: string): never {
+    const code = (e as { code?: string }).code;
+    const msg = (e as Error).message ?? '';
+    if (code === 'P0002') throw notFound(what);
+    if (code === '22023') throw invalid(msg.charAt(0).toUpperCase() + msg.slice(1));
+    throw e;
+  }
+
+  private run<T>(access: AccessContext, what: string, fn: (tx: Tx) => Promise<T>) {
+    return this.db.tx(access, async (tx) => {
+      try {
+        return await fn(tx);
+      } catch (e) {
+        const code = (e as { code?: string }).code;
+        const msg = (e as Error).message ?? '';
+        if (code === 'P0002') {
+          const names: Record<string, string> = { staff: 'Staff member', leave: msg.startsWith('leave type') ? 'Leave type' : 'Leave request', appraisal: 'Appraisal' };
+          throw notFound(names[msg.split(' ')[0]] ?? what);
+        }
+        if (code === '22023') throw invalid(msg.charAt(0).toUpperCase() + msg.slice(1));
+        throw e;
+      }
+    });
+  }
+}
