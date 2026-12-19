@@ -72,26 +72,53 @@ export class IamService {
    * is never left outside every scope.
    */
   async createUser(access: AccessContext, input: S.UserCreate) {
-    const inviteToken = newToken();
-    const user = await this.db.tx(access, async (tx) => {
-      // Unusable random password until the invite is accepted.
-      const { rows } = await tx.query(
-        `insert into iam.users (email, mobile, display_name, valid_until, password_hash, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $6) returning id`,
-        [input.email.toLowerCase(), input.mobile ?? null, input.displayName, input.validUntil ?? null,
-         await hashPassword(newToken()), access.user.id],
-      );
-      const created = await getRow<Row>(tx, USERS, rows[0].id, 'User');
-      await this.createAssignmentTx(tx, access, { ...input.assignment, userId: created.id }, 'iam.user.manage');
-      await tx.query(
-        `insert into iam.one_time_tokens (user_id, purpose, token_hash, expires_at)
-         values ($1, 'password_reset', $2, now() + interval '72 hours')`,
-        [created.id, sha256(inviteToken)],
-      );
-      return created;
-    });
-    await this.mailer.send({ to: user.email as string, template: 'account_invite', data: { token: inviteToken } });
+    const { user, token } = await this.db.tx(access, (tx) => this.inviteIn(tx, access, input));
+    await this.sendInvite(user.email as string, token);
     return user;
+  }
+
+  /**
+   * Creates the account, its first role and the invite token in the caller's transaction.
+   * The caller sends the invite with sendInvite once the transaction has committed.
+   */
+  async inviteIn(tx: Tx, access: AccessContext, input: S.UserCreate) {
+    const token = newToken();
+    // Unusable random password until the invite is accepted.
+    const { rows } = await tx.query(
+      `insert into iam.users (email, mobile, display_name, valid_until, password_hash, created_by, updated_by)
+       values ($1, $2, $3, $4, $5, $6, $6) returning id`,
+      [input.email.toLowerCase(), input.mobile ?? null, input.displayName, input.validUntil ?? null,
+       await hashPassword(newToken()), access.user.id],
+    );
+    const user = await getRow<Row>(tx, USERS, rows[0].id, 'User');
+    await this.createAssignmentTx(tx, access, { ...input.assignment, userId: user.id }, 'iam.user.manage');
+    await tx.query(
+      `insert into iam.one_time_tokens (user_id, purpose, token_hash, expires_at)
+       values ($1, 'password_reset', $2, now() + interval '72 hours')`,
+      [user.id, sha256(token)],
+    );
+    return { user, token };
+  }
+
+  sendInvite(email: string, token: string) {
+    return this.mailer.send({ to: email, template: 'account_invite', data: { token } });
+  }
+
+  /** Grants a role in the caller's transaction, with the same checks as a role assignment. */
+  assignIn(tx: Tx, access: AccessContext, input: S.AssignmentCreate) {
+    return this.createAssignmentTx(tx, access, input, 'iam.assignment.manage');
+  }
+
+  /**
+   * Why the caller cannot give this role at this scope (to a new account, or to an existing one),
+   * or null when they can. For checking imports before anything is written.
+   */
+  async grantProblem(tx: Tx, access: AccessContext, roleId: string, target: Target, newAccount: boolean): Promise<string | null> {
+    if (newAccount && !access.has('iam.user.manage', target)) return 'You cannot create user accounts here';
+    if (!access.has('iam.assignment.manage', target)) return 'You cannot give roles here';
+    const { rows } = await tx.query('select permission_code as p from iam.role_permissions where role_id = $1', [roleId]);
+    const missing = rows.map((r) => r.p as string).filter((p) => !access.has(p, target));
+    return missing.length ? `You cannot give this role: it holds permissions you do not hold here (${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ', …' : ''})` : null;
   }
 
   updateUser(access: AccessContext, id: string, version: number, input: S.UserUpdate, reason?: string) {

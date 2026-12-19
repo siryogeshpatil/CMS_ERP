@@ -4,6 +4,7 @@ import { forbidden, Problem } from '../common/problem';
 import type { ExamsService } from '../exm/exams.service';
 import * as Q from '../qbk/questions.schemas';
 import type { QuestionsService } from '../qbk/questions.service';
+import type { HrService, ImportedStaff } from '../hr/hr.service';
 import * as ST from '../stu/students.schemas';
 import { normaliseAadhaar } from '../stu/identity';
 import type { StudentsService } from '../stu/students.service';
@@ -30,6 +31,7 @@ export interface Deps {
   exams: ExamsService;
   questions: QuestionsService;
   students: StudentsService;
+  hr: HrService;
   /** A read in the caller's own transaction (row-level security applies). */
   read: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
 }
@@ -662,4 +664,207 @@ export const STUDENTS: TemplateDef = {
   },
 };
 
-export const TEMPLATES: Record<string, TemplateDef> = { [MARKS.code]: MARKS, [QUESTIONS.code]: QUESTIONS, [STUDENTS.code]: STUDENTS };
+// ------------------------------------------------------------------ EM-v1: faculty and staff
+
+const EM_HEADERS = [
+  'Employee Code', 'Full Name', 'Email', 'Mobile', 'Category', 'Employment Type', 'Designation', 'Department', 'Joining Date', 'Approval Ref',
+  'Weekly Hours', 'Prior Experience Months', 'Role',
+  'Qualification Level', 'Qualification', 'Qualification Subject', 'Awarded By', 'Qualification Year', 'Qualification Grade',
+];
+const CATEGORIES: Record<string, 'teaching' | 'non_teaching'> = { TEACHING: 'teaching', 'NON-TEACHING': 'non_teaching', 'NON TEACHING': 'non_teaching', NONTEACHING: 'non_teaching' };
+const EMPLOYMENT: Record<string, 'permanent' | 'probation' | 'contract' | 'visiting' | 'adhoc'> = {
+  PERMANENT: 'permanent', PROBATION: 'probation', CONTRACT: 'contract', CONTRACTUAL: 'contract', VISITING: 'visiting', ADHOC: 'adhoc', 'AD HOC': 'adhoc', 'AD-HOC': 'adhoc',
+};
+const QUAL_LEVELS: Record<string, string> = {
+  DOCTORATE: 'doctorate', PHD: 'doctorate', 'PH.D.': 'doctorate', MPHIL: 'mphil', 'M.PHIL.': 'mphil', POSTGRADUATE: 'postgraduate', PG: 'postgraduate',
+  GRADUATE: 'graduate', UG: 'graduate', DIPLOMA: 'diploma', 'ELIGIBILITY TEST': 'eligibility_test', NET: 'eligibility_test', SET: 'eligibility_test', OTHER: 'other',
+};
+const EMPLOYEE_CODE = /^[A-Za-z0-9/_-]{1,32}$/;
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const MOBILE = /^\+?[0-9]{10,15}$/;
+
+async function staffContext(access: AccessContext, ctx: Record<string, string>, deps: Deps) {
+  return deps.read((tx) => deps.hr.importContext(tx, access, ctx.institutionId));
+}
+
+export const STAFF: TemplateDef = {
+  code: 'EM-v1',
+  title: 'Faculty and staff',
+  sheet: 'Staff',
+  permissions: ['hrm.staff.manage'],
+  contextKeys: ['institutionId'],
+  headers: EM_HEADERS,
+  required: ['Employee Code', 'Full Name', 'Email', 'Category', 'Employment Type', 'Designation', 'Joining Date'],
+
+  async owner(access, ctx, deps) {
+    const c = await staffContext(access, ctx, deps);
+    return c.target;
+  },
+
+  async build(access, ctx, deps) {
+    const c = await staffContext(access, ctx, deps);
+    const col = (h: string) => EM_HEADERS.indexOf(h);
+    return {
+      ...c.target,
+      fileName: `staff-${safeName(c.institution.code)}.xlsx`,
+      sheets: [
+        {
+          name: this.sheet,
+          header: true,
+          maxRow: 3001,
+          widths: EM_HEADERS.map((h) => (['Full Name', 'Email', 'Designation', 'Qualification', 'Awarded By'].includes(h) ? 24 : 14)),
+          lists: [
+            { col: col('Category'), values: ['Teaching', 'Non-teaching'] },
+            { col: col('Employment Type'), values: ['Permanent', 'Probation', 'Contract', 'Visiting', 'Adhoc'] },
+            ...(c.departments.length ? [{ col: col('Department'), values: c.departments.map((d) => d.code) }] : []),
+            ...(c.roles.length ? [{ col: col('Role'), values: c.roles.map((r) => r.code) }] : []),
+            { col: col('Qualification Level'), values: ['Doctorate', 'MPhil', 'Postgraduate', 'Graduate', 'Diploma', 'Eligibility test', 'Other'] },
+          ],
+          rows: [EM_HEADERS],
+        },
+        {
+          name: 'How to fill',
+          widths: [26, 100],
+          rows: [
+            ['Institution', `${c.institution.code} · ${c.institution.name}`],
+            ['One row', 'One staff member who has no staff profile in this institution yet.'],
+            ['Email', 'Their sign-in. A person who already has an account is linked to it; anyone else gets a new account and an email to set a password.'],
+            ['Role', `What they can do in the system: in their department when one is given, otherwise across this institution. Required for a new account; for an existing account it is added if they do not have it. One of: ${c.roles.map((r) => `${r.code} (${r.name})`).join(', ') || 'no roles are set up'}`],
+            ['Category', 'Teaching or Non-teaching.'],
+            ['Employment Type', 'Permanent, Probation, Contract, Visiting or Adhoc.'],
+            ['Department', c.departments.length ? `Optional. One of: ${c.departments.map((d) => `${d.code} (${d.name})`).join(', ')}` : 'No departments are set up; leave empty.'],
+            ['Joining Date', 'A date, or typed as YYYY-MM-DD or DD-MM-YYYY.'],
+            ['Weekly Hours', 'Optional: expected teaching hours a week, 0 to 60, in half hours.'],
+            ['Prior Experience Months', 'Optional: experience before joining, in months.'],
+            ['Qualification', 'Optional: the highest qualification. Level, Qualification (the degree), Awarded By and Year together. HR verifies it later.'],
+          ],
+        },
+      ],
+    };
+  },
+
+  async check(access, ctx, rows, deps) {
+    const c = await staffContext(access, ctx, deps);
+    const institutionId = c.target.institutionId;
+    const departments = new Map(c.departments.map((d) => [d.code.toUpperCase(), d.id]));
+    const roles = new Map(c.roles.map((r) => [r.code.toUpperCase(), r]));
+    const errors: RowError[] = [];
+    const warnings: RowError[] = [];
+    const payload: ImportedStaff[] = [];
+    const codes = rows.map((r) => str(r.cells['Employee Code']).toUpperCase()).filter(Boolean);
+    const takenCodes = new Set(
+      await deps.read(async (tx) =>
+        (await tx.query('select upper(employee_code) as c from hrm.staff where institution_id = $1 and upper(employee_code) = any($2::text[])', [institutionId, codes])).rows.map((x) => x.c as string),
+      ),
+    );
+    const emails = rows.map((r) => str(r.cells.Email).toLowerCase()).filter(Boolean);
+    const accounts = await deps.read((tx) => deps.hr.importAccounts(tx, institutionId, emails));
+    const grant = new Map<string, string | null>();
+    const grantProblem = async (roleId: string, departmentId: string | null, newAccount: boolean) => {
+      const key = `${roleId}|${departmentId}|${newAccount}`;
+      const target = { ...c.target, ...(departmentId ? { departmentId } : {}) };
+      if (!grant.has(key)) grant.set(key, await deps.read((tx) => deps.hr.roleGrantProblem(tx, access, roleId, target, newAccount)));
+      return grant.get(key)!;
+    };
+    const seenCode = new Map<string, number>();
+    const seenEmail = new Map<string, number>();
+    const today = new Date().toISOString().slice(0, 10);
+    for (const { row, cells: r } of rows) {
+      const before = errors.length;
+      const err = (column: string, message: string) => errors.push({ row, column, message });
+      const code = str(r['Employee Code']);
+      if (!EMPLOYEE_CODE.test(code)) err('Employee Code', 'Letters, digits, / _ or -, up to 32 characters');
+      else if (takenCodes.has(code.toUpperCase())) err('Employee Code', `${code} is already used in this institution`);
+      else if (seenCode.has(code.toUpperCase())) err('Employee Code', `${code} appears again (row ${seenCode.get(code.toUpperCase())})`);
+      if (code) seenCode.set(code.toUpperCase(), seenCode.get(code.toUpperCase()) ?? row);
+      const name = str(r['Full Name']);
+      if (name.length < 2 || name.length > 200) err('Full Name', '2 to 200 characters');
+      const email = str(r.Email).toLowerCase();
+      const account = accounts.get(email);
+      if (!EMAIL.test(email) || email.length > 254) err('Email', 'Not an email address');
+      else if (seenEmail.has(email)) err('Email', `${email} appears again (row ${seenEmail.get(email)})`);
+      else if (account?.staffCode) err('Email', `This person already has a staff profile here (${account.staffCode})`);
+      else if (account?.studentOnly) err('Email', 'This account belongs to a student');
+      if (email) seenEmail.set(email, seenEmail.get(email) ?? row);
+      const mobile = str(r.Mobile).replace(/[\s-]/g, '');
+      if (mobile && !MOBILE.test(mobile)) err('Mobile', '10 to 15 digits, optionally starting with +');
+      const category = CATEGORIES[str(r.Category).toUpperCase()];
+      if (!category) err('Category', 'Teaching or Non-teaching');
+      const employment = EMPLOYMENT[str(r['Employment Type']).toUpperCase()];
+      if (!employment) err('Employment Type', 'Permanent, Probation, Contract, Visiting or Adhoc');
+      const designation = str(r.Designation);
+      if (designation.length < 2 || designation.length > 100) err('Designation', '2 to 100 characters');
+      const deptText = str(r.Department).toUpperCase();
+      const departmentId = deptText ? departments.get(deptText) : null;
+      if (deptText && !departmentId) err('Department', `"${str(r.Department)}" is not a department of this institution`);
+      const joinedOn = isoDate(r['Joining Date']);
+      if (!joinedOn) err('Joining Date', 'A date such as 2026-07-01 or 01-07-2026');
+      else if (joinedOn < '1950-01-01') err('Joining Date', 'Too far in the past');
+      else if (joinedOn > today) warnings.push({ row, column: 'Joining Date', message: 'In the future: the profile is created now' });
+      const approvalRef = str(r['Approval Ref']);
+      if (approvalRef && (approvalRef.length < 2 || approvalRef.length > 100)) err('Approval Ref', '2 to 100 characters');
+      const hoursText = str(r['Weekly Hours']);
+      const hours = hoursText ? decimal(r['Weekly Hours']) : null;
+      if (hoursText && (hours === null || hours < 0 || hours > 60 || !Number.isInteger(hours * 2))) err('Weekly Hours', 'From 0 to 60, in half hours');
+      const priorText = str(r['Prior Experience Months']);
+      const prior = priorText ? decimal(r['Prior Experience Months']) : 0;
+      if (prior === null || !Number.isInteger(prior) || prior < 0 || prior > 600) err('Prior Experience Months', 'Whole months, 0 to 600');
+      const roleText = str(r.Role).toUpperCase();
+      const role = roleText ? roles.get(roleText) : undefined;
+      if (roleText && !role) err('Role', `"${str(r.Role)}" is not a role you can give here`);
+      else if (!role && !account && EMAIL.test(email)) err('Role', 'Required: this email has no account yet, and a new account needs a role');
+      else if (role) {
+        const already = account?.roleKeys.includes(`${role.id}:${departmentId ?? institutionId}`);
+        const problem = already || departmentId === undefined ? null : await grantProblem(role.id, departmentId ?? null, !account);
+        if (problem) err('Role', problem);
+        else if (already) warnings.push({ row, column: 'Role', message: `Already has ${role.name} ${departmentId ? 'in this department' : 'here'}` });
+      }
+      let qualification: ImportedStaff['qualification'];
+      const qualCols = ['Qualification Level', 'Qualification', 'Qualification Subject', 'Awarded By', 'Qualification Year', 'Qualification Grade'];
+      if (qualCols.some((h) => str(r[h]))) {
+        const level = QUAL_LEVELS[str(r['Qualification Level']).toUpperCase()];
+        if (!level) err('Qualification Level', 'Doctorate, MPhil, Postgraduate, Graduate, Diploma, Eligibility test or Other');
+        const degree = str(r.Qualification);
+        if (degree.length < 2 || degree.length > 120) err('Qualification', 'Required with a qualification, 2 to 120 characters');
+        const awardedBy = str(r['Awarded By']);
+        if (awardedBy.length < 2 || awardedBy.length > 200) err('Awarded By', 'Required with a qualification: the university or body, 2 to 200 characters');
+        const year = decimal(r['Qualification Year']);
+        if (year === null || !Number.isInteger(year) || year < 1950 || year > Number(today.slice(0, 4))) err('Qualification Year', 'A year such as 2015, not in the future');
+        const subject = str(r['Qualification Subject']);
+        if (subject.length > 120) err('Qualification Subject', 'At most 120 characters');
+        const grade = str(r['Qualification Grade']);
+        if (grade.length > 40) err('Qualification Grade', 'At most 40 characters');
+        if (level && year !== null) qualification = { level, degree, subject: subject || null, awardedBy, year, grade: grade || null };
+      }
+      if (errors.length > before) continue;
+      if (account && account.name.trim().toLowerCase() !== name.toLowerCase()) {
+        warnings.push({ row, column: 'Email', message: `This email's account is named "${account.name}"; the profile is linked to that account and the name is not changed` });
+      }
+      payload.push({
+        email,
+        name,
+        mobile: mobile || null,
+        roleId: role && !account?.roleKeys.includes(`${role.id}:${departmentId ?? institutionId}`) ? role.id : null,
+        staff: {
+          employeeCode: code,
+          departmentId: departmentId ?? null,
+          category: category!,
+          employment: employment!,
+          designation,
+          joinedOn: joinedOn!,
+          approvalRef: approvalRef || null,
+          expectedWeeklyHours: hours,
+          priorExperienceMonths: prior!,
+        },
+        ...(qualification ? { qualification } : {}),
+      });
+    }
+    return { payload, errors, warnings, rowsTotal: rows.length };
+  },
+
+  async write(access, ctx, payload, deps, _note, after) {
+    await deps.hr.importStaff(access, ctx.institutionId, payload as ImportedStaff[], after);
+  },
+};
+
+export const TEMPLATES: Record<string, TemplateDef> = { [MARKS.code]: MARKS, [QUESTIONS.code]: QUESTIONS, [STUDENTS.code]: STUDENTS, [STAFF.code]: STAFF };

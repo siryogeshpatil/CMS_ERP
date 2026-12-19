@@ -4,6 +4,7 @@ import type { AccessContext } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
 import { forbidden, notFound, Problem } from '../common/problem';
 import { updateOf, uuid } from '../common/validation';
+import { IamService } from '../iam/iam.service';
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
 const invalid = (detail: string) => new Problem(422, 'validation', 'Validation failed', detail);
@@ -42,6 +43,15 @@ export const staffCreate = z.strictObject({
   expectedWeeklyHours: staffShape.expectedWeeklyHours.default(null),
   priorExperienceMonths: staffShape.priorExperienceMonths.default(0),
 });
+/** One checked row of the staff import (EM-v1). */
+export interface ImportedStaff {
+  email: string;
+  name: string;
+  mobile: string | null;
+  roleId: string | null;
+  staff: Omit<z.infer<typeof staffCreate>, 'email' | 'institutionId'>;
+  qualification?: { level: string; degree: string; subject: string | null; awardedBy: string; year: number; grade: string | null };
+}
 export const staffUpdate = z.strictObject(
   Object.fromEntries(Object.entries(staffShape).map(([k, v]) => [k, v.optional()])) as { [K in keyof typeof staffShape]: z.ZodOptional<(typeof staffShape)[K]> },
 );
@@ -244,7 +254,10 @@ const recordSql = (k: RecordKind) => {
 /** HRM-01: staff profiles, qualifications, research, development programmes, leave, workload and appraisal. */
 @Injectable()
 export class HrService {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly iam: IamService,
+  ) {}
 
   // ------------------------------------------------------------ settings
 
@@ -300,22 +313,109 @@ export class HrService {
       const u = (await tx.query(`select id, status from iam.users where email = $1`, [input.email])).rows[0];
       if (!u) throw invalid(`No user account with the email ${input.email}. Invite them under Users first.`);
       if (await this.isStudentOnly(tx, u.id, input.institutionId)) throw invalid('This account belongs to a student');
-      const { rows } = await tx.query(
-        `insert into hrm.staff (group_id, institution_id, user_id, employee_code, department_id, category, employment, designation, joined_on, approval_ref,
-                                expected_weekly_hours, prior_experience_months, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13) returning id`,
-        [
-          groupId, input.institutionId, u.id, input.employeeCode, input.departmentId, input.category, input.employment, input.designation, input.joinedOn,
-          input.approvalRef, input.expectedWeeklyHours, input.priorExperienceMonths, access.user.id,
-        ],
-      ).catch((e) => {
-        if ((e as { code?: string }).code === '23505') {
-          throw conflict(String((e as { constraint?: string }).constraint ?? '').includes('employee_code') ? 'Another staff member has this employee code' : 'This user already has a staff profile here');
-        }
-        throw e;
-      });
-      return this.staffDetail(tx, access, rows[0].id);
+      const id = await this.insertStaff(tx, access, groupId, u.id, input);
+      return this.staffDetail(tx, access, id);
     });
+  }
+
+  private async insertStaff(tx: Tx, access: AccessContext, groupId: string, userId: string, input: Omit<z.infer<typeof staffCreate>, 'email'>) {
+    const { rows } = await tx.query(
+      `insert into hrm.staff (group_id, institution_id, user_id, employee_code, department_id, category, employment, designation, joined_on, approval_ref,
+                              expected_weekly_hours, prior_experience_months, created_by, updated_by)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13) returning id`,
+      [
+        groupId, input.institutionId, userId, input.employeeCode, input.departmentId, input.category, input.employment, input.designation, input.joinedOn,
+        input.approvalRef, input.expectedWeeklyHours, input.priorExperienceMonths, access.user.id,
+      ],
+    ).catch((e) => {
+      if ((e as { code?: string }).code === '23505') {
+        throw conflict(String((e as { constraint?: string }).constraint ?? '').includes('employee_code') ? 'Another staff member has this employee code' : 'This user already has a staff profile here');
+      }
+      throw e;
+    });
+    return rows[0].id as string;
+  }
+
+  // ------------------------------------------------------------ staff import (EM-v1)
+
+  /** What the staff template needs: the institution, its departments and the roles that can be given there. */
+  async importContext(tx: Tx, access: AccessContext, institutionId: string) {
+    const groupId = await this.groupOf(tx, institutionId);
+    const target = { groupId, institutionId };
+    access.assert('hrm.staff.manage', target);
+    const institution = (await tx.query('select code::text as code, name from org.institutions where id = $1', [institutionId])).rows[0] as { code: string; name: string };
+    const departments = (
+      await tx.query(`select id, code::text as code, name from org.departments where institution_id = $1 and status = 'active' order by code`, [institutionId])
+    ).rows as { id: string; code: string; name: string }[];
+    const roles = (
+      await tx.query(
+        `select id, code::text as code, name from iam.roles
+          where (group_id = $1 or group_id is null) and deleted_at is null and code not in ('student', 'alumni', 'super_admin') order by name`,
+        [groupId],
+      )
+    ).rows as { id: string; code: string; name: string }[];
+    return { target, institution, departments, roles };
+  }
+
+  /** Accounts by email, with whether each is a student's only and whether it has a staff profile here already. */
+  async importAccounts(tx: Tx, institutionId: string, emails: string[]) {
+    const { rows } = await tx.query(
+      `select lower(u.email) as email, u.id, u.display_name as name, s.employee_code::text as "staffCode",
+              coalesce((select bool_and(r.code in ('student', 'alumni')) from iam.user_role_assignments a join iam.roles r on r.id = a.role_id
+                         where a.user_id = u.id and a.revoked_at is null and (a.institution_id = $1 or a.institution_id is null)), false) as "studentOnly",
+              array(select a.role_id || ':' || coalesce(a.scope_id, a.institution_id) from iam.user_role_assignments a
+                     where a.user_id = u.id and a.revoked_at is null and a.institution_id = $1 and a.scope_type in ('institution', 'department')) as "roleKeys"
+         from iam.users u left join hrm.staff s on s.user_id = u.id and s.institution_id = $1
+        where lower(u.email) = any($2::text[])`,
+      [institutionId, emails],
+    );
+    return new Map(rows.map((r) => [r.email as string, r as { id: string; name: string; staffCode: string | null; studentOnly: boolean; roleKeys: string[] }]));
+  }
+
+  roleGrantProblem(tx: Tx, access: AccessContext, roleId: string, target: { groupId: string; institutionId: string; departmentId?: string }, newAccount: boolean) {
+    return this.iam.grantProblem(tx, access, roleId, target, newAccount);
+  }
+
+  /**
+   * Writes checked staff rows in one transaction: an account (with an invite) for each new email, the role
+   * at the institution, the staff profile and the highest qualification. Invites go out after the commit.
+   */
+  async importStaff(access: AccessContext, institutionId: string, rows: ImportedStaff[], after: (tx: Tx, ids: string[]) => Promise<void>) {
+    const invites: { email: string; token: string }[] = [];
+    const ids = await this.db.tx(access, async (tx) => {
+      const ctx = await this.importContext(tx, access, institutionId);
+      const accounts = await this.importAccounts(tx, institutionId, rows.map((r) => r.email));
+      const out: string[] = [];
+      for (const r of rows) {
+        let userId = accounts.get(r.email)?.id;
+        // A role goes to the staff member's department when they have one, as department roles (faculty, HOD) expect.
+        const scopeId = r.staff.departmentId ?? institutionId;
+        const assignment = r.roleId ? { roleId: r.roleId, scopeType: r.staff.departmentId ? ('department' as const) : ('institution' as const), scopeId } : undefined;
+        if (!userId) {
+          if (!assignment) throw invalid(`${r.email} has no account; give a role so one can be created`);
+          const { user, token } = await this.iam.inviteIn(tx, access, { email: r.email, displayName: r.name, ...(r.mobile ? { mobile: r.mobile } : {}), assignment });
+          userId = user.id;
+          invites.push({ email: r.email, token });
+        } else {
+          if (await this.isStudentOnly(tx, userId, institutionId)) throw invalid(`${r.email} belongs to a student`);
+          if (assignment && !accounts.get(r.email)!.roleKeys.includes(`${assignment.roleId}:${scopeId}`)) await this.iam.assignIn(tx, access, { ...assignment, userId });
+        }
+        const id = await this.insertStaff(tx, access, ctx.target.groupId, userId, { ...r.staff, institutionId });
+        if (r.qualification) {
+          const q = r.qualification;
+          await tx.query(
+            `insert into hrm.qualifications (group_id, institution_id, staff_id, level, degree, subject, awarded_by, year, grade, created_by, updated_by)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`,
+            [ctx.target.groupId, institutionId, id, q.level, q.degree, q.subject, q.awardedBy, q.year, q.grade, access.user.id],
+          );
+        }
+        out.push(id);
+      }
+      await after(tx, out);
+      return out;
+    });
+    for (const i of invites) await this.iam.sendInvite(i.email, i.token);
+    return ids;
   }
 
   getStaff(access: AccessContext, id: string, leaveYear?: number) {

@@ -139,6 +139,31 @@ test('the office imports a new student into a batch', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /Nisha Kulkarni/ })).toBeVisible();
 });
 
+test('the office imports new staff with their accounts from Excel', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Staff', exact: true }).click();
+  await page.getByLabel('Institution').selectOption({ label: 'Demo Arts and Commerce College' });
+  await page.getByRole('button', { name: 'Import from Excel' }).click();
+  const d = page.getByRole('dialog');
+  await expect(d.getByRole('heading', { name: 'Import staff from Excel' })).toBeVisible();
+  const wb = await downloadTemplate(page);
+  const head = wb.sheets[0].rows[0];
+  const row = (v: Record<string, Cell>) => head.map((h) => v[String(h)] ?? null);
+  const base = { Category: 'Teaching', 'Employment Type': 'Permanent', Designation: 'Assistant Professor', Department: 'GEN', 'Joining Date': '01-07-2026', Role: 'faculty' };
+  await attach(page, wb, 'Staff', [head, row({ ...base, 'Employee Code': 'GEN-IMP-1', 'Full Name': 'Kavita Shinde', Email: 'kavita.shinde@demo', Role: 'nobody' })], 'staff.xlsx');
+  await expect(d.getByRole('region', { name: 'Problems' })).toContainText('Not an email address');
+  await expect(d.getByRole('region', { name: 'Problems' })).toContainText('"nobody" is not a role you can give here');
+  await d.getByRole('button', { name: 'Upload another file' }).click();
+  await attach(page, wb, 'Staff', [head, row({ ...base, 'Employee Code': 'GEN-IMP-1', 'Full Name': 'Kavita Shinde', Email: 'kavita.shinde@demo.test', 'Qualification Level': 'Postgraduate', Qualification: 'MCom', 'Awarded By': 'Demo State University', 'Qualification Year': 2018 })], 'staff.xlsx');
+  await expect(d.getByText('staff.xlsx: 1 row, no problems.')).toBeVisible();
+  await d.getByRole('button', { name: 'Import 1 row' }).click();
+  await expect(d.getByText('Imported 1 row from staff.xlsx.')).toBeVisible();
+  await d.getByRole('button', { name: 'Close' }).last().click();
+  await page.getByRole('link', { name: 'Kavita Shinde' }).click();
+  await expect(page.getByRole('heading', { name: 'Kavita Shinde' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Qualifications' }).getByRole('listitem', { name: 'MCom' })).toBeVisible();
+});
+
 test('the admin sees every import with its problems and files', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Excel imports', exact: true }).click();

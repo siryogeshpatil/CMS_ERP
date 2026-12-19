@@ -10,6 +10,7 @@ import { cleanName, detect } from '../files/detect';
 import { FileStore } from '../files/file-store';
 import { QuestionsService } from '../qbk/questions.service';
 import { StudentsService } from '../stu/students.service';
+import { HrService } from '../hr/hr.service';
 import { type Deps, type RowError, type SheetRow, type TemplateDef, TEMPLATES } from './templates';
 import { type Cell, readXlsx, SpreadsheetError, type Workbook, writeWorkbook } from './xlsx';
 
@@ -53,6 +54,7 @@ export class ImportService {
     private readonly exams: ExamsService,
     private readonly questions: QuestionsService,
     private readonly students: StudentsService,
+    private readonly hr: HrService,
   ) {}
 
   templates(access: AccessContext) {
@@ -287,7 +289,7 @@ export class ImportService {
   }
 
   private deps(access: AccessContext): Deps {
-    return { exams: this.exams, questions: this.questions, students: this.students, read: (fn) => this.db.tx(access, fn) };
+    return { exams: this.exams, questions: this.questions, students: this.students, hr: this.hr, read: (fn) => this.db.tx(access, fn) };
   }
 
   /** The hidden sheet must name this template and the same context, so a file goes back where it came from. */
@@ -299,7 +301,7 @@ export class ImportService {
       throw unprocessable('Wrong template', [{ path: 'file', message: `this file is the ${m.get('template') || 'unknown'} template; this page takes ${def.code}` }]);
     }
     for (const k of def.contextKeys) {
-      if (m.get(k) !== ctx[k]) throw unprocessable('Wrong template', [{ path: 'file', message: 'this file was downloaded for another mark sheet or subject; download the template from this page' }]);
+      if (m.get(k) !== ctx[k]) throw unprocessable('Wrong template', [{ path: 'file', message: 'this file was downloaded for another mark sheet, subject, batch or institution; download the template from this page' }]);
     }
   }
 
