@@ -93,6 +93,20 @@ export class QuestionsService {
     });
   }
 
+  /** Adds many questions to one subject at once (an import); `after` runs in the same transaction. */
+  createMany(access: AccessContext, subjectId: string, items: S.QuestionContent[], after?: (tx: Tx, ids: string[]) => Promise<void>) {
+    return this.db.tx(access, async (tx) => {
+      const subject = await this.subject(tx, subjectId);
+      if (!(await this.canManage(tx, access, subject))) throw forbidden('You can write questions only for subjects you teach');
+      const ids: string[] = [];
+      for (const item of items) {
+        ids.push(await this.insert(tx, access, { ...item, subjectId, groupId: String(subject.groupId), institutionId: String(subject.institutionId) }));
+      }
+      if (after) await after(tx, ids);
+      return ids;
+    });
+  }
+
   update(access: AccessContext, id: string, version: number, input: S.QuestionContent) {
     return this.db.tx(access, async (tx) => {
       const q = await this.managed(tx, access, id);

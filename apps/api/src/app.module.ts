@@ -30,6 +30,8 @@ import { PortalService } from './portal/portal.service';
 import { AssignmentsController, MyAssignmentsController } from './asg/assignments.controller';
 import { AssignmentsService } from './asg/assignments.service';
 import { FileStore } from './files/file-store';
+import { ImportsController } from './imp/import.controller';
+import { ImportService } from './imp/import.service';
 import { QuestionsController } from './qbk/questions.controller';
 import { QuestionsService } from './qbk/questions.service';
 import { FeedbackController, MyFeedbackController } from './fbk/feedback.controller';
@@ -207,6 +209,7 @@ export class AppModule {
         RequestTypesController,
         RequestsController,
         AnnouncementsController,
+        ImportsController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
@@ -250,6 +253,7 @@ export class AppModule {
         ReportsService,
         DeliveryService,
         WorkflowService,
+        ImportService,
       ],
     };
   }

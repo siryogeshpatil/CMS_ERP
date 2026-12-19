@@ -27,6 +27,11 @@ const sections: { title: string; items: NavItem[] }[] = [
         label: 'Reports',
         permission: ['stu.student.view', 'stu.student.manage', 'att.report.view', 'fin.report.view', 'exm.result.view', 'exm.result.publish', 'ews.flag.view', 'ews.flag.manage', 'lib.report.view', 'lib.circulation.manage'],
       },
+      {
+        href: '/import-history',
+        label: 'Excel imports',
+        permission: ['exm.marks.enter_own', 'exm.marks.enter_any', 'qbk.question.manage_own', 'qbk.question.manage_any', 'imp.history.view'],
+      },
     ],
   },
   {

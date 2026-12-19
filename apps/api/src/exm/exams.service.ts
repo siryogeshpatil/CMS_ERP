@@ -269,7 +269,8 @@ export class ExamsService {
     return this.db.tx(access, (tx) => this.sheetIn(tx, access, id));
   }
 
-  putMarks(access: AccessContext, id: string, input: S.MarksPut, reason?: string) {
+  /** Saves marks; `after` runs in the same transaction (an import records itself there). */
+  putMarks(access: AccessContext, id: string, input: S.MarksPut, reason?: string, after?: (tx: Tx) => Promise<void>) {
     return this.db.tx(
       access,
       async (tx) => {
@@ -285,6 +286,7 @@ export class ExamsService {
             [sheet.groupId, sheet.institutionId, id, m.enrolmentId, m.attendance, m.marks ?? null, access.user.id],
           );
         }
+        if (after) await after(tx);
         return this.sheetIn(tx, access, id);
       },
       { reason },
