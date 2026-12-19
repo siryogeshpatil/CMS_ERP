@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ConfirmAction, errorText, useResource } from '@/components/academics';
 import { SheetBadge, when } from '@/components/exams';
+import { ImportButton } from '@/components/imports';
 import { Alert, Button, Field, Input, PageHeader, Select } from '@/components/ui';
 import { api } from '@/lib/api';
 
@@ -103,6 +104,7 @@ export default function MarkSheetPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <SheetBadge status={d.status} />
+            {editable ? <ImportButton template="MK-v1" context={{ sheetId: id }} title="Import marks from Excel" onDone={reload} /> : null}
             {d.canEnter && d.status === 'open' ? (
               <ConfirmAction
                 label="Submit"

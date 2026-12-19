@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
+import { ImportButton } from '@/components/imports';
 import { DIFFICULTY_LABELS, type Question, QuestionDialog, QuestionStatus, TYPE_LABELS } from '@/components/qbank';
 import { Alert, Button, EmptyState, PageHeader, Select } from '@/components/ui';
 import type { Page } from '@/lib/api';
@@ -43,7 +44,14 @@ function QuestionBank() {
       <PageHeader
         title="Question bank"
         description="Questions by subject, with unit, difficulty, Bloom level and course outcomes. Exams use only approved questions; a question students have seen is never edited, only replaced by a new version."
-        actions={writes && subjectId && meta.data?.canManage ? <Button onClick={() => setCreating(true)}>New question</Button> : null}
+        actions={
+          writes && subjectId && meta.data?.canManage ? (
+            <div className="flex gap-2">
+              <ImportButton template="QB-v1" context={{ subjectId }} title="Import questions from Excel" onDone={list.reload} />
+              <Button onClick={() => setCreating(true)}>New question</Button>
+            </div>
+          ) : null
+        }
       />
       <div className="mb-4 grid gap-3 rounded-lg border border-line bg-white p-4 md:grid-cols-3">
         <label className="text-sm">

@@ -1,0 +1,142 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { expect, type Page, test } from '@playwright/test';
+import { type Cell, readXlsx, type Workbook, writeWorkbook } from '../../api/src/imp/xlsx';
+import { MFA_FILE } from '../playwright.config';
+import { E2E, signIn } from './fixtures';
+
+// Runs after the workflow stories. The 2027-28 COM101 scheme (online-exams stories) has an offline
+// "End-semester theory" exam out of 100 with no marks yet; Faculty One teaches COM101 to BCOM-2026,
+// where Asha Patil is now the one active student (Rohan Deshmukh has graduated). COM101's syllabus has unit 1.
+test.describe.configure({ mode: 'serial' });
+
+const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
+const asAdmin = (page: Page) => signIn(page, E2E.admin.email, E2E.admin.password, readFileSync(MFA_FILE, 'utf8').trim());
+const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026!' };
+const BATCH = 'BCOM-2026 · BCom first year 2026';
+const YEAR = '2027-28';
+const EXAM = 'COM101 End-semester theory';
+const SUBJECT = 'COM101 · Financial Accounting';
+
+async function pickOption(select: ReturnType<Page['getByLabel']>, text: string) {
+  await expect(select.locator('option', { hasText: text })).toHaveCount(1);
+  await select.selectOption((await select.locator('option', { hasText: text }).getAttribute('value'))!);
+}
+
+/** Downloads the template from the open import dialog. */
+async function downloadTemplate(page: Page): Promise<Workbook> {
+  const download = page.waitForEvent('download');
+  await page.getByRole('dialog').getByRole('link', { name: 'Download the template' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/\.xlsx$/);
+  return readXlsx(readFileSync(await file.path()));
+}
+
+/** Saves the template with one sheet's rows replaced, as someone filling it in would, and picks it in the dialog. */
+async function attach(page: Page, wb: Workbook, sheet: string, rows: Cell[][], name: string) {
+  const file = path.join(tmpdir(), `${Date.now()}-${name}`);
+  writeFileSync(file, writeWorkbook(wb.sheets.map((s) => ({ name: s.name, hidden: s.name === '_meta', rows: s.name === sheet ? rows : s.rows }))));
+  await page.getByRole('dialog').getByLabel('Filled-in template').setInputFiles({ name, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: readFileSync(file) });
+  await page.getByRole('dialog').getByRole('button', { name: 'Check file' }).click();
+}
+
+test('a teacher imports marks from Excel: errors first, then a clean file', async ({ page }) => {
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'Marks', exact: true }).click();
+  await expect(page).toHaveURL(/\/marks(\?|$)/);
+  await expect(async () => {
+    await page.getByLabel('Batch').selectOption({ label: BATCH }, { timeout: 2000 });
+    await page.getByLabel('Academic year').selectOption({ label: YEAR }, { timeout: 2000 });
+    await expect(page).toHaveURL(/\/marks\?batchId=.+&academicYearId=.+/, { timeout: 2000 });
+  }).toPass();
+  await page.getByRole('button', { name: `Start entry for ${EXAM}` }).click();
+  await expect(page.getByRole('heading', { name: EXAM.replace(' ', ' · ') })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Import from Excel' }).click();
+  const d = page.getByRole('dialog');
+  await expect(d.getByRole('heading', { name: 'Import marks from Excel' })).toBeVisible();
+  const wb = await downloadTemplate(page);
+  const [head, ...roster] = wb.sheets[0].rows;
+  const asha = roster.find((r) => r[1] === 'Asha Patil')!;
+  expect(asha[5]).toBe(100);
+  // Every student on the sheet needs a row: Asha sat the exam, anyone else is marked absent.
+  const filled = (marks: Cell): Cell[][] => [
+    head,
+    ...roster.map((r) => (r === asha ? [...r.slice(0, 6), 'P', marks, ''] : [...r.slice(0, 6), 'AB', null, 'Did not sit the exam'])),
+  ];
+  const n = roster.length;
+  const rowsText = `${n} ${n === 1 ? 'row' : 'rows'}`;
+  await attach(page, wb, 'Marks', filled(120), 'ese-marks.xlsx');
+  await expect(d.getByText('Nothing has been saved.')).toBeVisible();
+  const problems = d.getByRole('region', { name: 'Problems' });
+  await expect(problems.getByRole('row', { name: new RegExp(`Row ${roster.indexOf(asha) + 2}`) })).toContainText('Total Marks');
+  await expect(problems).toContainText('Must be from 0 to 100');
+  await expect(d.getByRole('link', { name: 'download the error report' })).toBeVisible();
+  await expect(d.getByRole('button', { name: /^Import \d/ })).toHaveCount(0);
+
+  await d.getByRole('button', { name: 'Upload another file' }).click();
+  await attach(page, wb, 'Marks', filled(64.5), 'ese-marks-fixed.xlsx');
+  await expect(d.getByText(`ese-marks-fixed.xlsx: ${rowsText}, no problems.`)).toBeVisible();
+  await expect(d.getByRole('region', { name: 'Preview' })).toContainText('Asha Patil');
+  await d.getByRole('button', { name: `Import ${rowsText}` }).click();
+  await expect(d.getByText(`Imported ${rowsText} from ese-marks-fixed.xlsx.`)).toBeVisible();
+  await d.getByRole('button', { name: 'Close' }).last().click();
+  await expect(page.getByLabel('Marks for Asha Patil')).toHaveValue(/^64\.50?$/);
+  await expect(page.getByRole('region', { name: 'History' })).toContainText('Imported from ese-marks-fixed.xlsx');
+});
+
+test('a teacher imports questions into the bank from Excel', async ({ page }) => {
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'Question bank', exact: true }).click();
+  await expect(page).toHaveURL(/\/question-bank/);
+  await pickOption(page.getByLabel('Subject'), SUBJECT);
+  await expect(page).toHaveURL(/subjectId=/);
+  await page.getByRole('button', { name: 'Import from Excel' }).click();
+  const d = page.getByRole('dialog');
+  const wb = await downloadTemplate(page);
+  expect(wb.sheets.map((s) => s.name)).toEqual(['Questions', 'Allowed values', '_meta']);
+  const head = wb.sheets[0].rows[0];
+  const row = (v: Record<string, Cell>) => head.map((h) => v[String(h)] ?? null);
+  const rows = [
+    head,
+    row({ 'Unit No': 1, 'Question Text': 'Goods withdrawn by the owner are debited to which account?', 'Question Type': 'MCQ', 'Option A': 'Drawings', 'Option B': 'Purchases', 'Option C': 'Sales', 'Correct Answer': 'A', 'Maximum Marks': 2, 'Difficulty Level': 'Easy' }),
+    row({ 'Unit No': 1, 'Question Text': 'Depreciation is a non-cash expense.', 'Question Type': 'TF', 'Correct Answer': 'TRUE', 'Maximum Marks': 1, 'Difficulty Level': 'Easy', 'Bloom Level': 'Remember' }),
+  ];
+  await attach(page, wb, 'Questions', rows, 'unit-1-questions.xlsx');
+  await expect(d.getByText('unit-1-questions.xlsx: 2 rows, no problems.')).toBeVisible();
+  await d.getByRole('button', { name: 'Import 2 rows' }).click();
+  await expect(d.getByText('Imported 2 rows from unit-1-questions.xlsx.')).toBeVisible();
+  await d.getByRole('button', { name: 'Close' }).last().click();
+  await expect(page.getByText('Goods withdrawn by the owner are debited to which account?')).toBeVisible();
+  await expect(page.getByText('Depreciation is a non-cash expense.')).toBeVisible();
+});
+
+test('the admin sees every import with its problems and files', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Excel imports', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Excel imports' })).toBeVisible();
+  await expect(page.getByText('You see every import in your institutions.')).toBeVisible();
+  const rows = page.getByRole('row').filter({ hasText: 'Faculty One' });
+  await expect(rows).toHaveCount(3);
+  const first = page.getByRole('row', { name: /ese-marks\.xlsx/ });
+  await expect(first).toContainText('1 with errors');
+  // The teacher chose "Upload another file", which discarded it.
+  await expect(first).toContainText('Discarded');
+  await first.getByRole('button', { name: 'Details of ese-marks.xlsx' }).click();
+  const d = page.getByRole('dialog');
+  await expect(d.getByRole('region', { name: 'Problems' })).toContainText('Must be from 0 to 100');
+  await expect(d.getByRole('link', { name: 'Error report' })).toBeVisible();
+  // Only the person who uploaded a file can confirm or discard it.
+  await expect(d.getByRole('button', { name: 'Discard' })).toHaveCount(0);
+  const download = page.waitForEvent('download');
+  await d.getByRole('link', { name: 'Error report' }).click();
+  const report = readXlsx(readFileSync(await (await download).path()));
+  expect(report.sheets[0].rows[0].at(-1)).toBe('Errors');
+  expect(report.sheets[0].rows.map((r) => r.at(-1))).toContain('Total Marks: Must be from 0 to 100');
+  await d.getByRole('button', { name: 'Close' }).click();
+
+  await page.getByLabel('Status').selectOption('imported');
+  await expect(page.getByRole('row').filter({ hasText: 'Faculty One' })).toHaveCount(2);
+  await expect(page.getByRole('row', { name: /unit-1-questions\.xlsx/ })).toContainText('2 imported');
+});
