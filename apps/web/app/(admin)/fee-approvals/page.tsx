@@ -21,7 +21,16 @@ interface Req {
   requestedBy: string;
   createdAt: string;
 }
-type Scheme = Req & { schemeName: string; kind: string; fundedBy: string; reference: string | null };
+type Scheme = Req & {
+  schemeName: string;
+  kind: string;
+  fundedBy: string;
+  reference: string | null;
+  /** Set when the relief goes through an approval workflow. */
+  workflowRequestId: string | null;
+  workflowStatus: string | null;
+  workflowStep: string | null;
+};
 
 export default function FeeApprovalsPage() {
   const { me, can } = useSession();
@@ -94,7 +103,13 @@ export default function FeeApprovalsPage() {
                 </p>
                 <p>{c.reason}</p>
               </div>
-              {actions('scheme', c)}
+              {c.workflowStatus === 'in_progress' ? (
+                <Link href={`/approvals/${c.workflowRequestId}`} className="text-brand hover:underline">
+                  In approvals: {c.workflowStep}
+                </Link>
+              ) : (
+                actions('scheme', c)
+              )}
             </li>
           ))}
         </ul>

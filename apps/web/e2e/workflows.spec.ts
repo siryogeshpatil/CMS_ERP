@@ -150,3 +150,50 @@ test('the office sends leave through the workflow, and the vice principal approv
   await nav(page).getByRole('link', { name: 'My HR' }).click();
   await expect(page.getByRole('listitem', { name: `Casual leave ${leaveDay}` })).toContainText('Approved');
 });
+
+test('the office sends fee relief through the workflow, and deciding it needs MFA', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Scholarships and discounts' }).click();
+  await page.getByLabel('Institution').first().selectOption({ label: COLLEGE });
+  const relief = page.getByRole('form', { name: 'Relief approval' });
+  await relief.getByLabel('Approval workflow for relief').selectOption({ label: 'Staff letters' });
+  await relief.getByRole('button', { name: 'Save' }).click();
+  await expect(relief).toContainText('Saved');
+
+  await page.getByRole('button', { name: 'New scheme' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await d.getByLabel('Code').fill('SIBLING');
+  await d.getByLabel('Name *').fill('Sibling discount');
+  await d.getByLabel('Kind').selectOption('discount');
+  await d.getByLabel('Funded by').selectOption('institution');
+  await d.getByLabel('Worth').selectOption('fixed');
+  await d.getByLabel('Amount (₹)').fill('1000');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('row', { name: 'Sibling discount' })).toContainText('₹1,000.00 off the invoice');
+
+  await nav(page).getByRole('link', { name: 'Invoices', exact: true }).click();
+  await page.getByLabel('Search').fill('Rohan');
+  await page.getByRole('row', { name: /Rohan Deshmukh/ }).getByRole('link').click();
+  await page.getByRole('button', { name: 'Apply scholarship or discount' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Scheme').selectOption({ label: 'Sibling discount (Discount)' });
+  await d.getByLabel('Reason').fill('Sister in the second year');
+  await d.getByRole('button', { name: 'Send for approval' }).click();
+  await expect(d).toBeHidden();
+
+  await nav(page).getByRole('link', { name: 'Fee approvals' }).click();
+  await expect(page.getByRole('listitem', { name: 'Sibling discount for Rohan Deshmukh' })).toContainText("In approvals: Vice principal's approval");
+
+  // The vice principal signs in without MFA: the workflow lets them decide the step, but money
+  // decisions still need MFA.
+  await page.context().clearCookies();
+  await signIn(page, vp.email, vp.password);
+  await nav(page).getByRole('link', { name: 'Approvals', exact: true }).click();
+  const task = page.getByRole('listitem', { name: /^Sibling discount · / });
+  await expect(task).toContainText('Fee relief');
+  await expect(task).not.toContainText('Rohan');
+  await task.getByRole('link').first().click();
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.getByText(/Enable MFA on your account/)).toBeVisible();
+});

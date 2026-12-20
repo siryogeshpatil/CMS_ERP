@@ -66,7 +66,7 @@ const REQUEST = `
   select q.id, q.version, q.institution_id as "institutionId", q.institution_name as "institutionName", q.request_type_id as "requestTypeId",
          q.type_name as "typeName", q.title, q.details, q.status, q.current_seq as "currentStep", q.step_count as "stepCount",
          q.current_step_name as "currentStepName", q.steps, q.due_at as "dueAt", q.overdue, q.decided_at as "decidedAt", q.created_at as "createdAt",
-         q.requester_id as "requesterId", q.requester_name as "requesterName", q.department_name as "departmentName"
+         q.requester_id as "requesterId", q.requester_name as "requesterName", q.department_name as "departmentName", q.subject
     from wfl.request_list q`;
 
 /**
@@ -246,7 +246,9 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
 
   act(access: AccessContext, id: string, version: number | undefined, input: z.infer<typeof actFields>) {
     return this.run(access, async (tx) => {
-      await this.detail(tx, access, id);
+      const r = await this.detail(tx, access, id);
+      // Deciding fee relief moves money, so it needs MFA as a direct decision would.
+      if (r.subject === 'concession' && (input.action === 'approve' || input.action === 'reject')) access.requireMfaAs('fin.concession.approve');
       await tx.query('select wfl.act($1, $2, $3, $4)', [id, input.action, input.comment ?? null, version ?? null]);
       return this.detail(tx, access, id);
     });
@@ -276,7 +278,8 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
       history,
       assignees,
       canAct,
-      canWithdraw: isRequester && r.status === 'in_progress',
+      // Leave is withdrawn from My HR; fee relief is not withdrawn, an approver rejects it.
+      canWithdraw: isRequester && r.status === 'in_progress' && !r.subject,
       canComment: isRequester || canAct || !!acted,
     };
   }

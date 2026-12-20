@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
@@ -29,6 +29,22 @@ export class FeeHeadsController {
   @Patch(':id') @RequirePermission(CONFIG)
   async update(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
     return withEtag(res, await this.s.updateHead(a, parseId(id), parseIfMatch(m), parse(S.headUpdate, b)));
+  }
+}
+
+/** An institution's fee settings: the approval workflow fee relief goes through. */
+@Controller('fee-settings')
+export class FeeSettingsController {
+  constructor(private readonly s: FeesService) {}
+
+  @Get() @RequirePermission(CONFIG, VIEW)
+  get(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.getSettings(a, parse(z.object({ institutionId: uuid }), q).institutionId);
+  }
+
+  @Put() @RequirePermission(CONFIG)
+  put(@Access() a: AccessContext, @Headers('if-match') m: string | undefined, @Body() b: unknown) {
+    return this.s.putSettings(a, m ? parseIfMatch(m) : null, parse(S.feeSettingsPut, b));
   }
 }
 
