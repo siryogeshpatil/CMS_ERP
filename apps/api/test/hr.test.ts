@@ -274,8 +274,10 @@ describe('leave', () => {
     expect((await hod.post('/leave-adjustments', { staffId: ids.faculty, leaveTypeId: ids.cl, leaveYear: year, days: 2, reason: 'Not allowed' })).status).toBe(403);
     const other = await instC.post('/leave-types', { institutionId: w.institutions.c, code: 'CL', name: 'Casual leave', annualQuota: 12 });
     expect((await hr.post('/leave-adjustments', { staffId: ids.faculty, leaveTypeId: other.body.id, leaveYear: year, days: 2, reason: 'Wrong college' })).status).toBe(409);
-    // HR enters leave already taken.
-    const entered = await hr.post('/leave-requests', { staffId: ids.faculty, leaveTypeId: ids.ml, fromDate: day(-50), toDate: day(-50), reason: 'Fever, informed by phone' });
+    // HR enters leave already taken, on a weekday about seven weeks ago (Saturday and Sunday are off).
+    let back = -50;
+    while ([0, 6].includes(new Date(`${day(back)}T00:00:00Z`).getUTCDay())) back -= 1;
+    const entered = await hr.post('/leave-requests', { staffId: ids.faculty, leaveTypeId: ids.ml, fromDate: day(back), toDate: day(back), reason: 'Fever, informed by phone' });
     expect(entered.status, JSON.stringify(entered.body)).toBe(201);
     const detail = await hr.get(`/staff/${ids.faculty}?leaveYear=${year}`);
     expect(detail.body.adjustments[0]).toMatchObject({ typeCode: 'CL', days: 2, createdBy: 'Harini HR' });

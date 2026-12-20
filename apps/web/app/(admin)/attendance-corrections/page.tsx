@@ -25,6 +25,10 @@ interface Correction {
   fromCode: string | null;
   toCode: string;
   canDecide: boolean;
+  /** Set when the correction goes through an approval workflow. */
+  workflowRequestId: string | null;
+  workflowStatus: string | null;
+  workflowStep: string | null;
 }
 
 export default function CorrectionsPage() {
@@ -90,7 +94,11 @@ export default function CorrectionsPage() {
                     {c.decidedByName ? <div className="text-xs text-muted">by {c.decidedByName}{c.decisionNote ? `: ${c.decisionNote}` : ''}</div> : null}
                   </td>
                   <td className="px-4 py-2 text-right whitespace-nowrap">
-                    {c.canDecide ? (
+                    {c.status === 'pending' && c.workflowStatus === 'in_progress' ? (
+                      <Link href={`/approvals/${c.workflowRequestId}`} className="text-brand hover:underline">
+                        In approvals: {c.workflowStep}
+                      </Link>
+                    ) : c.canDecide ? (
                       <>
                         <Button variant="secondary" onClick={() => setDeciding({ c, decision: 'approve' })}>
                           Approve

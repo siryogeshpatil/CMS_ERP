@@ -82,20 +82,30 @@ export class AttendanceService {
       if (!access.has('att.settings.manage', { groupId, institutionId }) && !access.has('tt.timetable.view', { groupId, institutionId })) {
         throw forbidden('Missing permission att.settings.manage for this scope');
       }
-      return { institutionId, ...((await this.settings(tx, institutionId)) ?? { markingWindowHours: null, warningMarginPercent: null }) };
+      return {
+        institutionId,
+        ...((await this.settings(tx, institutionId)) ?? { markingWindowHours: null, warningMarginPercent: null, correctionWorkflowId: null, correctionWorkflowName: null }),
+      };
     });
   }
 
-  putSettings(access: AccessContext, institutionId: string, input: { markingWindowHours: number; warningMarginPercent: number }) {
+  putSettings(access: AccessContext, institutionId: string, input: S.SettingsPut) {
     return this.db.tx(access, async (tx) => {
       const groupId = await this.groupOf(tx, institutionId);
       access.assert('att.settings.manage', { groupId, institutionId });
+      if (input.correctionWorkflowId) {
+        const wf = (await tx.query('select active from wfl.workflows where id = $1 and institution_id = $2', [input.correctionWorkflowId, institutionId])).rows[0];
+        if (!wf) throw unprocessable('Choose a workflow of this institution', [{ path: 'correctionWorkflowId', message: 'not a workflow of this institution' }]);
+        if (!wf.active) throw unprocessable('This workflow is inactive', [{ path: 'correctionWorkflowId', message: 'inactive' }]);
+      }
+      const keep = input.correctionWorkflowId === undefined;
       await tx.query(
-        `insert into att.settings (group_id, institution_id, marking_window_hours, warning_margin_percent, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $5)
+        `insert into att.settings (group_id, institution_id, marking_window_hours, warning_margin_percent, correction_workflow_id, created_by, updated_by)
+         values ($1, $2, $3, $4, $6, $5, $5)
          on conflict (institution_id) do update set marking_window_hours = excluded.marking_window_hours,
-           warning_margin_percent = excluded.warning_margin_percent`,
-        [groupId, institutionId, input.markingWindowHours, input.warningMarginPercent, access.user.id],
+           warning_margin_percent = excluded.warning_margin_percent,
+           correction_workflow_id = case when $7 then att.settings.correction_workflow_id else excluded.correction_workflow_id end`,
+        [groupId, institutionId, input.markingWindowHours, input.warningMarginPercent, access.user.id, keep ? null : input.correctionWorkflowId, keep],
       );
       return { institutionId, ...(await this.settings(tx, institutionId)) };
     });
@@ -232,8 +242,11 @@ export class AttendanceService {
                 c.enrolment_id as "enrolmentId", e.enrolment_no as "enrolmentNo",
                 concat_ws(' ', s.first_name, s.middle_name, s.last_name) as "studentName",
                 fc.code as "fromCode", tc.code as "toCode",
-                c.group_id as "groupId", c.institution_id as "institutionId", p.department_id as "departmentId"
+                c.group_id as "groupId", c.institution_id as "institutionId", p.department_id as "departmentId",
+                c.workflow_request_id as "workflowRequestId", wq.status as "workflowStatus",
+                case when wq.status = 'in_progress' then wq.steps -> (wq.current_seq - 1) ->> 'name' end as "workflowStep"
            from att.corrections c
+           left join wfl.requests wq on wq.id = c.workflow_request_id
            join tt.lectures l on l.id = c.lecture_id
            join acad.subjects sub on sub.id = l.subject_id
            join acad.batches b on b.id = l.batch_id
@@ -254,7 +267,11 @@ export class AttendanceService {
       return {
         data: page
           .filter((r) => r.requestedBy === access.user.id || access.has('att.correction.approve', targetOf(r)))
-          .map((r) => ({ ...r, canDecide: r.status === 'pending' && r.requestedBy !== access.user.id && access.has('att.correction.approve', targetOf(r)) })),
+          .map((r) => ({
+            ...r,
+            canDecide:
+              r.status === 'pending' && r.workflowStatus !== 'in_progress' && r.requestedBy !== access.user.id && access.has('att.correction.approve', targetOf(r)),
+          })),
         nextCursor: more ? page[page.length - 1].id : null,
       };
     });
@@ -317,6 +334,8 @@ export class AttendanceService {
         const l = await this.tt.lectureView(tx, c.lectureId as string);
         access.assert('att.correction.approve', targetOf(l));
         if (c.requestedBy === access.user.id) throw forbidden('You cannot decide your own correction request');
+        const wf = (await tx.query('select q.status from att.corrections c join wfl.requests q on q.id = c.workflow_request_id where c.id = $1', [id])).rows[0];
+        if (wf?.status === 'in_progress') throw conflict('This correction is in an approval workflow; it is decided in Approvals');
         const row = await updateRow<Row>(
           tx,
           CORRECTIONS,
@@ -688,11 +707,14 @@ export class AttendanceService {
 
   private async settings(tx: Tx, institutionId: string) {
     const { rows } = await tx.query(
-      `select version, marking_window_hours as "markingWindowHours", warning_margin_percent::float8 as "warningMarginPercent"
-         from att.settings where institution_id = $1`,
+      `select s.version, s.marking_window_hours as "markingWindowHours", s.warning_margin_percent::float8 as "warningMarginPercent",
+              s.correction_workflow_id as "correctionWorkflowId", w.name as "correctionWorkflowName"
+         from att.settings s left join wfl.workflows w on w.id = s.correction_workflow_id where s.institution_id = $1`,
       [institutionId],
     );
-    return rows[0] as { version: number; markingWindowHours: number; warningMarginPercent: number } | undefined;
+    return rows[0] as
+      | { version: number; markingWindowHours: number; warningMarginPercent: number; correctionWorkflowId: string | null; correctionWorkflowName: string | null }
+      | undefined;
   }
 
   private async groupOf(tx: Tx, institutionId: string): Promise<string> {

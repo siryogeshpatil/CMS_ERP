@@ -20,6 +20,8 @@ export const statusCodeListQuery = z.object({ groupId: uuid.optional(), status: 
 export const settingsPut = z.strictObject({
   markingWindowHours: z.number().int().min(0).max(720),
   warningMarginPercent: z.number().min(0).max(50),
+  /** The workflow correction requests go through; null to decide them directly; left out to keep it as it is. */
+  correctionWorkflowId: uuid.nullable().optional(),
 });
 
 export const markAttendance = z.strictObject({
@@ -73,3 +75,4 @@ export type StatusCodeCreate = z.infer<typeof statusCodeCreate>;
 export type StatusCodeUpdate = z.infer<typeof statusCodeUpdate>;
 export type MarkAttendance = z.infer<typeof markAttendance>;
 export type CorrectionCreate = z.infer<typeof correctionCreate>;
+export type SettingsPut = z.infer<typeof settingsPut>;
