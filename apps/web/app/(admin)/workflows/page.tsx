@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
+import { rupees } from '@/components/fees';
 import type { Step } from '@/components/requests';
 import { Alert, Badge, Button, Dialog, Field, Input, PageHeader, Select, Textarea } from '@/components/ui';
 import { api, type Page, post } from '@/lib/api';
@@ -16,8 +17,8 @@ interface Workflow {
   requestTypes: number;
   openRequests: number;
 }
-type Draft = { name: string; roleId: string; scope: 'department' | 'institution'; slaHours: string };
-const blank = (): Draft => ({ name: '', roleId: '', scope: 'institution', slaHours: '48' });
+type Draft = { name: string; roleId: string; scope: 'department' | 'institution'; slaHours: string; minAmount: string };
+const blank = (): Draft => ({ name: '', roleId: '', scope: 'institution', slaHours: '48', minAmount: '' });
 
 export default function WorkflowsPage() {
   const institutions = useResource<Page<{ id: string; name: string }>>('/institutions?limit=200');
@@ -72,6 +73,7 @@ export default function WorkflowsPage() {
                 {w.steps.map((s) => (
                   <li key={s.seq}>
                     {s.name}: {s.roleName}, {s.scope === 'department' ? "requester's department" : 'whole institution'}, within {s.slaHours} hours
+                    {s.minAmount ? `, only from ${rupees(s.minAmount)}` : ''}
                   </li>
                 ))}
               </ol>
@@ -121,7 +123,7 @@ function WorkflowDialog({
     setLast(open);
     if (open) {
       setV({ name: current?.name ?? '', description: current?.description ?? '', active: current?.active ?? true });
-      setSteps(current ? current.steps.map((s) => ({ name: s.name, roleId: s.roleId, scope: s.scope, slaHours: String(s.slaHours) })) : [blank()]);
+      setSteps(current ? current.steps.map((s) => ({ name: s.name, roleId: s.roleId, scope: s.scope, slaHours: String(s.slaHours), minAmount: s.minAmount ? String(s.minAmount) : '' })) : [blank()]);
       setError('');
     }
   }
@@ -134,7 +136,7 @@ function WorkflowDialog({
   const save = async () => {
     setBusy(true);
     setError('');
-    const body = { ...v, steps: steps.map((s) => ({ ...s, slaHours: Number(s.slaHours) })) };
+    const body = { ...v, steps: steps.map((s) => ({ ...s, slaHours: Number(s.slaHours), minAmount: s.minAmount.trim() ? Number(s.minAmount) : null })) };
     try {
       if (current) await api('PATCH', `/workflows/${current.id}`, { body, ifMatch: current.version });
       else await post('/workflows', { ...body, institutionId });
@@ -159,7 +161,7 @@ function WorkflowDialog({
         <fieldset className="space-y-3">
           <legend className="mb-1 text-sm font-medium">Steps, in order</legend>
           {steps.map((s, i) => (
-            <div key={i} role="group" aria-label={`Step ${i + 1}`} className="grid gap-2 rounded-md border border-line p-3 md:grid-cols-[1fr_1fr_1fr_6rem_auto]">
+            <div key={i} role="group" aria-label={`Step ${i + 1}`} className="grid gap-2 rounded-md border border-line p-3 md:grid-cols-[1fr_1fr_1fr_5rem_8rem_auto]">
               <Field label="Step name" required>
                 {(id) => <Input id={id} value={s.name} maxLength={80} onChange={(e) => setStep(i, { name: e.target.value })} />}
               </Field>
@@ -185,6 +187,11 @@ function WorkflowDialog({
               </Field>
               <Field label="Hours">
                 {(id) => <Input id={id} type="number" min={1} max={2160} value={s.slaHours} onChange={(e) => setStep(i, { slaHours: e.target.value })} />}
+              </Field>
+              <Field label="Only from ₹" hint="Fee relief of at least this amount; empty for every request">
+                {(id, desc) => (
+                  <Input id={id} aria-describedby={desc} type="number" min={0.01} step="0.01" value={s.minAmount} onChange={(e) => setStep(i, { minAmount: e.target.value })} />
+                )}
               </Field>
               <div className="flex items-end gap-1 pb-1 text-sm">
                 <button type="button" aria-label={`Move step ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)} className="px-1 disabled:opacity-30">

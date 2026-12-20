@@ -14,6 +14,14 @@ const step = z.strictObject({
   roleId: uuid,
   scope: z.enum(['department', 'institution']),
   slaHours: z.number().int().min(1).max(2160),
+  /** The step applies only to requests for at least this many rupees (fee relief); null for every request. */
+  minAmount: z
+    .number()
+    .positive()
+    .max(100_000_000)
+    .refine((v) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6, 'at most two decimals')
+    .nullable()
+    .default(null),
 });
 const workflowBase = z.strictObject({
   name: z.string().trim().min(3).max(120),
@@ -51,7 +59,8 @@ export const requestQuery = z.object({
 
 const WORKFLOW = `
   select w.id, w.version, w.institution_id as "institutionId", w.name, w.description, w.active,
-         coalesce((select jsonb_agg(jsonb_build_object('seq', s.seq, 'name', s.name, 'roleId', s.role_id, 'roleName', r.name, 'scope', s.scope, 'slaHours', s.sla_hours) order by s.seq)
+         coalesce((select jsonb_agg(jsonb_build_object('seq', s.seq, 'name', s.name, 'roleId', s.role_id, 'roleName', r.name, 'scope', s.scope, 'slaHours', s.sla_hours,
+                                            'minAmount', s.min_amount::float8) order by s.seq)
                      from wfl.steps s join iam.roles r on r.id = s.role_id where s.workflow_id = w.id), '[]') as steps,
          (select count(*)::int from wfl.request_types t where t.workflow_id = w.id) as "requestTypes",
          (select count(*)::int from wfl.requests q join wfl.request_types t on t.id = q.request_type_id where t.workflow_id = w.id and q.status = 'in_progress') as "openRequests"
@@ -66,7 +75,7 @@ const REQUEST = `
   select q.id, q.version, q.institution_id as "institutionId", q.institution_name as "institutionName", q.request_type_id as "requestTypeId",
          q.type_name as "typeName", q.title, q.details, q.status, q.current_seq as "currentStep", q.step_count as "stepCount",
          q.current_step_name as "currentStepName", q.steps, q.due_at as "dueAt", q.overdue, q.decided_at as "decidedAt", q.created_at as "createdAt",
-         q.requester_id as "requesterId", q.requester_name as "requesterName", q.department_name as "departmentName", q.subject
+         q.requester_id as "requesterId", q.requester_name as "requesterName", q.department_name as "departmentName", q.subject, q.amount::float8 as amount
     from wfl.request_list q`;
 
 /**
@@ -140,6 +149,9 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
         access.user.id,
       ]);
       if (!u.rowCount) throw precondition();
+      if ((cur.requestTypes as number) > 0 && input.steps.every((s) => s.minAmount !== null)) {
+        throw invalid('Request types use this workflow, and their requests carry no amount: keep at least one step that applies to every request');
+      }
       // Requests already raised keep the steps they started with.
       await tx.query('delete from wfl.steps where workflow_id = $1', [id]);
       await this.writeSteps(tx, id, t, input.steps);
@@ -150,13 +162,24 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
   private async writeSteps(tx: Tx, workflowId: string, t: Target & { groupId: string }, steps: z.infer<typeof step>[]) {
     for (const [i, s] of steps.entries()) {
       await tx.query(
-        `insert into wfl.steps (group_id, institution_id, workflow_id, seq, name, role_id, scope, sla_hours) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [t.groupId, t.institutionId, workflowId, i + 1, s.name, s.roleId, s.scope, s.slaHours],
+        `insert into wfl.steps (group_id, institution_id, workflow_id, seq, name, role_id, scope, sla_hours, min_amount)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [t.groupId, t.institutionId, workflowId, i + 1, s.name, s.roleId, s.scope, s.slaHours, s.minAmount === null ? null : s.minAmount.toFixed(2)],
       );
     }
   }
 
   // ------------------------------------------------------------ request types
+
+  /** Requests raised from a type carry no amount, so its workflow needs a step that applies to every request. */
+  private async checkTypeWorkflow(tx: Tx, workflowId: string) {
+    const { rows } = await tx.query('select count(*) filter (where min_amount is null)::int as plain, count(*)::int as n from wfl.steps where workflow_id = $1', [
+      workflowId,
+    ]);
+    if (rows[0].n > 0 && rows[0].plain === 0) {
+      throw invalid('Every step of this workflow applies only from an amount, and requests of this type carry none: add a step that applies to every request');
+    }
+  }
 
   listTypes(access: AccessContext, institutionId: string) {
     return this.db.tx(access, async (tx) => {
@@ -168,6 +191,7 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
   createType(access: AccessContext, input: z.infer<typeof typeFields>) {
     return this.run(access, async (tx) => {
       const t = await this.institution(tx, access, input.institutionId, [M]);
+      await this.checkTypeWorkflow(tx, input.workflowId);
       const { rows } = await tx.query(
         `insert into wfl.request_types (group_id, institution_id, name, description, workflow_id, requesters, active, created_by, updated_by)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $8) returning id`,
@@ -181,6 +205,7 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
     return this.run(access, async (tx) => {
       const cur = await this.type(tx, id);
       await this.institution(tx, access, cur.institutionId, [M]);
+      await this.checkTypeWorkflow(tx, input.workflowId);
       const u = await tx.query(
         `update wfl.request_types set name = $3, description = $4, workflow_id = $5, requesters = $6, active = $7, updated_by = $8 where id = $1 and version = $2`,
         [id, version, input.name, input.description, input.workflowId, input.requesters, input.active, access.user.id],
@@ -325,3 +350,4 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
 }
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
+const invalid = (detail: string) => new Problem(422, 'validation', 'Validation failed', detail);

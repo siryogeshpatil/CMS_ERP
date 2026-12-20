@@ -246,3 +246,25 @@ test('a late attendance correction goes through the workflow, and the vice princ
   await page.getByLabel('Show').selectOption('rejected');
   await expect(page.getByText('The register shows him present all hour')).toBeVisible();
 });
+
+test('the office adds a trustee step that applies only to large fee relief', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Approval workflows' }).click();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('button', { name: 'New workflow' }).click();
+  const d = page.getByRole('dialog');
+  await d.getByRole('textbox', { name: 'Name *', exact: true }).fill('Fee relief');
+  let step = d.getByRole('group', { name: 'Step 1' });
+  await step.getByRole('textbox', { name: 'Step name *' }).fill('Vice principal');
+  await step.getByRole('combobox', { name: 'Decided by *' }).selectOption({ label: 'Vice Principal' });
+  await d.getByRole('button', { name: 'Add a step' }).click();
+  step = d.getByRole('group', { name: 'Step 2' });
+  await step.getByRole('textbox', { name: 'Step name *' }).fill('Trustee');
+  await step.getByRole('combobox', { name: 'Decided by *' }).selectOption({ label: 'Institution Administrator' });
+  await step.getByLabel('Only from ₹').fill('25000');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  const item = page.getByRole('listitem', { name: 'Fee relief', exact: true });
+  await expect(item).toContainText('Vice principal: Vice Principal, whole institution, within 48 hours');
+  await expect(item).toContainText('Trustee: Institution Administrator, whole institution, within 48 hours, only from ₹25,000.00');
+});
