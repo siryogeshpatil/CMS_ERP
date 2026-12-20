@@ -12,6 +12,11 @@ export default function AttendanceSettingsPage() {
   const [inst, setInst] = useState('');
   const [hours, setHours] = useState('');
   const [margin, setMargin] = useState('');
+  const [workflow, setWorkflow] = useState('');
+  const [workflowName, setWorkflowName] = useState<string | null>(null);
+  const [workflows, setWorkflows] = useState<{ id: string; name: string; active: boolean }[]>([]);
+  // Workflows are listed to those who manage them; others see the chosen one by name and keep it.
+  const chooses = can('wfl.workflow.manage');
   // The current settings must load before they can be changed, or the load would overwrite the change.
   const [loaded, setLoaded] = useState('');
   const [busy, setBusy] = useState(false);
@@ -30,14 +35,23 @@ export default function AttendanceSettingsPage() {
     setNotice(null);
     setLoaded('');
     if (!inst) return;
-    get<{ markingWindowHours: number | null; warningMarginPercent: number | null }>(`/attendance-settings/${inst}`)
+    get<{ markingWindowHours: number | null; warningMarginPercent: number | null; correctionWorkflowId: string | null; correctionWorkflowName: string | null }>(
+      `/attendance-settings/${inst}`,
+    )
       .then((s) => {
         setHours(s.markingWindowHours === null ? '' : String(s.markingWindowHours));
         setMargin(s.warningMarginPercent === null ? '' : String(s.warningMarginPercent));
+        setWorkflow(s.correctionWorkflowId ?? '');
+        setWorkflowName(s.correctionWorkflowName);
         setLoaded(inst);
       })
       .catch((e) => setError(errorText(e)));
-  }, [inst]);
+    if (chooses) {
+      get<{ data: { id: string; name: string; active: boolean }[] }>(`/workflows?institutionId=${inst}`)
+        .then((r) => setWorkflows(r.data))
+        .catch((e) => setError(errorText(e)));
+    }
+  }, [inst, chooses]);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,7 +59,12 @@ export default function AttendanceSettingsPage() {
     setError(null);
     setNotice(null);
     try {
-      await api('PUT', `/attendance-settings/${inst}`, { body: { markingWindowHours: Number(hours), warningMarginPercent: Number(margin) } });
+      await api('PUT', `/attendance-settings/${inst}`, { body: {
+          markingWindowHours: Number(hours),
+          warningMarginPercent: Number(margin),
+          ...(chooses ? { correctionWorkflowId: workflow || null } : {}),
+        },
+      });
       setNotice('Saved.');
     } catch (err) {
       setError(errorText(err));
@@ -85,6 +104,24 @@ export default function AttendanceSettingsPage() {
         <Field label="Alert margin (percentage points above the minimum)" required hint="Students below the regulation minimum plus this margin get a shortage alert">
           {(id) => <Input id={id} type="number" min={0} max={50} step="any" required value={margin} onChange={(e) => setMargin(e.target.value)} disabled={loaded !== inst} />}
         </Field>
+        {chooses ? (
+          <Field label="Approval workflow for corrections" hint="Each correction request then goes through the workflow's steps in Approvals. With none, approvers decide them under Attendance corrections">
+            {(id) => (
+              <Select id={id} value={workflow} onChange={(e) => setWorkflow(e.target.value)} disabled={loaded !== inst}>
+                <option value="">None: decide corrections directly</option>
+                {workflows
+                  .filter((x) => x.active || x.id === workflow)
+                  .map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.name}
+                    </option>
+                  ))}
+              </Select>
+            )}
+          </Field>
+        ) : loaded && loaded === inst ? (
+          <p className="text-sm">Approval workflow for corrections: {workflowName ?? 'none; approvers decide them directly'}.</p>
+        ) : null}
         {can('att.settings.manage') ? (
           <Button type="submit" busy={busy} disabled={loaded !== inst}>
             Save

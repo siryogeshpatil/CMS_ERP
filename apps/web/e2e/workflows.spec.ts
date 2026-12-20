@@ -197,3 +197,52 @@ test('the office sends fee relief through the workflow, and deciding it needs MF
   await page.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByText(/Enable MFA on your account/)).toBeVisible();
 });
+
+test('a late attendance correction goes through the workflow, and the vice principal turns it down', async ({ page }) => {
+  // Close the marking window for now and send corrections through the staff letters workflow.
+  const setUp = async (hours: string, workflow: string) => {
+    await nav(page).getByRole('link', { name: 'Attendance settings' }).click();
+    await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+    await expect(page.getByLabel(/Marking window/)).toBeEnabled();
+    await page.getByLabel(/Marking window/).fill(hours);
+    await page.getByLabel('Approval workflow for corrections').selectOption({ label: workflow });
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('Saved.')).toBeVisible();
+  };
+  await asAdmin(page);
+  await setUp('0', 'Staff letters');
+
+  await page.context().clearCookies();
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'Lectures', exact: true }).click();
+  await page.getByRole('row', { name: /COM101 Lecture/ }).first().getByRole('link', { name: 'COM101 Lecture' }).click();
+  const reg = page.getByRole('region', { name: 'Attendance register' });
+  await reg.getByRole('row', { name: /Rohan Deshmukh/ }).getByRole('button', { name: 'Request correction' }).click();
+  const d = page.getByRole('dialog');
+  const to = d.getByLabel('Correct mark');
+  await to.selectOption((await to.locator('option', { hasText: 'Absent' }).getAttribute('value'))!);
+  await d.getByLabel('Reason').fill('Left after the first ten minutes');
+  await d.getByRole('button', { name: 'Send request' }).click();
+  await expect(page.getByText('Correction requested.')).toBeVisible();
+
+  await nav(page).getByRole('link', { name: 'Attendance corrections' }).click();
+  await expect(page.getByRole('link', { name: "In approvals: Vice principal's approval" })).toBeVisible();
+
+  await page.context().clearCookies();
+  await signIn(page, vp.email, vp.password);
+  await nav(page).getByRole('link', { name: 'Approvals', exact: true }).click();
+  const task = page.getByRole('listitem', { name: /^COM101 lecture / });
+  await expect(task).toContainText('Attendance correction');
+  await expect(task).not.toContainText('Rohan');
+  await task.getByRole('link').first().click();
+  await page.getByLabel('Comment or reason').fill('The register shows him present all hour');
+  await page.getByRole('button', { name: 'Do not approve' }).click();
+  await expect(page.getByText('Not approved', { exact: true }).first()).toBeVisible();
+
+  await page.context().clearCookies();
+  await asAdmin(page);
+  await setUp('48', 'None: decide corrections directly');
+  await nav(page).getByRole('link', { name: 'Attendance corrections' }).click();
+  await page.getByLabel('Show').selectOption('rejected');
+  await expect(page.getByText('The register shows him present all hour')).toBeVisible();
+});
