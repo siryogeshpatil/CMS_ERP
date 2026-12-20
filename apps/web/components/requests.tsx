@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { api, post } from '@/lib/api';
 import { errorText, useResource } from './academics';
+import { rupees } from './fees';
 import { when } from './exams';
 import { Alert, Badge, Button, Dialog, Field, Input, Select, Textarea } from './ui';
 
@@ -15,6 +16,8 @@ export interface Step {
   roleName: string;
   scope: 'department' | 'institution';
   slaHours: number;
+  /** The step applies only to requests for at least this many rupees. */
+  minAmount?: number | null;
 }
 export interface RequestRow {
   id: string;
@@ -34,6 +37,8 @@ export interface RequestRow {
   createdAt: string;
   requesterName: string;
   departmentName: string | null;
+  /** The amount the request is for (fee relief), which decides the steps that apply. */
+  amount?: number | null;
 }
 interface Detail extends RequestRow {
   history: { id: string; action: string; step: number | null; comment: string | null; at: string; by: string | null }[];
@@ -130,6 +135,7 @@ export function RequestDetail({ id }: { id: string }) {
             <p className="text-sm text-muted">
               {d.typeName} · {d.institutionName} · raised by {d.requesterName}
               {d.departmentName ? `, ${d.departmentName}` : ''} on {when(d.createdAt)}
+              {d.amount !== null && d.amount !== undefined ? ` · for ${rupees(d.amount)}` : ''}
             </p>
           </div>
           <RequestBadge r={d} />
@@ -145,7 +151,8 @@ export function RequestDetail({ id }: { id: string }) {
             const current = d.status === 'in_progress' && s.seq === d.currentStep;
             return (
               <li key={s.seq} aria-current={current ? 'step' : undefined} className={current ? 'font-medium' : done ? 'text-muted' : ''}>
-                {done ? '✓' : current ? '→' : '○'} {s.seq}. {s.name} ({s.roleName}, {s.scope === 'department' ? 'department' : 'institution'}, {s.slaHours} h)
+                {done ? '✓' : current ? '→' : '○'} {s.seq}. {s.name} ({s.roleName}, {s.scope === 'department' ? 'department' : 'institution'}, {s.slaHours} h
+                {s.minAmount ? `, from ${rupees(s.minAmount)}` : ''})
                 {current ? (
                   <span className="block pl-5 text-xs text-muted">
                     Due {when(d.dueAt)}
