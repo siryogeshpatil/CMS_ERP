@@ -23,6 +23,7 @@ const LEFT = 12 - ((m + 12 - 4) % 12);
 test('the office adds an income tax component and enters the year’s rules', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Payroll' }).click();
+  await expect(page.getByRole('heading', { name: 'Payroll', exact: true })).toBeVisible();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
   const comps = page.getByRole('region', { name: 'Salary components' });
   await comps.getByRole('button', { name: 'New component' }).click();
@@ -50,7 +51,10 @@ test('the office adds an income tax component and enters the year’s rules', as
   await expect(page.getByRole('listitem', { name: `Old regime ${FY_LABEL}` })).toContainText('10% above');
 
   await nav(page).getByRole('link', { name: 'Payroll' }).click();
+  await expect(page.getByRole('heading', { name: 'Payroll', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'PF, ESI, tax and bank details' }).click();
+  // Wait for the page itself, or the institution may be picked on the page being left.
+  await expect(page.getByRole('heading', { name: 'PF, ESI, tax and bank details' })).toBeVisible();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
   const form = page.getByRole('form', { name: 'College details' });
   await form.getByLabel('Income tax is the deduction').selectOption({ label: 'Income tax' });
@@ -71,6 +75,7 @@ test('Faculty One declares savings in My HR', async ({ page }) => {
 test('last month’s payroll deducts the month’s share of the year’s tax', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Payroll' }).click();
+  await expect(page.getByRole('heading', { name: 'Payroll', exact: true })).toBeVisible();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
   await page.getByRole('form', { name: 'Prepare payroll' }).getByLabel('Month').fill(LAST);
   await page.getByRole('button', { name: 'Prepare payroll' }).click();
