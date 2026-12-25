@@ -88,7 +88,9 @@ export default defineConfig({
         MAIL_OUTBOX_DIR: OUTBOX,
         FILE_STORAGE_DIR: path.join(os.tmpdir(), 'ucmaqs-e2e-files'),
         // The stories sign in far more often than a person would; keep the limiter on but roomier.
-        AUTH_RATE_LIMIT_PER_MINUTE: '60',
+        // On a fast CI runner the stories reached 60 sign-ins a minute for the admin, and the next
+        // sign-in was refused (seen in the exam fee stories), so allow more.
+        AUTH_RATE_LIMIT_PER_MINUTE: '300',
         PGSUPER_URL: process.env.PGSUPER_URL ?? 'postgres://postgres@localhost:5432/postgres',
         SEED_ADMIN_EMAIL: E2E.admin.email,
         SEED_ADMIN_PASSWORD: E2E.admin.password,
