@@ -7,13 +7,14 @@ import { FormDialog } from '@/components/form-dialog';
 import { useInstitutionChoice } from '@/components/library';
 import { Alert, Badge, Button, EmptyState, PageHeader } from '@/components/ui';
 import { post } from '@/lib/api';
-import { SessionFields, sessionBody, type ExamSession, type Term } from './shared';
+import { SessionFields, sessionBody, type ExamSession, type Round, type Term } from './shared';
 
 /** EXM-07: exam sessions, each with its papers, hall tickets, seating and invigilators. */
 export default function ExamSessionsPage() {
   const { institutionId, picker } = useInstitutionChoice();
   const list = useResource<{ data: ExamSession[] }>(institutionId ? `/exam-sessions?institutionId=${institutionId}` : null);
   const terms = useResource<{ data: Term[] }>(institutionId ? '/academic-terms?limit=200' : null);
+  const rounds = useResource<{ data: Round[] }>(institutionId ? `/reexam-rounds?institutionId=${institutionId}` : null);
   const [adding, setAdding] = useState(false);
   const mine = (terms.data?.data ?? []).filter((t) => t.institutionId === institutionId);
 
@@ -36,7 +37,8 @@ export default function ExamSessionsPage() {
                   {s.name}
                 </Link>
                 <p className="text-sm text-muted">
-                  {s.code} · {s.termLabel} · {s.paperCount} papers · {s.issued} hall tickets issued, {s.withheld} withheld
+                  {s.code} · {s.termLabel}
+                  {s.reexamRoundName ? ` · re-exams: ${s.reexamRoundName}` : ''} · {s.paperCount} papers · {s.issued} hall tickets issued, {s.withheld} withheld
                 </p>
               </div>
               {s.status === 'published' ? <Badge tone="good">Published</Badge> : <Badge>Draft</Badge>}
@@ -48,7 +50,7 @@ export default function ExamSessionsPage() {
         open={adding}
         title="New exam session"
         initial={{ withholdForAttendance: 'true', withholdForDues: 'false' }}
-        fields={SessionFields(mine)}
+        fields={SessionFields(mine, rounds.data?.data ?? [])}
         submit={(x) => post('/exam-sessions', { institutionId, ...sessionBody(x) })}
         onClose={() => setAdding(false)}
         onDone={() => {
