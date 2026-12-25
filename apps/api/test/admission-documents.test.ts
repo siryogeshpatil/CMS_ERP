@@ -137,7 +137,7 @@ describe('office review', () => {
     expect((await upload(ids.scNo, ids.scToken, 'marksheet', PNG, 'marksheet.png')).status).toBe(200);
     expect((await officeUpload(instA, app.id, 'caste', PDF, 'caste certificate.pdf')).status).toBe(200);
     docs = await instA.get(`/applications/${app.id}/documents`);
-    const files = Object.fromEntries((docs.body.data as Doc[]).map((d) => [d.code, d.file]));
+    const files = Object.fromEntries((docs.body.data as Doc[]).map((d) => [d.code, d.file!]));
     expect(files.marksheet).toMatchObject({ status: 'uploaded', uploadedVia: 'applicant' });
     expect(files.caste).toMatchObject({ status: 'uploaded', uploadedVia: 'office' });
     for (const code of ['marksheet', 'caste']) {
