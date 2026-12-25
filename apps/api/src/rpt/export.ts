@@ -236,7 +236,7 @@ const HELV_BOLD = [
 ];
 
 /** Text the standard PDF fonts can show (WinAnsi): the rupee sign becomes "Rs", other characters outside Latin-1 become "?". */
-function winAnsi(s: string): string {
+export function winAnsi(s: string): string {
   return s
     .normalize('NFC')
     .replaceAll('₹', 'Rs ')
@@ -250,7 +250,7 @@ function winAnsi(s: string): string {
     .replace(/[^\u0020-\u007E\u00A0-\u00FF]/g, '?');
 }
 
-const widthOf = (s: string, size: number, bold = false) => {
+export const widthOf = (s: string, size: number, bold = false) => {
   const w = bold ? HELV_BOLD : HELV;
   let total = 0;
   for (const ch of s) {
@@ -267,7 +267,7 @@ function fit(s: string, width: number, size: number, bold = false): string {
   return `${out}...`;
 }
 
-const pdfString = (s: string) => `(${s.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)')})`;
+export const pdfString = (s: string) => `(${s.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)')})`;
 
 /** A landscape A4 table: title, filters, a repeated header row, and page numbers. */
 export function toPdf(t: Table): Buffer {
@@ -332,16 +332,23 @@ export function toPdf(t: Table): Buffer {
   }
   pages.push(ops.join('\n'));
 
-  // Assemble: 1 catalog, 2 pages, 3 font, 4 bold font, then a page and its content per page.
+  return assemble(
+    pages.map((body, i) => `${body}\nBT /F1 8 Tf ${W - M - 60} ${M - 12} Td ${pdfString(`Page ${i + 1} of ${pages.length}`)} Tj ET`),
+    W,
+    H,
+  );
+}
+
+/** Writes a PDF of pages of content streams in Helvetica (/F1) and Helvetica-Bold (/F2). */
+export function assemble(pages: string[], W: number, H: number): Buffer {
+  // 1 catalog, 2 pages, 3 font, 4 bold font, then a page and its content per page.
   const objects: string[] = [];
   const pageIds = pages.map((_, i) => 5 + i * 2);
   objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
   objects[2] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>`;
   objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
   objects[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
-  pages.forEach((body, i) => {
-    const footer = `BT /F1 8 Tf ${W - M - 60} ${M - 12} Td ${pdfString(`Page ${i + 1} of ${pages.length}`)} Tj ET`;
-    const content = `${body}\n${footer}`;
+  pages.forEach((content, i) => {
     objects[pageIds[i]] =
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${pageIds[i] + 1} 0 R >>`;
     objects[pageIds[i] + 1] = `<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`;

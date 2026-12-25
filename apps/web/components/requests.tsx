@@ -42,6 +42,8 @@ export interface RequestRow {
   departmentName: string | null;
   /** The amount the request is for (fee relief), which decides the steps that apply. */
   amount?: number | null;
+  /** The certificate or letter issued when the request was approved. */
+  letter?: { number: string; title: string; issuedOn: string } | null;
 }
 interface Detail extends RequestRow {
   history: { id: string; action: string; step: number | null; comment: string | null; at: string; by: string | null; onBehalfOf?: string | null }[];
@@ -144,6 +146,16 @@ export function RequestDetail({ id }: { id: string }) {
           <RequestBadge r={d} />
         </div>
         {d.details ? <p className="mt-3 whitespace-pre-wrap text-sm">{d.details}</p> : null}
+        {d.letter ? (
+          <div className="mt-3 flex flex-wrap items-center gap-3 rounded-md bg-surface px-3 py-2 text-sm">
+            <span>
+              {d.letter.title} issued under {d.letter.number}
+            </span>
+            <a className="font-medium text-brand underline" href={`/api/v1/requests/${d.id}/letter`} download>
+              Download {d.letter.title}
+            </a>
+          </div>
+        ) : null}
       </div>
 
       <section aria-label="Steps" className="rounded-lg border border-line bg-white p-4">

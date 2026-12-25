@@ -15,7 +15,11 @@ interface RequestType {
   workflowName: string;
   requesters: 'students' | 'staff' | 'everyone';
   active: boolean;
+  letterTitle: string | null;
+  letterBody: string | null;
+  signatory: string | null;
 }
+const PLACEHOLDERS = '{{name}}, {{enrolment_no}}, {{programme}}, {{batch}}, {{employee_code}}, {{designation}}, {{department}}, {{institution}}, {{date}}, {{number}}, {{title}}, {{details}}';
 const WHO = { students: 'Students', staff: 'Staff', everyone: 'Students and staff' };
 
 export default function RequestTypesPage() {
@@ -55,7 +59,7 @@ export default function RequestTypesPage() {
           <table aria-label="Request types" className="w-full text-sm">
             <thead className="bg-surface text-left text-muted">
               <tr>
-                {['Request', 'Who can ask', 'Workflow', ''].map((h) => (
+                {['Request', 'Who can ask', 'Workflow', 'Issues', ''].map((h) => (
                   <th key={h} className="px-3 py-2">
                     {h}
                   </th>
@@ -71,6 +75,7 @@ export default function RequestTypesPage() {
                   </td>
                   <td className="px-3 py-2">{WHO[t.requesters]}</td>
                   <td className="px-3 py-2">{t.workflowName}</td>
+                  <td className="px-3 py-2">{t.letterTitle ?? <span className="text-muted">Nothing</span>}</td>
                   <td className="px-3 py-2">
                     <button type="button" className="text-brand underline" aria-label={`Edit ${t.name}`} onClick={() => setEdit(t)}>
                       Edit
@@ -80,7 +85,7 @@ export default function RequestTypesPage() {
               ))}
               {!list.data.data.length ? (
                 <tr>
-                  <td colSpan={4} className="px-3 py-4 text-muted">
+                  <td colSpan={5} className="px-3 py-4 text-muted">
                     No request types yet.
                   </td>
                 </tr>
@@ -96,7 +101,16 @@ export default function RequestTypesPage() {
         title={current ? `Edit ${current.name}` : 'New request type'}
         initial={
           current
-            ? { name: current.name, description: current.description, workflowId: current.workflowId, requesters: current.requesters, active: String(current.active) }
+            ? {
+                name: current.name,
+                description: current.description,
+                workflowId: current.workflowId,
+                requesters: current.requesters,
+                active: String(current.active),
+                letterTitle: current.letterTitle ?? '',
+                letterBody: current.letterBody ?? '',
+                signatory: current.signatory ?? '',
+              }
             : { requesters: 'students', active: 'true' }
         }
         fields={[
@@ -111,9 +125,22 @@ export default function RequestTypesPage() {
           },
           { name: 'requesters', label: 'Who can ask', type: 'select', required: true, options: Object.entries(WHO).map(([value, label]) => ({ value, label })) },
           { name: 'active', label: 'Offered to people now', type: 'checkbox' },
+          { name: 'letterTitle', label: 'Certificate or letter title', hint: 'Leave the letter fields empty if approval issues nothing.' },
+          { name: 'letterBody', label: 'Letter text', type: 'textarea', hint: `Filled from the requester's records when the request is approved. You can use ${PLACEHOLDERS}.` },
+          { name: 'signatory', label: 'Signed by', hint: 'For example Principal or Registrar.' },
         ]}
         submit={(x) => {
-          const body = { name: x.name, description: x.description ?? '', workflowId: x.workflowId, requesters: x.requesters, active: x.active === 'true' };
+          const opt = (v?: string) => (v?.trim() ? v : null);
+          const body = {
+            name: x.name,
+            description: x.description ?? '',
+            workflowId: x.workflowId,
+            requesters: x.requesters,
+            active: x.active === 'true',
+            letterTitle: opt(x.letterTitle),
+            letterBody: opt(x.letterBody),
+            signatory: opt(x.signatory),
+          };
           return current ? api('PATCH', `/request-types/${current.id}`, { body, ifMatch: current.version }) : post('/request-types', { ...body, institutionId });
         }}
         onClose={() => setEdit(null)}
