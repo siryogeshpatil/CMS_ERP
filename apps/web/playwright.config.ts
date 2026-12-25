@@ -46,6 +46,7 @@ export default defineConfig({
     { name: 'workflows', testMatch: 'workflows.spec.ts', dependencies: ['notify-channels'] },
     { name: 'imports', testMatch: 'imports.spec.ts', dependencies: ['workflows'] },
     { name: 'privacy', testMatch: 'privacy.spec.ts', dependencies: ['imports'] },
+    { name: 'online-payments', testMatch: 'online-payments.spec.ts', dependencies: ['privacy'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
@@ -70,6 +71,8 @@ export default defineConfig({
         PGSUPER_URL: process.env.PGSUPER_URL ?? 'postgres://postgres@localhost:5432/postgres',
         SEED_ADMIN_EMAIL: E2E.admin.email,
         SEED_ADMIN_PASSWORD: E2E.admin.password,
+        // The pretend gateway page stands in for the real one.
+        PAYMENT_GATEWAY: 'dev',
       },
       reuseExistingServer: false,
       timeout: 60_000,

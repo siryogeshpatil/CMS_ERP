@@ -103,6 +103,7 @@ const sections: { title: string; items: NavItem[] }[] = [
     title: 'Finance',
     items: [
       { href: '/fee-invoices', label: 'Invoices', permission: 'fin.invoice.view' },
+      { href: '/online-payments', label: 'Online payments', permission: 'fin.invoice.view' },
       { href: '/fee-approvals', label: 'Fee approvals', permission: ['fin.concession.approve', 'fin.refund.approve'] },
       { href: '/fee-report', label: 'Fee report', permission: 'fin.report.view' },
       { href: '/fee-structures', label: 'Fee structures', permission: ['fin.config.manage', 'fin.invoice.view'] },

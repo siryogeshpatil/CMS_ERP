@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
+import { Gateway } from './gateway/gateway';
 import { DbService, type Tx } from '../common/db.service';
 import { forbidden, notFound, Problem } from '../common/problem';
 import { updateOf, uuid } from '../common/validation';
@@ -88,6 +89,8 @@ export const feeSettingsPut = z.strictObject({
   institutionId: uuid,
   /** The workflow scholarships, freeships, discounts and concessions go through; null to decide them directly. */
   concessionWorkflowId: uuid.nullable().default(null),
+  /** Let students pay fees online through the server's payment gateway; left out keeps the current setting. */
+  onlinePayments: z.boolean().optional(),
 });
 
 export const concessionPost = z.strictObject({
@@ -168,7 +171,10 @@ const REFUND = `
 /** FIN-01 and FIN-02: fee heads, structures, relief schemes, invoices, receipts, two-person approvals and the dues report. */
 @Injectable()
 export class FeesService {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly gateway: Gateway,
+  ) {}
 
   // ------------------------------------------------------------ configuration
 
@@ -220,16 +226,18 @@ export class FeesService {
         if (!wf.active) throw invalid('This workflow is inactive');
       }
       const s = (await tx.query('select version from fin.settings where institution_id = $1', [input.institutionId])).rows[0];
+      if (input.onlinePayments && !this.gateway.name) throw invalid('No payment gateway is set up on this server; ask whoever runs it to add one first');
       if (!s) {
         await tx.query(
-          'insert into fin.settings (institution_id, group_id, concession_workflow_id, created_by, updated_by) values ($1, $2, $3, $4, $4)',
-          [input.institutionId, groupId, input.concessionWorkflowId, access.user.id],
+          'insert into fin.settings (institution_id, group_id, concession_workflow_id, online_payments, created_by, updated_by) values ($1, $2, $3, $5, $4, $4)',
+          [input.institutionId, groupId, input.concessionWorkflowId, access.user.id, input.onlinePayments ?? false],
         );
       } else {
         if (version === null) throw new Problem(428, 'precondition-required', 'If-Match required', 'Send the version you are changing');
-        const r = await tx.query('update fin.settings set concession_workflow_id = $2, updated_by = $3 where institution_id = $1 and version = $4', [
-          input.institutionId, input.concessionWorkflowId, access.user.id, version,
-        ]);
+        const r = await tx.query(
+          'update fin.settings set concession_workflow_id = $2, online_payments = coalesce($5, online_payments), updated_by = $3 where institution_id = $1 and version = $4',
+          [input.institutionId, input.concessionWorkflowId, access.user.id, version, input.onlinePayments ?? null],
+        );
         if (!r.rowCount) throw precondition();
       }
       return this.settingsOf(tx, input.institutionId);
@@ -239,12 +247,20 @@ export class FeesService {
   private async settingsOf(tx: Tx, institutionId: string) {
     const s = (
       await tx.query(
-        `select f.version, f.concession_workflow_id as wf, w.name as wfname
+        `select f.version, f.concession_workflow_id as wf, w.name as wfname, f.online_payments as online
            from fin.settings f left join wfl.workflows w on w.id = f.concession_workflow_id where f.institution_id = $1`,
         [institutionId],
       )
     ).rows[0];
-    return { institutionId, version: s?.version ?? null, concessionWorkflowId: s?.wf ?? null, concessionWorkflowName: s?.wfname ?? null };
+    return {
+      institutionId,
+      version: s?.version ?? null,
+      concessionWorkflowId: s?.wf ?? null,
+      concessionWorkflowName: s?.wfname ?? null,
+      onlinePayments: s?.online ?? false,
+      /** The gateway this server is set up with, if any; its keys are never sent. */
+      gateway: this.gateway.name,
+    };
   }
 
   listSchemes(access: AccessContext, institutionId?: string) {

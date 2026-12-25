@@ -47,6 +47,9 @@ import {
 } from './ntf/delivery.controller';
 import { DeliveryService } from './ntf/delivery.service';
 import { Transport } from './ntf/transport';
+import { Gateway } from './fin/gateway/gateway';
+import { GatewayController, MyOnlinePaymentsController, OnlinePaymentsController } from './fin/online-payments.controller';
+import { OnlinePaymentsService } from './fin/online-payments.service';
 import { ExamSessionsController, HallTicketsController, MyExamsController } from './exm/schedule.controller';
 import { ScheduleService } from './exm/schedule.service';
 import { DelegationsController, RequestsController, RequestTypesController, WorkflowsController } from './wfl/workflow.controller';
@@ -215,6 +218,9 @@ export class AppModule {
         RequestsController,
         DelegationsController,
         ExamSessionsController,
+        MyOnlinePaymentsController,
+        GatewayController,
+        OnlinePaymentsController,
         HallTicketsController,
         MyExamsController,
         AnnouncementsController,
@@ -267,6 +273,8 @@ export class AppModule {
         DeliveryService,
         WorkflowService,
         ScheduleService,
+        OnlinePaymentsService,
+        Gateway,
         ImportService,
         PrivacyService,
       ],
