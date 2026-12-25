@@ -15,7 +15,7 @@ const rohan = { email: 'rohan.deshmukh@student.test', password: 'Rohan-studies-2
 const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026!' };
 const COLLEGE = 'Demo Arts and Commerce College';
 const SESSION = 'December 2026 end-semester';
-const EXAM_DAY = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+const EXAM_DAY = new Date(Date.now() + 7 * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const choose = async (select: Locator, text: string) => {
   const value = await select.locator('option', { hasText: text }).first().getAttribute('value');
   await select.selectOption(value!);

@@ -4,7 +4,7 @@ import pg from 'pg';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. The admin asked for a ₹20,000 government freeship on Rohan Deshmukh's BCom first
+// Runs after the teaching plans. The admin asked for a ₹20,000 government freeship on Rohan Deshmukh's BCom first
 // year 2026-27 invoice, which only someone else may approve; here a second officer has approved it
 // (written to the database, as the API tests cover approving). The accounts office claims it back
 // from the government, records the sanction and a first instalment, and sees what is outstanding.

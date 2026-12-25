@@ -13,7 +13,7 @@ const asAdmin = (page: Page) => signIn(page, E2E.admin.email, E2E.admin.password
 const rohan = { email: 'rohan.deshmukh@student.test', password: 'Rohan-studies-2026!' };
 const COLLEGE = 'Demo Arts and Commerce College';
 const TITLE = 'BCom exam fee 2026-27';
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 async function pick(select: Locator, text: string) {
   const option = select.locator('option', { hasText: text });

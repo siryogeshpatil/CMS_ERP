@@ -4,7 +4,7 @@ import type { AccessContext } from '../auth/access';
 import { Access, RequirePermission } from '../auth/decorators';
 import { withEtag } from '../common/http';
 import { parse, parseId, parseIfMatch } from '../common/validation';
-import { breachCreate, breachQuery, breachUpdate, decidePost, myRequestPost, PrivacyService, requestQuery, settingsPut } from './privacy.service';
+import { breachCreate, breachQuery, breachUpdate, decidePost, myContactPost, myRequestPost, PrivacyService, requestQuery, settingsPut } from './privacy.service';
 
 const H = 'prv.request.handle';
 const V = 'prv.record.view';
@@ -85,6 +85,17 @@ export class MyPrivacyController {
   @Get('enrolments/:id/privacy') @RequirePermission('portal.self.view')
   mine(@Access() a: AccessContext, @Param('id') id: string) {
     return this.s.mine(a, parseId(id));
+  }
+
+  @Get('enrolments/:id/contact') @RequirePermission('portal.self.view')
+  contact(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.myContact(a, parseId(id));
+  }
+
+  /** Proposes corrections to the student's and guardians' phone numbers and emails, as a privacy request. */
+  @Post('enrolments/:id/contact-corrections') @RequirePermission('portal.self.view')
+  correct(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
+    return this.s.correctContact(a, parseId(id), parse(myContactPost, b));
   }
 
   @Post('enrolments/:id/privacy-requests') @RequirePermission('portal.self.view')

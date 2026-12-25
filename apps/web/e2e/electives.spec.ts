@@ -16,7 +16,7 @@ async function openElectives(page: Page) {
   // The admin sees both colleges, so the page asks which one once its list has loaded.
   await page.getByLabel('Institution').selectOption({ label: 'Demo Arts and Commerce College' });
 }
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 test('the admin makes COM101 a prerequisite and opens elective registration for semester 3', async ({ page }) => {
   await asAdmin(page);

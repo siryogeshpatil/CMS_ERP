@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
+import { ContactCorrection } from '@/components/contact-correction';
 import { useEnrolment } from '@/components/portal';
 import { ERASE_LABELS, KIND_HINTS, KIND_LABELS, RequestBadge, type RequestKind, type RequestStatus, when } from '@/components/privacy';
 import { Alert, Button, Field, Select, Textarea } from '@/components/ui';
@@ -95,6 +96,7 @@ export default function PortalPrivacy() {
           </div>
         </form>
       ) : null}
+      <ContactCorrection enrolmentId={e.enrolmentId} onSent={r.reload} />
       <section aria-label="My requests" className="rounded-lg border border-line bg-white">
         <h2 className="border-b border-line px-4 py-3 font-semibold text-navy">My requests</h2>
         {!d.requests.length ? (
