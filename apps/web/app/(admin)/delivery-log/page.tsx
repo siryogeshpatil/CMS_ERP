@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
-import { CHANNEL } from '@/components/notify';
+import { CHANNEL, type Channel, languageName } from '@/components/notify';
 import { Alert, Badge, Button, Field, Input, PageHeader, Select } from '@/components/ui';
 import { type Page, post, query } from '@/lib/api';
 
@@ -10,7 +10,8 @@ interface Delivery {
   id: string;
   kindLabel: string | null;
   kind: string;
-  channel: 'email' | 'sms';
+  channel: Channel;
+  language: string | null;
   status: 'queued' | 'sent' | 'failed' | 'skipped';
   skipReason: string | null;
   to: string;
@@ -71,8 +72,8 @@ export default function DeliveryLogPage() {
   return (
     <div>
       <PageHeader
-        title="Email and SMS log"
-        description="Every email and SMS queued, sent, failed or skipped, with the reason. Addresses are masked and message text is not kept."
+        title="Message log"
+        description="Every email, SMS and WhatsApp message queued, sent, failed or skipped, with the reason. Addresses are masked and message text is not kept."
         actions={
           d?.canManage ? (
             <Button onClick={sendNow} busy={busy}>
@@ -112,6 +113,7 @@ export default function DeliveryLogPage() {
               <option value="">All</option>
               <option value="email">Email</option>
               <option value="sms">SMS</option>
+              <option value="whatsapp">WhatsApp</option>
             </Select>
           )}
         </Field>
@@ -142,7 +144,10 @@ export default function DeliveryLogPage() {
                   <tr key={r.id}>
                     <td className="px-3 py-2 whitespace-nowrap">{when(r.sentAt ?? r.createdAt)}</td>
                     <td className="px-3 py-2">{r.kindLabel ?? r.kind}</td>
-                    <td className="px-3 py-2">{CHANNEL[r.channel]}</td>
+                    <td className="px-3 py-2">
+                      {CHANNEL[r.channel]}
+                      {r.language ? <span className="block text-xs text-muted">{languageName(r.language)}</span> : null}
+                    </td>
                     <td className="px-3 py-2">
                       {r.recipient}
                       <span className="block text-xs text-muted">{r.to}</span>

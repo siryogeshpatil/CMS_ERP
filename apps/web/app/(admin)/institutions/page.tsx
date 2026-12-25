@@ -1,5 +1,6 @@
 'use client';
 
+import { LANGUAGE_OPTIONS } from '@/components/notify';
 import { ResourcePage, statusOptions, StatusBadge } from '@/components/resource';
 
 export default function InstitutionsPage() {
@@ -30,6 +31,7 @@ export default function InstitutionsPage() {
           { name: 'address.district', label: 'District', type: 'text' },
           { name: 'address.state', label: 'State', type: 'text' },
           { name: 'address.pincode', label: 'PIN code', type: 'text' },
+          { name: 'defaultLanguage', label: 'Default language for messages', type: 'select', options: LANGUAGE_OPTIONS, hint: 'Used when a person has not chosen one, or no template is written in theirs' },
           { name: 'status', label: 'Status', type: 'select', options: statusOptions, required: true, editOnly: true },
         ],
         filters: [

@@ -16,8 +16,8 @@ const COLLEGE = 'Demo Arts and Commerce College';
 
 test('the office writes an email template for announcements', async ({ page }) => {
   await asAdmin(page);
-  await nav(page).getByRole('link', { name: 'Email and SMS templates' }).click();
-  await expect(page.getByRole('heading', { name: 'Email and SMS templates' })).toBeVisible();
+  await nav(page).getByRole('link', { name: 'Message templates' }).click();
+  await expect(page.getByRole('heading', { name: 'Message templates' })).toBeVisible();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
   await page.getByRole('button', { name: 'Write Email for Announcements' }).click();
   const d = page.getByRole('dialog');
@@ -47,8 +47,8 @@ async function announce(page: Page, title: string) {
 }
 
 async function openLog(page: Page) {
-  await nav(page).getByRole('link', { name: 'Email and SMS log' }).click();
-  await expect(page.getByRole('heading', { name: 'Email and SMS log' })).toBeVisible();
+  await nav(page).getByRole('link', { name: 'Message log' }).click();
+  await expect(page.getByRole('heading', { name: 'Message log' })).toBeVisible();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
   return page.getByRole('table', { name: 'Deliveries' });
 }

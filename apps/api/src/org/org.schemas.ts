@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { code, name, updateOf, uuid } from '../common/validation';
+import { LANGUAGE_CODES } from '../ntf/languages';
 
 const status = z.enum(['active', 'inactive']);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date as YYYY-MM-DD');
@@ -28,6 +29,8 @@ export const institutionCreate = z.strictObject({
   aisheCode: z.string().trim().max(20).optional(),
   address,
   timezone: z.string().max(64).default('Asia/Kolkata'),
+  /** The language messages go out in when a person has not chosen one. */
+  defaultLanguage: z.enum(LANGUAGE_CODES, { message: 'not a language templates can be written in' }).default('en'),
 });
 export const institutionUpdate = updateOf(institutionCreate.omit({ groupId: true, code: true })).extend({ status: status.optional() });
 export const institutionListQuery = z.object({ groupId: uuid.optional(), status: status.optional(), q: search });

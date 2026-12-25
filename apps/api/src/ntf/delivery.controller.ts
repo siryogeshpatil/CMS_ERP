@@ -6,7 +6,7 @@ import { Access, RequirePermission } from '../auth/decorators';
 import { withEtag } from '../common/http';
 import { parsePage } from '../common/pagination';
 import { parse, parseId, parseIfMatch, uuid } from '../common/validation';
-import { DeliveryService, deliveryQuery, preferenceFields, previewFields, templateFields, templateUpdate } from './delivery.service';
+import { DeliveryService, deliveryQuery, languageFields, preferenceFields, previewFields, templateFields, templateUpdate } from './delivery.service';
 
 const T = 'ntf.template.manage';
 
@@ -60,6 +60,12 @@ export class MyNotificationPreferencesController {
   @Put() @HttpCode(204)
   async set(@Access() a: AccessContext, @Body() b: unknown) {
     await this.s.setPreference(a, parse(preferenceFields, b));
+  }
+
+  /** The language messages come in. */
+  @Put('language') @HttpCode(204)
+  async language(@Access() a: AccessContext, @Body() b: unknown) {
+    await this.s.setLanguage(a, parse(languageFields, b).language);
   }
 }
 

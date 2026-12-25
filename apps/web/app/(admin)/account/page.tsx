@@ -130,7 +130,7 @@ export default function AccountPage() {
           <MfaSetup />
         </section>
         <section className="rounded-lg border border-line bg-white p-6">
-          <h2 className="mb-4 font-semibold text-navy">Email and SMS</h2>
+          <h2 className="mb-4 font-semibold text-navy">Email, SMS and WhatsApp</h2>
           <ChannelPreferences />
         </section>
         <section className="rounded-lg border border-line bg-white p-6">

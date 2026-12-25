@@ -14,7 +14,7 @@ export const INSTITUTIONS: TableDef = {
   table: 'org.institutions',
   fields: {
     groupId: 'group_id', code: 'code', name: 'name', institutionType: 'institution_type',
-    aisheCode: 'aishe_code', address: 'address', timezone: 'timezone', status: 'status',
+    aisheCode: 'aishe_code', address: 'address', timezone: 'timezone', defaultLanguage: 'default_language', status: 'status',
   },
   jsonFields: ['address'],
 };
