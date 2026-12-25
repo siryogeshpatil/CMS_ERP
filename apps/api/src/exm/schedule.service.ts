@@ -248,10 +248,10 @@ export class ScheduleService {
       if (s.withholdForDues) {
         const dues = (
           await tx.query(
-            `select i.enrolment_id as id, sum(i.total - i.concession - i.paid + i.refunded)::float8 as owed, min(i.due_date)::text as since
+            `select i.enrolment_id as id, sum(d.amount)::float8 as owed, min(d.since)::text as since
                from fin.invoices i join org.institutions o on o.id = i.institution_id
-              where i.enrolment_id = any ($1::uuid[]) and i.status = 'issued' and i.due_date < (now() at time zone o.timezone)::date
-                and i.total - i.concession - i.paid + i.refunded > 0
+               cross join lateral fin.overdue(i.id, (now() at time zone o.timezone)::date) d
+              where i.enrolment_id = any ($1::uuid[]) and i.status = 'issued' and d.amount > 0
               group by 1`,
             [candidates.map((c) => c.id)],
           )

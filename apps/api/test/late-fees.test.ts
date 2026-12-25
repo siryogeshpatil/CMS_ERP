@@ -137,6 +137,28 @@ describe('instalment plans and late fee rules on a fee structure', () => {
     expect((await instA.get(`/fee-invoices?structureId=${ids.plan}&status=overdue`)).body.data).toHaveLength(2);
   });
 
+  it('counts a missed instalment as overdue in the fee report, the dashboard, the dues report and early warnings', async () => {
+    // ₹12,800.20 and ₹6,800.20 missed, plus ₹50 of fines each; the later instalments are not due yet.
+    const rep = (await instA.get(`/fees/report?institutionId=${w.institutions.a}&from=${day(-30)}&to=${day(0)}`)).body;
+    expect(rep.summary).toMatchObject({ overdue: 19700.4, overdueInvoices: 2 });
+    const cards = Object.fromEntries(((await instA.get('/dashboard')).body.cards as { key: string; value: number; detail: string }[]).map((x) => [x.key, x]));
+    expect(cards['fees-overdue']).toMatchObject({ value: 19700.4, detail: '2 students' });
+    const dues = (await instA.get(`/reports/fee-dues?institutionId=${w.institutions.a}`)).body.rows as { invoiceNo: string; daysOverdue: number }[];
+    expect(dues.map((r) => r.daysOverdue)).toEqual([10, 10]);
+
+    const rule = await instA.post('/early-warning/rules', {
+      institutionId: w.institutions.a, severity: 'low', name: 'Fees overdue', kind: 'fees_overdue', params: { graceDays: 5, minAmount: 1000 },
+    });
+    expect(rule.status, JSON.stringify(rule.body)).toBe(201);
+    expect((await instA.post('/early-warning/run', { institutionId: w.institutions.a })).body).toMatchObject({ raised: 2 });
+    const flags = (await instA.get(`/early-warning/flags?institutionId=${w.institutions.a}`)).body.data as { studentName: string; lastValue: number; detail: string }[];
+    const asha = flags.find((f) => f.studentName.startsWith('Asha'))!;
+    expect(asha.lastValue).toBe(12850.2);
+    expect(asha.detail).toContain('oldest due');
+    // Paying the missed instalment clears it; switch the rule off so it does not linger in later checks.
+    await instA.patch(`/early-warning/rules/${rule.body.id}`, { active: false }, rule.body.version);
+  });
+
   it('stops fining an instalment once it is paid, and the fine itself is paid like any other fee', async () => {
     const paid = await instA.post(`/fee-invoices/${ids.inv_s1}/payments`, { amount: 12800.2, mode: 'cash', paidOn: day(0) });
     expect(paid.status, JSON.stringify(paid.body)).toBe(201);
