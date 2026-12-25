@@ -6,6 +6,8 @@ import { Access, RequirePermission } from '../auth/decorators';
 import { withEtag } from '../common/http';
 import { parse, parseId, parseIfMatch, uuid } from '../common/validation';
 import * as S from './hr.service';
+import * as A from './attendance.service';
+import { StaffAttendanceService } from './attendance.service';
 import { HrService } from './hr.service';
 
 const VIEW = ['hrm.staff.view', 'hrm.staff.manage'];
@@ -251,5 +253,32 @@ export class MyHrController {
   @Post('appraisals/:id/acknowledge') @HttpCode(200)
   acknowledge(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
     return this.s.acknowledgeAppraisal(a, parseId(id), parse(S.acknowledge, b).comment);
+  }
+}
+
+@Controller('staff-attendance')
+export class StaffAttendanceController {
+  constructor(private readonly s: StaffAttendanceService) {}
+
+  @Get() @RequirePermission('hrm.attendance.mark', 'hrm.staff.view', 'hrm.staff.manage')
+  get(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.register(a, parse(A.registerQuery, q));
+  }
+
+  /** Marks one day for some or all staff; changing a mark already made needs a reason. */
+  @Put() @RequirePermission('hrm.attendance.mark')
+  put(@Access() a: AccessContext, @Body() b: unknown) {
+    return this.s.mark(a, parse(A.marksPut, b));
+  }
+}
+
+/** A staff member's own attendance by month. */
+@Controller('me/staff-attendance')
+export class MyStaffAttendanceController {
+  constructor(private readonly s: StaffAttendanceService) {}
+
+  @Get()
+  get(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.mine(a, parse(A.myQuery, q));
   }
 }

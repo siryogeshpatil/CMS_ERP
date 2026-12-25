@@ -4,7 +4,7 @@ import pg from 'pg';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. The admin has an in-app notification from three years ago (written to the database).
+// Runs after the contact corrections. The admin has an in-app notification from three years ago (written to the database).
 // The office previews a two-year rule for notifications, turns it on and runs it.
 test.describe.configure({ mode: 'serial' });
 
