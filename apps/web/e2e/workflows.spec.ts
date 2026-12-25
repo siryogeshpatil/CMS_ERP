@@ -174,7 +174,7 @@ test('the office sends fee relief through the workflow, and deciding it needs MF
 
   await nav(page).getByRole('link', { name: 'Invoices', exact: true }).click();
   await page.getByLabel('Search').fill('Rohan');
-  await page.getByRole('row', { name: /Rohan Deshmukh/ }).getByRole('link').click();
+  await page.getByRole('row', { name: /Rohan Deshmukh/ }).filter({ hasText: 'BCom first year 2026-27' }).getByRole('link').click();
   await page.getByRole('button', { name: 'Apply scholarship or discount' }).click();
   d = page.getByRole('dialog');
   await d.getByLabel('Scheme').selectOption({ label: 'Sibling discount (Discount)' });

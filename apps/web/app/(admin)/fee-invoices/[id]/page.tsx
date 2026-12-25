@@ -39,7 +39,12 @@ interface Invoice {
   paid: number;
   refunded: number;
   balance: number;
+  lateFee: number;
+  overdue: boolean;
+  overdueAmount: number;
   cancelReason: string | null;
+  instalments: { seq: number; dueDate: string; amount: number; state: 'paid' | 'due' | 'overdue'; outstanding: number }[];
+  lateFees: { id: string; seq: number; dueDate: string; basis: string; daysLate: number; amount: number; status: 'charged' | 'waived'; waiveReason: string | null; waivedBy: string | null }[];
   lines: { headId: string; head: string; refundable: boolean; amount: number }[];
   payments: { id: string; receiptNo: string; amount: number; mode: string; reference: string | null; paidOn: string; status: string; cancelReason: string | null; receivedBy: string | null }[];
   concessions: (Request & { schemeName: string; kind: string; fundedBy: string; reference: string | null })[];
@@ -120,7 +125,7 @@ export default function FeeInvoicePage() {
       <PageHeader
         title={`${inv.studentName} · ${inv.number}`}
         description={`${inv.enrolmentNo} · ${inv.batchCode}${inv.categoryCode ? ` · ${inv.categoryCode}` : ''} · ${inv.title} (${inv.academicYear}) · issued ${inv.issuedOn}, due ${inv.dueDate}`}
-        actions={<InvoiceBadge status={inv.status} balance={inv.balance} dueDate={inv.dueDate} />}
+        actions={<InvoiceBadge status={inv.status} balance={inv.balance} dueDate={inv.dueDate} overdue={inv.overdue} />}
       />
       {error ? (
         <div className="mb-4">
@@ -145,7 +150,7 @@ export default function FeeInvoicePage() {
 
       <section aria-label="Summary" className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">
         {[
-          ['Billed', inv.total],
+          [inv.lateFee ? `Billed, with ${rupees(inv.lateFee)} late fees` : 'Billed', inv.total],
           ['Scholarships and discounts', inv.concession],
           ['Paid', inv.paid],
           ['Refunded', inv.refunded],
@@ -194,6 +199,10 @@ export default function FeeInvoicePage() {
             </tbody>
           </table>
         </section>
+
+        {inv.instalments.length || inv.lateFees.length ? (
+          <PlanSection inv={inv} busy={busy} run={run} canMove={issued && can('fin.invoice.manage')} canWaive={can('fin.concession.approve')} />
+        ) : null}
 
         <section aria-label="Payments" className="rounded-lg border border-line bg-white p-4 text-sm">
           <h2 className="mb-2 font-semibold text-navy">Payments</h2>
@@ -349,5 +358,113 @@ export default function FeeInvoicePage() {
         </form>
       </Dialog>
     </div>
+  );
+}
+
+const STATE: Record<string, ['warn' | 'good' | 'bad', string]> = { paid: ['good', 'Paid'], due: ['warn', 'Due'], overdue: ['bad', 'Overdue'] };
+
+/** The instalments of this invoice, with their dates the office may move, and the late fees charged, which may be waived. */
+function PlanSection({ inv, busy, run, canMove, canWaive }: { inv: Invoice; busy: boolean; run: (fn: () => Promise<unknown>) => Promise<void>; canMove: boolean; canWaive: boolean }) {
+  const [dates, setDates] = useState<Record<number, string>>({});
+  const [waive, setWaive] = useState<{ id: string; reason: string } | null>(null);
+  return (
+    <section aria-label="Instalments and late fees" className="rounded-lg border border-line bg-white p-4 text-sm">
+      {inv.instalments.length ? (
+        <>
+          <h2 className="mb-2 font-semibold text-navy">Instalments</h2>
+          {inv.overdueAmount > 0 ? <p className="mb-2 text-danger">Overdue now: {rupees(inv.overdueAmount)}</p> : null}
+          <ul className="mb-4 divide-y divide-line">
+            {inv.instalments.map((x) => (
+              <li key={x.seq} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div>
+                  <span className="font-medium">
+                    Instalment {x.seq} · {rupees(x.amount)}
+                  </span>
+                  <p className="text-muted">
+                    Due by {x.dueDate}
+                    {x.state !== 'paid' && x.outstanding < x.amount ? ` · ${rupees(x.outstanding)} left` : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={STATE[x.state][0]}>{STATE[x.state][1]}</Badge>
+                  {canMove && x.state !== 'paid' ? (
+                    <>
+                      <Input
+                        aria-label={`Instalment ${x.seq} new date`}
+                        type="date"
+                        className="w-40"
+                        value={dates[x.seq] ?? x.dueDate}
+                        onChange={(e) => setDates({ ...dates, [x.seq]: e.target.value })}
+                      />
+                      <Button
+                        variant="secondary"
+                        busy={busy}
+                        disabled={!dates[x.seq] || dates[x.seq] === x.dueDate}
+                        onClick={() =>
+                          run(async () => {
+                            await api('PUT', `/fee-invoices/${inv.id}/instalments/${x.seq}`, { body: { dueDate: dates[x.seq] } });
+                            setDates({});
+                          })
+                        }
+                      >
+                        Move date
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      <h2 className="mb-2 font-semibold text-navy">Late fees</h2>
+      {!inv.lateFees.length ? <p className="text-muted">None.</p> : null}
+      <ul className="divide-y divide-line">
+        {inv.lateFees.map((f) => (
+          <li key={f.id} className="py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className={f.status === 'waived' ? 'text-muted line-through' : 'font-medium'}>
+                {inv.instalments.length ? `Instalment ${f.seq}` : 'Invoice'} · {rupees(f.amount)}
+              </span>
+              {f.status === 'waived' ? (
+                <Badge>Waived</Badge>
+              ) : canWaive ? (
+                <Button variant="secondary" onClick={() => setWaive({ id: f.id, reason: '' })}>
+                  Waive
+                </Button>
+              ) : null}
+            </div>
+            <p className="text-muted">
+              Due {f.dueDate}, {f.daysLate} day{f.daysLate === 1 ? '' : 's'} past the grace days · {f.basis === 'fixed' ? 'fixed fine' : 'fine per day'}
+              {f.waivedBy ? ` · waived by ${f.waivedBy}: ${f.waiveReason}` : ''}
+            </p>
+            {waive?.id === f.id ? (
+              <form
+                className="mt-2 flex flex-wrap items-end gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run(async () => {
+                    await post(`/fee-late-fees/${f.id}/waive`, { reason: waive.reason });
+                    setWaive(null);
+                  });
+                }}
+              >
+                <Field label="Reason for waiving">
+                  {(fid) => (
+                    <Input id={fid} value={waive.reason} onChange={(e) => setWaive({ id: f.id, reason: e.target.value })} required minLength={5} maxLength={500} />
+                  )}
+                </Field>
+                <Button type="submit" busy={busy}>
+                  Waive late fee
+                </Button>
+                <Button variant="secondary" onClick={() => setWaive(null)}>
+                  Keep it
+                </Button>
+              </form>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

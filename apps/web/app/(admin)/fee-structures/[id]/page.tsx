@@ -28,6 +28,14 @@ interface Structure {
   invoiceCount: number;
   studentCount: number;
   lines: Line[];
+  lateFee: LateFee;
+  instalments: { seq: number; dueDate: string; percent: number }[];
+}
+interface LateFee {
+  basis: 'none' | 'fixed' | 'per_day';
+  amount: number | null;
+  graceDays: number;
+  cap: number | null;
 }
 type Draft = { headId: string; categoryId: string; amount: string };
 
@@ -173,6 +181,8 @@ export default function FeeStructurePage() {
           </div>
         ) : null}
       </section>
+      <InstalmentsSection s={s} busy={busy} run={run} />
+      <LateFeeSection s={s} busy={busy} run={run} />
       {s.status === 'published' ? (
         <div className="flex flex-wrap gap-2">
           <Button
@@ -195,5 +205,176 @@ export default function FeeStructurePage() {
         </div>
       ) : null}
     </div>
+  );
+}
+
+type Run = (fn: () => Promise<unknown>, done?: string) => Promise<void>;
+
+/** How the bill is split into dated instalments; none means one payment by the due date. */
+function InstalmentsSection({ s, busy, run }: { s: Structure; busy: boolean; run: Run }) {
+  const [rows, setRows] = useState<{ dueDate: string; percent: string }[] | null>(null);
+  const editable = s.status === 'draft';
+  const list = rows ?? s.instalments.map((x) => ({ dueDate: x.dueDate, percent: String(x.percent) }));
+  const sum = list.reduce((t, x) => t + (Number(x.percent) || 0), 0);
+  const set = (i: number, patch: Partial<{ dueDate: string; percent: string }>) => setRows(list.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  return (
+    <section aria-label="Instalments" className="mb-4 rounded-lg border border-line bg-white p-4">
+      <h2 className="mb-1 font-semibold text-navy">Instalments</h2>
+      <p className="mb-3 text-sm text-muted">
+        {list.length
+          ? 'Each instalment is a share of the student’s bill, so the plan fits every category. The due date of the structure is the last instalment’s.'
+          : 'No instalments: the whole bill is due by the due date.'}
+      </p>
+      {list.length ? (
+        <table className="w-full text-sm">
+          <thead className="text-left text-muted">
+            <tr>
+              <th className="py-1 pr-2">Instalment</th>
+              <th className="py-1 pr-2">Due by</th>
+              <th className="py-1 pr-2">Share of the bill (%)</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((x, i) => (
+              <tr key={i}>
+                <td className="py-1 pr-2">{i + 1}</td>
+                <td className="py-1 pr-2">
+                  <Input aria-label={`Instalment ${i + 1} due date`} type="date" disabled={!editable} value={x.dueDate} onChange={(e) => set(i, { dueDate: e.target.value })} />
+                </td>
+                <td className="py-1 pr-2">
+                  <Input
+                    aria-label={`Instalment ${i + 1} percent`}
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.01"
+                    disabled={!editable}
+                    value={x.percent}
+                    onChange={(e) => set(i, { percent: e.target.value })}
+                  />
+                </td>
+                <td className="py-1 text-right">
+                  {editable ? (
+                    <Button variant="secondary" onClick={() => setRows(list.filter((_, j) => j !== i))}>
+                      Remove
+                    </Button>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      {list.length ? <p className="mt-2 text-sm">Adds up to {Math.round(sum * 100) / 100}%{Math.abs(sum - 100) > 1e-9 ? ' (must be 100%)' : ''}</p> : null}
+      {editable ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => setRows([...list, { dueDate: '', percent: '' }])}>
+            Add instalment
+          </Button>
+          <Button
+            busy={busy}
+            disabled={!rows}
+            onClick={() =>
+              run(async () => {
+                await api('PUT', `/fee-structures/${s.id}/instalments`, {
+                  body: { instalments: list.map((x) => ({ dueDate: x.dueDate, percent: Number(x.percent) })) },
+                  ifMatch: s.version,
+                });
+                setRows(null);
+              }, 'Instalments saved.')
+            }
+          >
+            Save instalments
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+const BASIS: Record<LateFee['basis'], string> = { none: 'No late fee', fixed: 'A fixed fine', per_day: 'A fine for each day late' };
+
+/** The fine for paying late, charged once for each instalment (or the whole invoice) still unpaid after the grace days. */
+function LateFeeSection({ s, busy, run }: { s: Structure; busy: boolean; run: Run }) {
+  const [f, setF] = useState<{ basis: LateFee['basis']; amount: string; graceDays: string; cap: string } | null>(null);
+  const editable = s.status === 'draft';
+  const v = f ?? {
+    basis: s.lateFee.basis,
+    amount: s.lateFee.amount === null ? '' : String(s.lateFee.amount),
+    graceDays: String(s.lateFee.graceDays),
+    cap: s.lateFee.cap === null ? '' : String(s.lateFee.cap),
+  };
+  const set = (patch: Partial<typeof v>) => setF({ ...v, ...patch });
+  const summary =
+    s.lateFee.basis === 'none'
+      ? 'No late fee.'
+      : s.lateFee.basis === 'fixed'
+        ? `${rupees(s.lateFee.amount ?? 0)} once, if unpaid ${s.lateFee.graceDays} day${s.lateFee.graceDays === 1 ? '' : 's'} after the due date.`
+        : `${rupees(s.lateFee.amount ?? 0)} a day after ${s.lateFee.graceDays} grace day${s.lateFee.graceDays === 1 ? '' : 's'}${s.lateFee.cap !== null ? `, at most ${rupees(s.lateFee.cap)}` : ''}.`;
+  return (
+    <section aria-label="Late fee" className="mb-4 rounded-lg border border-line bg-white p-4">
+      <h2 className="mb-1 font-semibold text-navy">Late fee</h2>
+      <p className="mb-3 text-sm text-muted">
+        Charged for each instalment still unpaid after the grace days, at most once per instalment. A fine for each day stops growing once the instalment is paid. {summary}
+      </p>
+      {editable ? (
+        <div className="grid gap-3 sm:grid-cols-4">
+          <label className="text-sm">
+            <span className="mb-1 block text-muted">Late fee</span>
+            <Select aria-label="Late fee" value={v.basis} onChange={(e) => set({ basis: e.target.value as LateFee['basis'] })}>
+              {Object.entries(BASIS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </label>
+          {v.basis !== 'none' ? (
+            <>
+              <label className="text-sm">
+                <span className="mb-1 block text-muted">{v.basis === 'fixed' ? 'Fine (₹)' : 'Fine per day (₹)'}</span>
+                <Input aria-label="Late fee amount" type="number" min={0} step="0.01" value={v.amount} onChange={(e) => set({ amount: e.target.value })} />
+              </label>
+              <label className="text-sm">
+                <span className="mb-1 block text-muted">Grace days</span>
+                <Input aria-label="Grace days" type="number" min={0} max={365} value={v.graceDays} onChange={(e) => set({ graceDays: e.target.value })} />
+              </label>
+              {v.basis === 'per_day' ? (
+                <label className="text-sm">
+                  <span className="mb-1 block text-muted">At most (₹, optional)</span>
+                  <Input aria-label="Late fee cap" type="number" min={0} step="0.01" value={v.cap} onChange={(e) => set({ cap: e.target.value })} />
+                </label>
+              ) : null}
+            </>
+          ) : null}
+          <div className="sm:col-span-4">
+            <Button
+              busy={busy}
+              disabled={!f}
+              onClick={() =>
+                run(async () => {
+                  const none = v.basis === 'none';
+                  await api('PATCH', `/fee-structures/${s.id}`, {
+                    body: {
+                      lateFee: {
+                        basis: v.basis,
+                        amount: none || v.amount === '' ? null : Number(v.amount),
+                        graceDays: none ? 0 : Number(v.graceDays) || 0,
+                        cap: v.basis !== 'per_day' || v.cap === '' ? null : Number(v.cap),
+                      },
+                    },
+                    ifMatch: s.version,
+                  });
+                  setF(null);
+                }, 'Late fee saved.')
+              }
+            >
+              Save late fee
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </section>
   );
 }

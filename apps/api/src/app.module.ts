@@ -58,7 +58,7 @@ import { FeedbackService } from './fbk/feedback.service';
 import { GrievanceCategoriesController, GrievancesController, MyGrievancesController } from './grv/grievances.controller';
 import { GrievancesService } from './grv/grievances.service';
 import {
-  FeeConcessionsController, FeeHeadsController, FeeInvoicesController, FeePaymentsController, FeeRefundsController, FeeSchemesController, FeeSettingsController,
+  FeeConcessionsController, FeeHeadsController, FeeInvoicesController, FeeLateFeesController, FeePaymentsController, FeeRefundsController, FeeSchemesController, FeeSettingsController,
   FeesReportController, FeeStructuresController, MyFeesController,
 } from './fin/fees.controller';
 import { FeesService } from './fin/fees.service';
@@ -171,6 +171,7 @@ export class AppModule {
         FeeStructuresController,
         FeeInvoicesController,
         FeePaymentsController,
+        FeeLateFeesController,
         FeeConcessionsController,
         FeeRefundsController,
         FeesReportController,

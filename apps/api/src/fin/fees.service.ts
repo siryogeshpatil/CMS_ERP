@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { Gateway } from './gateway/gateway';
@@ -56,6 +56,25 @@ export const schemeUpdate = z.strictObject({
   active: z.boolean().optional(),
 });
 
+/** A late fee rule: none, a fixed fine, or a fine per day, after some grace days, with an optional cap for fines per day. */
+export const lateFeeRule = z
+  .strictObject({
+    basis: z.enum(['none', 'fixed', 'per_day']),
+    amount: positive.nullable().default(null),
+    graceDays: z.number().int().min(0).max(365).default(0),
+    cap: positive.nullable().default(null),
+  })
+  .superRefine((r, ctx) => {
+    if (r.basis === 'none') {
+      if (r.amount !== null || r.cap !== null) ctx.addIssue({ code: 'custom', path: ['amount'], message: 'no amount without a late fee' });
+      return;
+    }
+    if (r.amount === null) ctx.addIssue({ code: 'custom', path: ['amount'], message: 'give the late fee amount' });
+    else if (r.amount > (r.basis === 'fixed' ? 1_000_000 : 100_000)) ctx.addIssue({ code: 'custom', path: ['amount'], message: 'too large' });
+    if (r.basis === 'fixed' && r.cap !== null) ctx.addIssue({ code: 'custom', path: ['cap'], message: 'a cap applies only to a fine per day' });
+    if (r.cap !== null && r.amount !== null && r.cap < r.amount) ctx.addIssue({ code: 'custom', path: ['cap'], message: 'the cap must be at least the daily fine' });
+    if (r.cap !== null && r.cap > 1_000_000) ctx.addIssue({ code: 'custom', path: ['cap'], message: 'too large' });
+  });
 export const structureFields = z.strictObject({
   institutionId: uuid,
   code: code(30),
@@ -63,8 +82,24 @@ export const structureFields = z.strictObject({
   batchId: uuid,
   academicYearId: uuid,
   dueDate: z.iso.date(),
+  lateFee: lateFeeRule.default({ basis: 'none', amount: null, graceDays: 0, cap: null }),
 });
 export const structureUpdate = updateOf(structureFields.omit({ institutionId: true }));
+/** An instalment plan: shares of the bill on increasing dates, adding up to 100 percent; an empty list means one payment. */
+export const instalmentsPut = z.strictObject({
+  instalments: z
+    .array(z.strictObject({ dueDate: z.iso.date(), percent: z.number().positive().max(100).refine((v) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6, 'at most two decimals') }))
+    .max(24)
+    .superRefine((list, ctx) => {
+      if (!list.length) return;
+      const sum = Math.round(list.reduce((t, x) => t + x.percent * 100, 0));
+      if (sum !== 10000) ctx.addIssue({ code: 'custom', message: `the instalments must add up to 100 percent (now ${sum / 100})` });
+      for (let i = 1; i < list.length; i++) {
+        if (list[i].dueDate <= list[i - 1].dueDate) ctx.addIssue({ code: 'custom', path: [i, 'dueDate'], message: 'each instalment must fall after the one before' });
+      }
+    }),
+});
+export const instalmentDatePut = z.strictObject({ dueDate: z.iso.date() });
 export const linesPost = z.strictObject({
   lines: z.array(z.strictObject({ headId: uuid, categoryId: uuid.nullable().default(null), amount: money })).max(200),
 });
@@ -121,6 +156,9 @@ export interface ImportedStructure {
   lines: { head: { id: string | null; code: string; name: string; refundable: boolean }; categoryId: string | null; amount: number }[];
 }
 
+const lateFeeParams = (r: z.infer<typeof lateFeeRule>) => [
+  r.basis, r.amount === null ? null : toDb(r.amount), r.basis === 'none' ? 0 : r.graceDays, r.cap === null ? null : toDb(r.cap),
+];
 const target = (r: Row) => ({ groupId: r.groupId as string, institutionId: r.institutionId as string });
 
 const HEAD = `select h.id, h.version, h.group_id as "groupId", h.institution_id as "institutionId", h.code, h.name, h.description, h.refundable, h.active from fin.fee_heads h`;
@@ -133,6 +171,9 @@ const SCHEME = `
 const STRUCTURE = `
   select s.id, s.version, s.group_id as "groupId", s.institution_id as "institutionId", s.code, s.name, s.batch_id as "batchId", b.code as "batchCode",
          s.academic_year_id as "academicYearId", y.label as "academicYear", s.due_date as "dueDate", s.status, s.published_at as "publishedAt",
+         jsonb_build_object('basis', s.late_fee_basis, 'amount', s.late_fee_amount::float8, 'graceDays', s.late_fee_grace_days, 'cap', s.late_fee_cap::float8) as "lateFee",
+         (select coalesce(jsonb_agg(jsonb_build_object('seq', x.seq, 'dueDate', x.due_date, 'percent', x.percent::float8) order by x.seq), '[]')
+            from fin.structure_instalments x where x.structure_id = s.id) as instalments,
          (select count(*)::int from fin.invoices i where i.structure_id = s.id and i.status = 'issued') as "invoiceCount",
          (select count(*)::int from stu.enrolments e where e.batch_id = s.batch_id and e.status in ('admitted', 'active')) as "studentCount"
     from fin.fee_structures s join acad.batches b on b.id = s.batch_id join acad.academic_years y on y.id = s.academic_year_id`;
@@ -142,8 +183,8 @@ const INVOICE = `
          e.enrolment_no as "enrolmentNo", concat_ws(' ', st.first_name, st.middle_name, st.last_name) as "studentName", b.code as "batchCode",
          rc.code as "categoryCode", i.structure_id as "structureId", s.name as "title", y.label as "academicYear", i.issued_on as "issuedOn",
          i.due_date as "dueDate", i.status, i.total::float8 as total, i.concession::float8 as concession, i.paid::float8 as paid,
-         i.refunded::float8 as refunded, ${BALANCE}::float8 as balance,
-         (i.status = 'issued' and ${BALANCE} > 0 and i.due_date < current_date) as overdue,
+         i.refunded::float8 as refunded, i.late_fee::float8 as "lateFee", ${BALANCE}::float8 as balance,
+         fin.overdue_amount(i.id)::float8 as "overdueAmount", (fin.overdue_amount(i.id) > 0) as overdue,
          i.cancel_reason as "cancelReason", i.cancelled_at as "cancelledAt"
     from fin.invoices i join stu.enrolments e on e.id = i.enrolment_id join stu.students st on st.id = e.student_id
     join acad.batches b on b.id = e.batch_id left join stu.reservation_categories rc on rc.id = e.category_id
@@ -169,12 +210,28 @@ const REFUND = `
     join stu.students st on st.id = e.student_id join iam.users ru on ru.id = r.requested_by left join iam.users du on du.id = r.decided_by`;
 
 /** FIN-01 and FIN-02: fee heads, structures, relief schemes, invoices, receipts, two-person approvals and the dues report. */
+const LATE_FEE_EVERY_MS = 60 * 60_000;
+
 @Injectable()
-export class FeesService {
+export class FeesService implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger('Fees');
+  private timers: NodeJS.Timeout[] = [];
+
   constructor(
     private readonly db: DbService,
     private readonly gateway: Gateway,
   ) {}
+
+  /** Late fees are worked out shortly after start and then every hour, in each institution's own date. */
+  onModuleInit() {
+    const charge = () => void this.chargeLateFees().catch((e) => this.log.error(`Late fee check failed: ${(e as Error).message}`));
+    this.timers = [setTimeout(charge, 10_000), setInterval(charge, LATE_FEE_EVERY_MS)];
+    for (const t of this.timers) t.unref();
+  }
+
+  onModuleDestroy() {
+    for (const t of this.timers) clearTimeout(t);
+  }
 
   // ------------------------------------------------------------ configuration
 
@@ -314,9 +371,10 @@ export class FeesService {
     return this.db.tx(access, async (tx) => {
       const groupId = await this.manageIn(tx, access, input.institutionId);
       const { rows } = await tx.query(
-        `insert into fin.fee_structures (group_id, institution_id, code, name, batch_id, academic_year_id, due_date, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $8) returning id`,
-        [groupId, input.institutionId, input.code, input.name, input.batchId, input.academicYearId, input.dueDate, access.user.id],
+        `insert into fin.fee_structures (group_id, institution_id, code, name, batch_id, academic_year_id, due_date,
+                                         late_fee_basis, late_fee_amount, late_fee_grace_days, late_fee_cap, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $9, $10, $11, $12, $8, $8) returning id`,
+        [groupId, input.institutionId, input.code, input.name, input.batchId, input.academicYearId, input.dueDate, access.user.id, ...lateFeeParams(input.lateFee)],
       );
       return this.structure(tx, access, rows[0].id);
     });
@@ -326,12 +384,32 @@ export class FeesService {
     return this.db.tx(access, async (tx) => {
       const s = await this.structure(tx, access, id);
       access.assert('fin.config.manage', target(s));
-      const v = { ...s, ...input };
+      const v = { ...s, ...input } as unknown as Row & z.infer<typeof structureFields>;
+      if (input.dueDate && (s.instalments as unknown[]).length && input.dueDate !== s.dueDate) {
+        throw invalid('This structure is paid in instalments; its due date is the last instalment\'s date');
+      }
       const r = await tx.query(
-        `update fin.fee_structures set code = $3, name = $4, batch_id = $5, academic_year_id = $6, due_date = $7 where id = $1 and version = $2`,
-        [id, version, v.code, v.name, v.batchId, v.academicYearId, v.dueDate],
+        `update fin.fee_structures set code = $3, name = $4, batch_id = $5, academic_year_id = $6, due_date = $7,
+                late_fee_basis = $8, late_fee_amount = $9, late_fee_grace_days = $10, late_fee_cap = $11 where id = $1 and version = $2`,
+        [id, version, v.code, v.name, v.batchId, v.academicYearId, v.dueDate, ...lateFeeParams(v.lateFee)],
       );
       if (!r.rowCount) throw precondition();
+      return this.structure(tx, access, id);
+    });
+  }
+
+  /** Replaces a draft structure's instalment plan; the structure's due date becomes the last instalment's. */
+  setInstalments(access: AccessContext, id: string, version: number, list: z.infer<typeof instalmentsPut>['instalments']) {
+    return this.db.tx(access, async (tx) => {
+      const s = await this.structure(tx, access, id);
+      access.assert('fin.config.manage', target(s));
+      const last = list.length ? list[list.length - 1].dueDate : s.dueDate;
+      const r = await tx.query('update fin.fee_structures set due_date = $3, updated_by = $4 where id = $1 and version = $2', [id, version, last, access.user.id]);
+      if (!r.rowCount) throw precondition();
+      await tx.query('delete from fin.structure_instalments where structure_id = $1', [id]);
+      for (const [i, x] of list.entries()) {
+        await tx.query('insert into fin.structure_instalments (structure_id, seq, due_date, percent) values ($1, $2, $3, $4)', [id, i + 1, x.dueDate, x.percent.toFixed(2)]);
+      }
       return this.structure(tx, access, id);
     });
   }
@@ -381,7 +459,16 @@ export class FeesService {
       access.assert('fin.config.manage', target(s));
       const raised = (await tx.query('select fin.raise_invoices($1) as n', [id])).rows[0].n as number;
       return { raised, structure: await this.structure(tx, access, id) };
+    }).then(async (out) => {
+      // Instalments already past their date (an invoice raised late) are fined straight away.
+      await this.chargeLateFees(id);
+      return out;
     });
+  }
+
+  /** Charges or grows late fees due today, for one structure or across every institution. */
+  chargeLateFees(structureId: string | null = null): Promise<number> {
+    return this.db.authTx(async (tx) => (await tx.query('select fin.charge_late_fees($1) as n', [structureId])).rows[0].n as number);
   }
 
   // ------------------------------------------------------------ invoices
@@ -389,7 +476,7 @@ export class FeesService {
   listInvoices(access: AccessContext, q: z.infer<typeof invoiceQuery>) {
     const status: Record<string, string> = {
       due: `i.status = 'issued' and ${BALANCE} > 0`,
-      overdue: `i.status = 'issued' and ${BALANCE} > 0 and i.due_date < current_date`,
+      overdue: `fin.overdue_amount(i.id) > 0`,
       paid: `i.status = 'issued' and ${BALANCE} = 0`,
       credit: `${BALANCE} < 0 or (i.status = 'cancelled' and i.paid > i.refunded)`,
       cancelled: `i.status = 'cancelled'`,
@@ -410,6 +497,28 @@ export class FeesService {
 
   getInvoice(access: AccessContext, id: string) {
     return this.db.tx(access, (tx) => this.invoiceDetail(tx, access, id));
+  }
+
+  /** Moves one instalment's date on one invoice. */
+  moveInstalment(access: AccessContext, id: string, seq: number, dueDate: string) {
+    return this.invoiceAction(access, id, 'fin.invoice.manage', async (tx, inv) => {
+      if (inv.status !== 'issued') throw new Problem(409, 'conflict', 'Conflict', 'This invoice is cancelled');
+      const r = await this.run(() => tx.query('update fin.invoice_instalments set due_date = $3 where invoice_id = $1 and seq = $2', [id, seq, dueDate]));
+      if (!r.rowCount) throw notFound('Instalment');
+    });
+  }
+
+  /** Waives a late fee with a reason; it is not charged again. */
+  waiveLateFee(access: AccessContext, lateFeeId: string, reason: string) {
+    return this.db.tx(access, async (tx) => {
+      const f = (await tx.query('select invoice_id, status from fin.late_fees where id = $1', [lateFeeId])).rows[0];
+      if (!f) throw notFound('Late fee');
+      const inv = await this.invoice(tx, access, f.invoice_id);
+      access.assert('fin.concession.approve', target(inv));
+      if (f.status !== 'charged') throw new Problem(409, 'conflict', 'Conflict', 'This late fee is already waived');
+      await tx.query(`update fin.late_fees set status = 'waived', waive_reason = $2, updated_by = $3 where id = $1`, [lateFeeId, reason, access.user.id]);
+      return this.invoiceDetail(tx, access, f.invoice_id);
+    });
   }
 
   updateInvoice(access: AccessContext, id: string, version: number, dueDate: string) {
@@ -622,6 +731,16 @@ export class FeesService {
 
   // ------------------------------------------------------------ helpers
 
+  /** Database checks that explain themselves (errcode 22023) become validation errors. */
+  private async run<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      if ((e as { code?: string }).code === '22023') throw invalid((e as Error).message);
+      throw e;
+    }
+  }
+
   private checkScheme(basis: string, value: number | null, headIds: string[]) {
     if (basis === 'fixed' && (value === null || value <= 0)) throw invalid('A fixed scheme needs an amount');
     if (basis === 'fixed' && headIds.length) throw invalid('A fixed amount applies to the whole invoice; leave the fee heads empty');
@@ -761,6 +880,15 @@ export class FeesService {
     ).rows;
     inv.concessions = (await tx.query(`${CONCESSION} where c.invoice_id = $1 order by c.created_at`, [id])).rows;
     inv.refunds = (await tx.query(`${REFUND} where r.invoice_id = $1 order by r.created_at`, [id])).rows;
+    inv.instalments = (await tx.query('select fin.plan_of($1) as j', [id])).rows[0].j;
+    inv.lateFees = (
+      await tx.query(
+        `select f.id, f.seq, f.due_date as "dueDate", f.basis, f.days_late as "daysLate", f.amount::float8 as amount, f.status,
+                f.waive_reason as "waiveReason", u.display_name as "waivedBy", f.waived_at as "waivedAt", f.created_at as "createdAt"
+           from fin.late_fees f left join iam.users u on u.id = f.waived_by where f.invoice_id = $1 order by f.seq`,
+        [id],
+      )
+    ).rows;
     return inv;
   }
 

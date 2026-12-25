@@ -21,6 +21,11 @@ interface MyInvoice {
   paid: number;
   refunded: number;
   balance: number;
+  lateFee: number;
+  overdue: number;
+  lateFeeRule: { basis: 'fixed' | 'per_day'; amount: number; graceDays: number; cap: number | null } | null;
+  instalments: { seq: number; dueDate: string; amount: number; state: 'paid' | 'due' | 'overdue'; outstanding: number }[];
+  lateFees: { seq: number; dueDate: string; daysLate: number; amount: number; status: 'charged' | 'waived' }[];
   lines: { head: string; amount: number }[];
   concessions: { kind: string; scheme: string; amount: number }[];
   payments: { id: string; receiptNo: string; amount: number; mode: string; paidOn: string; status: string }[];
@@ -63,14 +68,41 @@ export default function PortalFees() {
                 {i.number} · {i.academicYear} · due {i.dueDate}
               </p>
             </div>
-            <InvoiceBadge status={i.status} balance={i.balance} dueDate={i.dueDate} />
+            <InvoiceBadge status={i.status} balance={i.balance} dueDate={i.dueDate} overdue={i.overdue > 0} />
           </div>
+          {i.instalments.length ? (
+            <div className="mt-3">
+              <h3 className="font-medium">Instalments</h3>
+              <ul className="divide-y divide-line">
+                {i.instalments.map((x) => (
+                  <li key={x.seq} className="flex items-center justify-between gap-2 py-1">
+                    <span>
+                      {x.seq}. {rupees(x.amount)} by {x.dueDate}
+                    </span>
+                    <span className={x.state === 'overdue' ? 'text-danger' : x.state === 'paid' ? 'text-success' : 'text-muted'}>
+                      {x.state === 'paid' ? 'Paid' : x.state === 'overdue' ? `Overdue: ${rupees(x.outstanding)}` : `Due: ${rupees(x.outstanding)}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {i.lateFeeRule && i.status !== 'cancelled' && i.balance > 0 ? <p className="mt-2 text-xs text-muted">{ruleText(i.lateFeeRule, i.instalments.length > 0)}</p> : null}
           <table className="mt-3 w-full">
             <tbody className="divide-y divide-line">
               {i.lines.map((l) => (
                 <tr key={l.head}>
                   <td className="py-1">{l.head}</td>
                   <td className="py-1 text-right">{rupees(l.amount)}</td>
+                </tr>
+              ))}
+              {i.lateFees.map((f) => (
+                <tr key={`l${f.seq}`} className={f.status === 'waived' ? 'text-muted line-through' : 'text-danger'}>
+                  <td className="py-1">
+                    Late fee{i.instalments.length ? ` for instalment ${f.seq}` : ''}
+                    {f.status === 'waived' ? ' (waived)' : ''}
+                  </td>
+                  <td className="py-1 text-right">{rupees(f.amount)}</td>
                 </tr>
               ))}
               {i.concessions.map((c, k) => (
@@ -115,7 +147,10 @@ export default function PortalFees() {
 
 /** Pays on the payment gateway's own page; the card or UPI details never reach the college's system. */
 function PayOnline({ enrolmentId, invoice }: { enrolmentId: string; invoice: MyInvoice }) {
-  const [amount, setAmount] = useState(String(invoice.balance));
+  // Suggest what is overdue, else the next instalment, else the whole balance; any amount up to the balance is accepted.
+  const next = invoice.instalments.find((x) => x.state !== 'paid');
+  const suggested = Math.min(invoice.balance, invoice.overdue > 0 ? invoice.overdue + invoice.lateFee : (next?.outstanding ?? invoice.balance) || invoice.balance);
+  const [amount, setAmount] = useState(String(Math.round(suggested * 100) / 100));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const go = async (ev: React.FormEvent) => {
@@ -143,4 +178,12 @@ function PayOnline({ enrolmentId, invoice }: { enrolmentId: string; invoice: MyI
       <p className="w-full text-xs text-muted">You pay on the payment gateway&apos;s secure page and come back here for your receipt.</p>
     </form>
   );
+}
+
+function ruleText(r: NonNullable<MyInvoice['lateFeeRule']>, plan: boolean) {
+  const what = plan ? 'an instalment' : 'this invoice';
+  const grace = r.graceDays ? ` more than ${r.graceDays} day${r.graceDays === 1 ? '' : 's'} after its due date` : ' after its due date';
+  return r.basis === 'fixed'
+    ? `A late fee of ${rupees(r.amount)} is added if ${what} is still unpaid${grace}.`
+    : `A late fee of ${rupees(r.amount)} a day is added while ${what} is unpaid${grace}${r.cap !== null ? `, up to ${rupees(r.cap)}` : ''}.`;
 }
