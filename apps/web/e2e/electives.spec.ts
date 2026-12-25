@@ -13,8 +13,8 @@ const tanvi = { email: 'tanvi.joshi@student.test', password: 'Tanvi-studies-2026
 async function openElectives(page: Page) {
   await nav(page).getByRole('link', { name: 'Electives', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Electives' })).toBeVisible();
-  const inst = page.getByLabel('Institution');
-  if (await inst.count()) await inst.selectOption({ label: 'Demo Arts and Commerce College' });
+  // The admin sees both colleges, so the page asks which one once its list has loaded.
+  await page.getByLabel('Institution').selectOption({ label: 'Demo Arts and Commerce College' });
 }
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
