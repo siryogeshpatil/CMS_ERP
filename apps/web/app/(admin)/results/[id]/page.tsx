@@ -107,6 +107,11 @@ export default function ResultRunPage() {
               />
             ) : null}
             {r.status === 'published' && !imported && can('exm.result.compute') ? <Button onClick={() => setRevising(true)}>Revise</Button> : null}
+            {r.status === 'published' ? (
+              <a className="rounded-md border border-line bg-white px-3 py-2 text-sm font-medium text-navy hover:bg-surface" href={`/api/v1/result-runs/${id}/grade-cards`} download>
+                Grade cards (PDF)
+              </a>
+            ) : null}
           </div>
         }
       />
@@ -156,6 +161,11 @@ export default function ResultRunPage() {
                   </td>
                   <td className="px-4 py-2">{x.backlogs}</td>
                   <td className="px-4 py-2 text-right">
+                    {r.status === 'published' ? (
+                      <a className="mr-3 text-brand hover:underline" href={`/api/v1/result-runs/${id}/grade-cards?enrolmentId=${x.enrolmentId}`} download>
+                        Grade card<span className="sr-only"> for {x.name}</span>
+                      </a>
+                    ) : null}
                     <button type="button" className="text-brand hover:underline" aria-expanded={open === x.enrolmentId} onClick={() => setOpen(open === x.enrolmentId ? null : x.enrolmentId)}>
                       {open === x.enrolmentId ? 'Hide' : 'Subjects'}
                       <span className="sr-only"> for {x.name}</span>

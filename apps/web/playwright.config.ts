@@ -57,6 +57,7 @@ export default defineConfig({
     { name: 'transfers', testMatch: 'transfers.spec.ts', dependencies: ['electives'] },
     { name: 'student-documents', testMatch: 'student-documents.spec.ts', dependencies: ['transfers'] },
     { name: 'saved-reports', testMatch: 'saved-reports.spec.ts', dependencies: ['student-documents'] },
+    { name: 'grade-cards', testMatch: 'grade-cards.spec.ts', dependencies: ['saved-reports'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

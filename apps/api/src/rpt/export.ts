@@ -263,7 +263,7 @@ export const widthOf = (s: string, size: number, bold = false) => {
   return (total * size) / 1000;
 };
 
-function fit(s: string, width: number, size: number, bold = false): string {
+export function fit(s: string, width: number, size: number, bold = false): string {
   if (widthOf(s, size, bold) <= width) return s;
   let out = s;
   while (out.length > 1 && widthOf(`${out}...`, size, bold) > width) out = out.slice(0, -1);

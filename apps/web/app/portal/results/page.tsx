@@ -49,7 +49,12 @@ export default function PortalResults() {
         <section key={x.periodSeq} aria-label={`Period ${x.periodSeq}`} className="rounded-lg border border-line bg-white p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold text-navy">Period {x.periodSeq}</h2>
-            <ResultBadge status={x.status} />
+            <div className="flex items-center gap-3">
+              <a className="text-sm text-brand hover:underline" href={`/api/v1/me/enrolments/${e.enrolmentId}/grade-cards/${x.periodSeq}`} download>
+                Grade card (PDF)
+              </a>
+              <ResultBadge status={x.status} />
+            </div>
           </div>
           <p className="text-xs text-muted">
             Published {new Date(x.publishedAt).toLocaleDateString('en-IN', { dateStyle: 'medium' })}
