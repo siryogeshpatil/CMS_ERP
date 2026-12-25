@@ -65,3 +65,6 @@ export const evidenceCreate = z
   .refine((e) => !!e.fileId || !!e.url, { message: 'attach a file or give a link', path: ['fileId'] });
 export const evidenceMetricsPut = z.strictObject({ metricIds: z.array(uuid).max(50) });
 export const uploadQuery = z.object({ institutionId: uuid });
+
+export const sourceSet = z.strictObject({ source: z.string().trim().min(1).max(64).nullable() });
+export const exportQuery = workspaceQuery.extend({ format: z.enum(['xlsx', 'pdf', 'csv']).default('xlsx') });

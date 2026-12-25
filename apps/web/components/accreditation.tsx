@@ -50,7 +50,19 @@ export interface Metric {
   weightage: number | null;
   description: string;
   seq: number;
+  /** The data source the metric is filled from, if linked. */
+  source: string | null;
   version: number;
+}
+
+/** A figure the system can work out from the other modules (GET /accreditation/sources). */
+export interface DataSource {
+  key: string;
+  label: string;
+  area: string;
+  description: string;
+  valueType: 'number' | 'percent';
+  byProgramme: boolean;
 }
 
 export interface VersionDetail extends Omit<VersionRow, 'criteria' | 'metrics'> {
