@@ -234,7 +234,7 @@ export class ScheduleService {
           `select distinct e.id, e.batch_id as "batchId", e.enrolment_no::text as "enrolmentNo"
              from exm.paper_batches b join exm.exam_papers p on p.id = b.paper_id join stu.enrolments e on e.batch_id = b.batch_id
             where p.session_id = $1
-              and (case when $3::uuid is null then e.status = any ($2::stu.enrolment_status[]) else exm.is_candidate(p.id, e.id) end)
+              and (case when $3::uuid is null then e.status = any ($2::stu.enrolment_status[]) and exm.is_candidate(p.id, e.id) else exm.is_candidate(p.id, e.id) end)
             order by 3`,
           [sessionId, LIVE, s.reexamRoundId],
         )

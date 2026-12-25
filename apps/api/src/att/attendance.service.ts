@@ -133,9 +133,9 @@ export class AttendanceService {
              left join acad.divisions d on d.id = e.division_id
              left join att.marks m on m.enrolment_id = e.id and m.lecture_id = $1
             where e.batch_id = $2 and ($3::uuid is null or e.division_id = $3)
-              and (e.status = any ($4::stu.enrolment_status[]) or m.id is not null)
+              and ((e.status = any ($4::stu.enrolment_status[]) and acad.takes(e.id, $5)) or m.id is not null)
             order by e.enrolment_no`,
-          [lectureId, l.batchId, l.divisionId, LIVE],
+          [lectureId, l.batchId, l.divisionId, LIVE, l.subjectId],
         )
       ).rows;
       const codes = (
@@ -198,8 +198,8 @@ export class AttendanceService {
       if (completing) {
         const { rows } = await tx.query(
           `select e.id from stu.enrolments e where e.batch_id = $1 and ($2::uuid is null or e.division_id = $2)
-              and e.status = any ($3::stu.enrolment_status[])`,
-          [l.batchId, l.divisionId, LIVE],
+              and e.status = any ($3::stu.enrolment_status[]) and acad.takes(e.id, $4)`,
+          [l.batchId, l.divisionId, LIVE, l.subjectId],
         );
         const given = new Set(input.marks.map((m) => m.enrolmentId));
         const missing = rows.filter((r) => !given.has(r.id)).length;
@@ -639,8 +639,10 @@ export class AttendanceService {
           where e.batch_id = $1 and ($2::uuid is null or e.division_id = $2)
             and (e.status = any ($3::stu.enrolment_status[])
                  or exists (select 1 from att.marks m join tt.lectures l on l.id = m.lecture_id where m.enrolment_id = e.id and l.term_id = $4))
+            and ($5::uuid is null or acad.takes(e.id, $5)
+                 or exists (select 1 from att.marks m join tt.lectures l on l.id = m.lecture_id where m.enrolment_id = e.id and l.subject_id = $5))
           order by e.enrolment_no`,
-        [batchId, divisionId ?? null, LIVE, termId],
+        [batchId, divisionId ?? null, LIVE, termId, subjectId ?? null],
       )
     ).rows;
     const ids = students.map((s) => s.enrolmentId);

@@ -292,7 +292,7 @@ describe('marks entry and approval', () => {
     expect(partial.status).toBe(200);
     const early = await faculty.postIf(`/mark-sheets/${ut1}/status`, partial.body.version, { status: 'submitted' });
     expect(early.status).toBe(409);
-    expect(early.body.detail).toMatch(/every student in the batch needs marks/i);
+    expect(early.body.detail).toMatch(/every student who takes the subject needs marks/i);
 
     const enter = async (key: string, list: Entry[]) => {
       const r = await faculty.put(`/mark-sheets/${sheets[key].id}/marks`, marks(list));

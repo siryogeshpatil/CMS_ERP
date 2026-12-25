@@ -166,7 +166,10 @@ export class OnlineExamsService {
                     'ipChanges', (select count(*) from onl.events v where v.attempt_id = a.id and v.kind in ('ip_change', 'session_change'))
                   ) order by a.attempt_no) from onl.attempts a where a.exam_id = $1 and a.enrolment_id = en.id), '[]') as attempts
            from onl.exams e join stu.enrolments en on en.batch_id = e.batch_id join stu.students st on st.id = en.student_id
-          where e.id = $1 and (en.status in ('admitted', 'active') or exists (select 1 from onl.attempts a where a.exam_id = e.id and a.enrolment_id = en.id))
+          where e.id = $1
+            and ((en.status in ('admitted', 'active')
+                  and acad.takes(en.id, (select s.subject_id from exm.scheme_components c join exm.schemes s on s.id = c.scheme_id where c.id = e.component_id)))
+                 or exists (select 1 from onl.attempts a where a.exam_id = e.id and a.enrolment_id = en.id))
           order by en.enrolment_no`,
         [id],
       );
@@ -362,7 +365,8 @@ export class OnlineExamsService {
               coalesce((select json_agg(json_build_object('attemptNo', a.attempt_no, 'status', a.status, 'totalMarks', a.total_marks::float8) order by a.attempt_no)
                           from onl.attempts a where a.exam_id = $1 and a.enrolment_id = en.id), '[]') as attempts
          from onl.exams e join stu.enrolments en on en.batch_id = e.batch_id
-        where e.id = $1 and en.status in ('admitted', 'active')`,
+        where e.id = $1 and en.status in ('admitted', 'active')
+          and acad.takes(en.id, (select s.subject_id from exm.scheme_components c join exm.schemes s on s.id = c.scheme_id where c.id = e.component_id))`,
       [id],
     );
     return rows.map((r) => ({ enrolmentId: r.enrolmentId as string, counted: counted(r.attempts, policy) }));

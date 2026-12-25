@@ -685,8 +685,13 @@ export class ExamsService {
         `select sub.id, sub.code, sub.name, coalesce(cs.credits_override, sub.credits)::float8 as credits
            from acad.curriculum_subjects cs join acad.programme_periods pp on pp.id = cs.programme_period_id
            join acad.subjects sub on sub.id = cs.subject_id
-          where pp.programme_version_id = $1 and pp.seq_no = $2 order by sub.code`,
-        [b.programmeVersionId, run.period_seq],
+          where pp.programme_version_id = $1 and pp.seq_no = $2
+            -- An elective nobody in the batch takes needs no scheme or marks.
+            and (not cs.is_elective
+                 or exists (select 1 from stu.subject_registrations r join stu.enrolments e on e.id = r.enrolment_id
+                             where r.subject_id = sub.id and e.batch_id = $3 and r.status = 'registered'))
+          order by sub.code`,
+        [b.programmeVersionId, run.period_seq, run.batch_id],
       )
     ).rows;
     if (!subjects.length) throw conflict(`Period ${run.period_seq} of this programme has no subjects`);
@@ -772,9 +777,21 @@ export class ExamsService {
     ).rows;
 
     await tx.query('delete from exm.results where run_id = $1', [runId]);
+    // Electives count only for the students registered for them (or already marked in them).
+    const notTaken = new Set(
+      (
+        await tx.query(
+          `select e.id || ':' || s.id as k from stu.enrolments e cross join unnest($2::uuid[]) as s(id)
+            where e.id = any ($1::uuid[]) and not acad.takes(e.id, s.id)
+              and not exists (select 1 from exm.marks m join exm.mark_sheets ms on ms.id = m.sheet_id join exm.scheme_components c on c.id = ms.component_id
+                               join exm.schemes sc on sc.id = c.scheme_id where m.enrolment_id = e.id and sc.subject_id = s.id and ms.batch_id = $3)`,
+          [roster.map((e) => e.id), subjects.map((s) => s.id), run.batch_id],
+        )
+      ).rows.map((r) => r.k as string),
+    );
     for (const e of roster) {
       const rules: RulesV1 = rulesV1.parse(e.rules);
-      const inputs: SubjectInput[] = subjects.map((s) => {
+      const inputs: SubjectInput[] = subjects.filter((s) => !notTaken.has(`${e.id}:${s.id}`)).map((s) => {
         const sc = schemes.get(s.id)!;
         let missing = false;
         const heads: SubjectInput['heads'] = {};
@@ -866,9 +883,9 @@ export class ExamsService {
                 concat_ws(' ', s.first_name, s.middle_name, s.last_name) as name, m.attendance, m.marks::float8 as marks
            from stu.enrolments e join stu.students s on s.id = e.student_id left join acad.divisions d on d.id = e.division_id
            left join exm.marks m on m.enrolment_id = e.id and m.sheet_id = $1
-          where e.batch_id = $2 and (e.status = any ($3::stu.enrolment_status[]) or m.id is not null)
+          where e.batch_id = $2 and ((e.status = any ($3::stu.enrolment_status[]) and acad.takes(e.id, $4)) or m.id is not null)
           order by e.enrolment_no`,
-        [id, sheet.batchId, ON_ROLL],
+        [id, sheet.batchId, ON_ROLL, c.subjectId],
       )
     ).rows;
     const review = (await tx.query('select review_required from exm.settings where institution_id = $1', [sheet.institutionId])).rows[0]?.review_required ?? true;

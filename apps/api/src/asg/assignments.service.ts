@@ -19,7 +19,7 @@ const VIEW = `
          s.code as "subjectCode", s.name as "subjectName", ta.faculty_user_id as "facultyUserId", u.display_name as "facultyName",
          x.group_id as "groupId", x.institution_id as "institutionId", p.department_id as "departmentId",
          (select count(*)::int from stu.enrolments e where e.batch_id = ta.batch_id and (ta.division_id is null or e.division_id = ta.division_id)
-             and e.status in ('admitted', 'active')) as "onRoll",
+             and e.status in ('admitted', 'active') and acad.takes(e.id, ta.subject_id)) as "onRoll",
          (select count(*)::int from asg.submissions z where z.assignment_id = x.id) as "submitted",
          (select count(*)::int from asg.submissions z where z.assignment_id = x.id and z.status <> 'submitted') as "marked",
          (select count(*)::int from asg.submissions z where z.assignment_id = x.id and z.status = 'returned') as "returned"
@@ -153,7 +153,7 @@ export class AssignmentsService {
            join stu.students st on st.id = e.student_id
            left join asg.submissions z on z.assignment_id = x.id and z.enrolment_id = e.id
            left join iam.users gu on gu.id = z.graded_by
-          where x.id = $1 and (e.status in ('admitted', 'active') or z.id is not null)
+          where x.id = $1 and ((e.status in ('admitted', 'active') and acad.takes(e.id, ta.subject_id)) or z.id is not null)
           order by e.enrolment_no`,
         [id],
       );

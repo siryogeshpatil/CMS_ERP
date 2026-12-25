@@ -8,7 +8,7 @@ export const day = (n: number) => new Date(Date.now() + n * 86400000).toISOStrin
  * scored 18. Chitra owes ₹5,000 due 30 days ago and has 2 backlogs in her latest published result.
  */
 /** `extraSubjects` adds more semester 1 subjects (by code) to the curriculum before it is published. */
-export async function seedClass(t: TestApp, w: World, opts: { extraSubjects?: string[] } = {}) {
+export async function seedClass(t: TestApp, w: World, opts: { extraSubjects?: string[]; electives?: { code: string; group: string; period?: number }[] } = {}) {
   const groupAdmin = await Client.signIn(t, w.users.groupAdmin);
   const instA = await Client.signIn(t, w.users.instAdminA);
   const ids: Record<string, string> = {};
@@ -75,6 +75,12 @@ export async function seedClass(t: TestApp, w: World, opts: { extraSubjects?: st
       await instA.post('/subjects', { institutionId: w.institutions.a, departmentId: w.departments.a, code, name: `Subject ${code}`, subjectType: 'theory', credits: 4 })
     ).body.id;
     await instA.post(`/programme-periods/${st.periods[0].id}/subjects`, { subjectId: ids[code] });
+  }
+  for (const e of opts.electives ?? []) {
+    ids[e.code] = (
+      await instA.post('/subjects', { institutionId: w.institutions.a, departmentId: w.departments.a, code: e.code, name: `Elective ${e.code}`, subjectType: 'theory', credits: 3 })
+    ).body.id;
+    await instA.post(`/programme-periods/${st.periods[(e.period ?? 1) - 1].id}/subjects`, { subjectId: ids[e.code], isElective: true, electiveGroup: e.group });
   }
   const cur = await instA.get(`/programme-versions/${ids.pv}`);
   await instA.postIf(`/programme-versions/${ids.pv}/publish`, cur.body.version);

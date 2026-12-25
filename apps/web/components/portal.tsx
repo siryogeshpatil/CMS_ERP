@@ -34,6 +34,7 @@ export const useEnrolment = () => useContext(EnrolmentContext);
 const tabs = [
   { href: '/portal', label: 'Home' },
   { href: '/portal/timetable', label: 'Timetable' },
+  { href: '/portal/electives', label: 'Electives' },
   { href: '/portal/assignments', label: 'Assignments' },
   { href: '/portal/exams', label: 'Exams' },
   { href: '/portal/hall-tickets', label: 'Hall tickets' },

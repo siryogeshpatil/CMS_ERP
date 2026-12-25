@@ -53,6 +53,7 @@ export default defineConfig({
     { name: 'exam-fees', testMatch: 'exam-fees.spec.ts', dependencies: ['reexams'] },
     { name: 'reexam-sessions', testMatch: 'reexam-sessions.spec.ts', dependencies: ['exam-fees'] },
     { name: 'admission-documents', testMatch: 'admission-documents.spec.ts', dependencies: ['reexam-sessions'] },
+    { name: 'electives', testMatch: 'electives.spec.ts', dependencies: ['admission-documents'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
