@@ -23,12 +23,28 @@ interface Result {
 export default function PortalResults() {
   const e = useEnrolment()!;
   const r = useResource<{ data: Result[] }>(`/me/enrolments/${e.enrolmentId}/results`);
+  const credits = useResource<{ data: { code: string; name: string; fromSubjectCode: string; fromInstitution: string; credits: number; grade: string | null }[] }>(
+    `/me/enrolments/${e.enrolmentId}/credits`,
+  );
   if (r.error) return <Alert>{errorText(r.error)}</Alert>;
   if (!r.data) return <p className="text-sm text-muted">Loading…</p>;
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold text-navy">Results</h1>
-      {!r.data.data.length ? <p className="text-sm text-muted">No results have been published yet.</p> : null}
+      {credits.data?.data.length ? (
+        <section aria-label="Credits carried over" className="rounded-lg border border-line bg-white p-4">
+          <h2 className="font-semibold text-navy">Credits carried over</h2>
+          <p className="text-xs text-muted">Subjects passed before your transfer. You do not take these again.</p>
+          <ul className="mt-2 divide-y divide-line text-sm">
+            {credits.data.data.map((c) => (
+              <li key={c.code} className="py-1">
+                {c.code} · {c.name}: {c.credits} credits{c.grade ? `, grade ${c.grade}` : ''} (as {c.fromSubjectCode} at {c.fromInstitution})
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {!r.data.data.length && !credits.data?.data.length ? <p className="text-sm text-muted">No results have been published yet.</p> : null}
       {[...r.data.data].reverse().map((x) => (
         <section key={x.periodSeq} aria-label={`Period ${x.periodSeq}`} className="rounded-lg border border-line bg-white p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
