@@ -23,6 +23,7 @@ export default function ExamTypesPage() {
           { key: 'name', label: 'Name' },
           { key: 'head', label: 'Counts towards' },
           { key: 'mode', label: 'Mode', render: (r) => (r.mode === 'online' ? 'Online' : 'Offline') },
+          { key: 'revaluable', label: 'Revaluation', render: (r) => (r.revaluable ? 'Students may ask' : '—') },
           { key: 'groupId', label: 'Group', render: (r, l) => l.groups?.get(String(r.groupId)) ?? '—' },
           { key: 'status', label: 'Status', render: (r) => <StatusBadge value={r.status} /> },
         ],
@@ -35,6 +36,10 @@ export default function ExamTypesPage() {
             hint: 'As named in the regulation passing rules, in lower case: internal, external, practical',
           },
           { name: 'mode', label: 'Mode', type: 'select', options: modes, required: true, createOnly: true },
+          {
+            name: 'revaluable', label: 'Students may ask for revaluation', type: 'boolean',
+            hint: 'Usually yes for university papers. The regulation sets the window and how revalued marks count.',
+          },
           { name: 'status', label: 'Status', type: 'select', options: statusOptions, required: true, editOnly: true },
         ],
         filters: [{ name: 'status', label: 'Status', type: 'select', options: statusOptions }],

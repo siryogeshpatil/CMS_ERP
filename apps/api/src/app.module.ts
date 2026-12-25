@@ -52,6 +52,8 @@ import { GatewayController, MyOnlinePaymentsController, OnlinePaymentsController
 import { OnlinePaymentsService } from './fin/online-payments.service';
 import { ExamSessionsController, HallTicketsController, MyExamsController } from './exm/schedule.controller';
 import { ScheduleService } from './exm/schedule.service';
+import { MyRevaluationsController, RevaluationsController } from './exm/revaluation.controller';
+import { RevaluationService } from './exm/revaluation.service';
 import { DelegationsController, RequestsController, RequestTypesController, WorkflowsController } from './wfl/workflow.controller';
 import { WorkflowService } from './wfl/workflow.service';
 import { FeedbackService } from './fbk/feedback.service';
@@ -219,6 +221,8 @@ export class AppModule {
         RequestsController,
         DelegationsController,
         ExamSessionsController,
+        RevaluationsController,
+        MyRevaluationsController,
         MyOnlinePaymentsController,
         GatewayController,
         OnlinePaymentsController,
@@ -274,6 +278,7 @@ export class AppModule {
         DeliveryService,
         WorkflowService,
         ScheduleService,
+        RevaluationService,
         OnlinePaymentsService,
         Gateway,
         ImportService,
