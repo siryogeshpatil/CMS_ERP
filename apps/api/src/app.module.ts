@@ -25,6 +25,8 @@ import { ElectiveWindowsController, MyElectivesController, PrerequisitesControll
 import { ElectivesService } from './stu/electives.service';
 import { EnrolmentTransfersController, MyCreditsController, TransfersController } from './stu/transfers.controller';
 import { TransfersService } from './stu/transfers.service';
+import { DocumentTypesController, MyDocumentsController, StudentDocumentController, StudentDocumentsController } from './stu/documents.controller';
+import { StudentDocumentsService } from './stu/documents.service';
 import { LecturesController, RoomsController, TimetableController } from './tt/timetable.controller';
 import { TimetableService } from './tt/timetable.service';
 import { AttendanceController, StatusCodesController } from './att/attendance.controller';
@@ -163,6 +165,10 @@ export class AppModule {
         MyElectivesController,
         EnrolmentTransfersController,
         TransfersController,
+        DocumentTypesController,
+        StudentDocumentsController,
+        StudentDocumentController,
+        MyDocumentsController,
         MyCreditsController,
         RoomsController,
         TimetableController,
@@ -277,6 +283,7 @@ export class AppModule {
         AdmissionDocumentsService,
         ElectivesService,
         TransfersService,
+        StudentDocumentsService,
         TimetableService,
         AttendanceService,
         ExamsService,
