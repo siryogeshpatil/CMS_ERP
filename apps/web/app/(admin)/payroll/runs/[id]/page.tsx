@@ -43,6 +43,80 @@ interface Detail {
   canFinalise: boolean;
 }
 
+interface Filing {
+  ready: boolean;
+  people: number;
+  total: number;
+  problems: string[];
+  missing: { name: string; employeeCode: string; what: string }[];
+}
+interface Filings {
+  status: string;
+  canDownloadBank: boolean;
+  pf: Filing;
+  esi: Filing;
+  tds: Filing;
+  bank: Filing;
+}
+const FILES = [
+  { kind: 'pf', label: 'PF return (ECR)', formats: ['txt'], hint: 'The text file to upload on the EPFO employer portal' },
+  { kind: 'esi', label: 'ESI contributions', formats: ['xlsx', 'csv'], hint: "Copy into the ESIC portal's monthly contribution template" },
+  { kind: 'tds', label: 'Tax deducted (for Form 24Q)', formats: ['xlsx', 'csv'], hint: 'For your 24Q return; this is not the FVU file itself' },
+  { kind: 'bank', label: 'Bank salary transfers', formats: ['xlsx', 'csv'], hint: "Check it against your bank's bulk upload layout" },
+] as const;
+
+function FilingsSection({ id }: { id: string }) {
+  const f = useResource<Filings>(`/payroll/runs/${id}/filings`);
+  if (f.error) return <Alert>{errorText(f.error)}</Alert>;
+  if (!f.data) return null;
+  const d = f.data;
+  return (
+    <section aria-label="Statutory and bank files" className="rounded-lg border border-line bg-white p-4 text-sm">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold text-navy">Statutory and bank files</h2>
+        <Link href="/payroll/statutory" className="text-brand underline">
+          PF, ESI, tax and bank details
+        </Link>
+      </div>
+      {d.status !== 'finalised' ? <p className="mb-2 text-muted">The files can be downloaded once this payroll is finalised.</p> : null}
+      <ul className="divide-y divide-line">
+        {FILES.map((x) => {
+          const it = d[x.kind];
+          const allowed = x.kind !== 'bank' || d.canDownloadBank;
+          return (
+            <li key={x.kind} aria-label={x.label} className="py-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-medium">{x.label}</span>
+                <span className="text-muted">
+                  {it.people} {it.people === 1 ? 'person' : 'people'} · {inr(it.total)}
+                </span>
+                {it.ready && allowed ? (
+                  <span className="ml-auto flex gap-3">
+                    {x.formats.map((fmt) => (
+                      <a key={fmt} className="text-brand underline" href={`/api/v1/payroll/runs/${id}/filings/${x.kind}${fmt === 'txt' ? '' : `?format=${fmt}`}`}>
+                        Download {fmt === 'xlsx' ? 'Excel' : fmt.toUpperCase()}
+                      </a>
+                    ))}
+                  </span>
+                ) : !allowed ? (
+                  <span className="ml-auto text-muted">Only someone who can finalise payroll can download this</span>
+                ) : null}
+              </div>
+              <p className="text-xs text-muted">{x.hint}</p>
+              {it.problems.map((p) => (
+                <p key={p} className="text-xs text-red-700">
+                  {p}
+                </p>
+              ))}
+              {it.missing.length ? <p className="text-xs text-red-700">Missing: {it.missing.map((m) => `${m.name} (${m.what})`).join(', ')}</p> : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 export default function PayrollRunPage() {
@@ -100,6 +174,7 @@ export default function PayrollRunPage() {
           </a>
         </span>
       </section>
+      {d.status !== 'cancelled' ? <FilingsSection key={d.version} id={id} /> : null}
       {d.missing.length ? (
         <Alert tone="warning">No salary structure, so left out: {d.missing.map((m) => `${m.name} (${m.employeeCode})`).join(', ')}.</Alert>
       ) : null}

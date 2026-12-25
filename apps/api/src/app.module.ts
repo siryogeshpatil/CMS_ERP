@@ -95,7 +95,8 @@ import {
   StaffController, StaffRecordsController,
 } from './hr/hr.controller';
 import { StaffAttendanceService } from './hr/attendance.service';
-import { MyPayslipsController, PayrollController } from './pay/payroll.controller';
+import { PayrollFilingsService } from './pay/filings.service';
+import { MyPayslipsController, PayrollController, PayrollFilingsController } from './pay/payroll.controller';
 import { PayrollService } from './pay/payroll.service';
 import { HrService } from './hr/hr.service';
 import { AlumniContributionsController, AlumniController, AlumniEventsController, MyAlumniController } from './alumni/alumni.controller';
@@ -244,6 +245,7 @@ export class AppModule {
         StaffAttendanceController,
         MyStaffAttendanceController,
         PayrollController,
+        PayrollFilingsController,
         MyPayslipsController,
         AlumniController,
         AlumniEventsController,
@@ -325,6 +327,7 @@ export class AppModule {
         HrService,
         StaffAttendanceService,
         PayrollService,
+        PayrollFilingsService,
         AlumniService,
         AttainmentService,
         AccreditationService,

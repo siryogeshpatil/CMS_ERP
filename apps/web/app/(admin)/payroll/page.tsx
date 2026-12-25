@@ -139,8 +139,13 @@ export default function PayrollPage() {
   return (
     <div className="space-y-4">
       <PageHeader title="Payroll" description="Your college's own salary components, each staff member's structure, and monthly payroll worked out from them and from staff attendance (absences and half days are loss of pay)." />
-      <div className="max-w-md">
-        <InstitutionPicker list={list} value={institutionId} onChange={setChosen} />
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="w-full max-w-md">
+          <InstitutionPicker list={list} value={institutionId} onChange={setChosen} />
+        </div>
+        <Link href="/payroll/statutory" className="text-sm text-brand underline">
+          PF, ESI, tax and bank details
+        </Link>
       </div>
       {comps.error ? <Alert>{errorText(comps.error)}</Alert> : null}
       {institutionId && comps.data ? (

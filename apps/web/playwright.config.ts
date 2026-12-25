@@ -66,6 +66,7 @@ export default defineConfig({
     { name: 'staff-attendance', testMatch: 'staff-attendance.spec.ts', dependencies: ['retention'] },
     { name: 'payroll', testMatch: 'payroll.spec.ts', dependencies: ['staff-attendance'] },
     { name: 'whatsapp-languages', testMatch: 'whatsapp-languages.spec.ts', dependencies: ['payroll'] },
+    { name: 'payroll-filings', testMatch: 'payroll-filings.spec.ts', dependencies: ['whatsapp-languages'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
