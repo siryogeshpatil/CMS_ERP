@@ -9,6 +9,8 @@ import { Alert, Button, Dialog, EmptyState, Field, Input, PageHeader, Select, Te
 import { api, type Page } from '@/lib/api';
 
 type Row = Workspace['metrics'][number];
+type FillResult = { filled: { code: string; value: number; detail: string }[]; skipped: { code: string; reason: string }[] };
+const linkButton = 'rounded-md border border-line bg-white px-3 py-2 text-sm font-medium text-navy hover:bg-surface';
 
 export default function AccreditationDataPage() {
   const { institutionId, picker } = useInstitutionChoice();
@@ -30,6 +32,27 @@ export default function AccreditationDataPage() {
   const [editing, setEditing] = useState<Row | null>(null);
   const [evidenceFor, setEvidenceFor] = useState<Row | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [filled, setFilled] = useState<FillResult | null>(null);
+  const [filling, setFilling] = useState(false);
+  const query = path ? path.slice(path.indexOf('?') + 1) : '';
+  const fill = async () => {
+    if (!d) return;
+    setError(null);
+    setFilled(null);
+    setFilling(true);
+    try {
+      setFilled(
+        await api<FillResult>('POST', '/accreditation/fill', {
+          body: { versionId: d.version.id, institutionId: d.institutionId, academicYearId: d.academicYearId, ...(d.programmeId ? { programmeId: d.programmeId } : {}) },
+        }),
+      );
+      ws.reload();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setFilling(false);
+    }
+  };
   const status = async (m: Row, to: 'finalise' | 'reopen') => {
     setError(null);
     try {
@@ -101,6 +124,36 @@ export default function AccreditationDataPage() {
         ws.error ? null : <p className="text-sm text-muted">Loading…</p>
       ) : (
         <div className="space-y-6">
+          <div className="flex flex-wrap items-center gap-2">
+            {d.canManage && d.version.status === 'published' && d.metrics.some((m) => m.source) ? (
+              <Button onClick={() => void fill()} disabled={filling}>
+                {filling ? 'Filling…' : 'Fill from data'}
+              </Button>
+            ) : null}
+            <a className={linkButton} href={`/api/v1/accreditation/export?${query}&format=xlsx`} download>
+              Download Excel
+            </a>
+            <a className={linkButton} href={`/api/v1/accreditation/export?${query}&format=pdf`} download>
+              Download PDF
+            </a>
+            <span className="text-sm text-muted">Attach these to the SSR, SAR or AQAR, or use them to check the figures before you submit.</span>
+          </div>
+          {filled ? (
+            <div role="status" className="rounded-lg border border-line bg-white px-4 py-3 text-sm">
+              <p className="font-medium text-navy">
+                Filled {filled.filled.length} {filled.filled.length === 1 ? 'metric' : 'metrics'} from data as drafts. Check them, then finalise.
+              </p>
+              {filled.skipped.length ? (
+                <ul className="mt-1 list-disc pl-5 text-muted">
+                  {filled.skipped.map((x) => (
+                    <li key={x.code}>
+                      {x.code} was left as it is: {x.reason}.
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
           <section aria-label="Readiness">
             <h2 className="mb-2 text-lg font-semibold text-navy">Readiness</h2>
             <div className="overflow-x-auto rounded-lg border border-line bg-white">
