@@ -10,7 +10,7 @@ export interface Letter {
 }
 
 /** Breaks text into lines that fit a width, keeping the writer's own line breaks and blank lines. */
-function wrap(text: string, width: number, size: number): string[] {
+export function wrap(text: string, width: number, size: number): string[] {
   const out: string[] = [];
   for (const para of text.split(/\r?\n/)) {
     const words = para.split(/\s+/).filter(Boolean);
@@ -33,7 +33,7 @@ function wrap(text: string, width: number, size: number): string[] {
   return out;
 }
 
-const longDate = (iso: string) =>
+export const longDate = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 /** A portrait A4 letter: the institution's name, number and date, title, body, and who signs it. */

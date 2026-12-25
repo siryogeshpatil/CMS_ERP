@@ -573,6 +573,11 @@ export class AttendanceService {
    * Per student: each subject's tally in the term, the term total and the cumulative total over
    * all terms, judged by the student's own regulation version.
    */
+  /** A batch's attendance standing for a term, for hall tickets; the caller names the permission it holds. */
+  standings(tx: Tx, access: AccessContext, termId: string, batchId: string, permission: string) {
+    return this.summarise(tx, access, { termId, batchId }, permission);
+  }
+
   private async summarise(
     tx: Tx,
     access: AccessContext,

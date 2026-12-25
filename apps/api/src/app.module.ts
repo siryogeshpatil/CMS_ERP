@@ -47,6 +47,8 @@ import {
 } from './ntf/delivery.controller';
 import { DeliveryService } from './ntf/delivery.service';
 import { Transport } from './ntf/transport';
+import { ExamSessionsController, HallTicketsController, MyExamsController } from './exm/schedule.controller';
+import { ScheduleService } from './exm/schedule.service';
 import { DelegationsController, RequestsController, RequestTypesController, WorkflowsController } from './wfl/workflow.controller';
 import { WorkflowService } from './wfl/workflow.service';
 import { FeedbackService } from './fbk/feedback.service';
@@ -212,6 +214,9 @@ export class AppModule {
         RequestTypesController,
         RequestsController,
         DelegationsController,
+        ExamSessionsController,
+        HallTicketsController,
+        MyExamsController,
         AnnouncementsController,
         ImportsController,
         PrivacySettingsController,
@@ -261,6 +266,7 @@ export class AppModule {
         ReportsService,
         DeliveryService,
         WorkflowService,
+        ScheduleService,
         ImportService,
         PrivacyService,
       ],

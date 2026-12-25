@@ -7,7 +7,8 @@ export const day = (n: number) => new Date(Date.now() + n * 86400000).toISOStrin
  * attended 1 of 4 lectures and scored 5 of 20 in an approved unit test; Asha attended 4 of 4 and
  * scored 18. Chitra owes ₹5,000 due 30 days ago and has 2 backlogs in her latest published result.
  */
-export async function seedClass(t: TestApp, w: World) {
+/** `extraSubjects` adds more semester 1 subjects (by code) to the curriculum before it is published. */
+export async function seedClass(t: TestApp, w: World, opts: { extraSubjects?: string[] } = {}) {
   const groupAdmin = await Client.signIn(t, w.users.groupAdmin);
   const instA = await Client.signIn(t, w.users.instAdminA);
   const ids: Record<string, string> = {};
@@ -69,6 +70,12 @@ export async function seedClass(t: TestApp, w: World) {
   await instA.post(`/programme-periods/${st.periods[0].id}/subjects`, {
     subjectId: ids.subject,
   });
+  for (const code of opts.extraSubjects ?? []) {
+    ids[code] = (
+      await instA.post('/subjects', { institutionId: w.institutions.a, departmentId: w.departments.a, code, name: `Subject ${code}`, subjectType: 'theory', credits: 4 })
+    ).body.id;
+    await instA.post(`/programme-periods/${st.periods[0].id}/subjects`, { subjectId: ids[code] });
+  }
   const cur = await instA.get(`/programme-versions/${ids.pv}`);
   await instA.postIf(`/programme-versions/${ids.pv}/publish`, cur.body.version);
   ids.batch = (
