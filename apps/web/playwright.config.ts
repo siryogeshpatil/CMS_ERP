@@ -63,6 +63,7 @@ export default defineConfig({
     { name: 'fee-claims', testMatch: 'fee-claims.spec.ts', dependencies: ['teaching-plans'] },
     { name: 'contact-corrections', testMatch: 'contact-corrections.spec.ts', dependencies: ['fee-claims'] },
     { name: 'retention', testMatch: 'retention.spec.ts', dependencies: ['contact-corrections'] },
+    { name: 'staff-attendance', testMatch: 'staff-attendance.spec.ts', dependencies: ['retention'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

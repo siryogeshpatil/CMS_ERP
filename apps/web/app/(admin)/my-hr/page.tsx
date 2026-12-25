@@ -9,6 +9,7 @@ import {
 } from '@/components/hr';
 import { Alert, Button, Dialog, Field, Input, PageHeader, Textarea } from '@/components/ui';
 import { api, post } from '@/lib/api';
+import { type AttendanceCell, type AttendanceDay, type AttendanceTotals, cellText, thisMonth, TotalsText } from '@/components/staff-attendance';
 
 interface Appraisal {
   id: string;
@@ -59,6 +60,7 @@ export default function MyHrPage() {
           {r.data.data.map((s) => (
             <Profile key={s.id} s={s} reload={r.reload} />
           ))}
+          <MyAttendance />
         </div>
       )}
     </div>
@@ -314,5 +316,49 @@ function ProfileDialog({ s, open, onClose, onDone }: { s: Mine; open: boolean; o
         </div>
       </form>
     </Dialog>
+  );
+}
+
+interface MyMonth {
+  id: string;
+  institutionName: string;
+  days: AttendanceDay[];
+  cells: Record<string, AttendanceCell>;
+  totals: AttendanceTotals;
+}
+
+function MyAttendance() {
+  const [month, setMonth] = useState(thisMonth);
+  const r = useResource<{ data: MyMonth[] }>(month ? `/me/staff-attendance?month=${month}` : null);
+  return (
+    <section aria-label="My attendance" className="space-y-3 rounded-lg border border-line bg-white p-4 text-sm">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <h2 className="text-base font-semibold text-navy">My attendance</h2>
+        <div className="w-44">
+          <Field label="Month">{(id) => <Input id={id} type="month" max={thisMonth()} value={month} onChange={(e) => setMonth(e.target.value)} />}</Field>
+        </div>
+      </div>
+      {r.error ? <Alert>{errorText(r.error)}</Alert> : null}
+      {r.data?.data.map((m) => {
+        const notable = m.days.filter((d) => m.cells[d.date] && m.cells[d.date].status !== 'present');
+        return (
+          <div key={m.id} className="space-y-1">
+            {r.data!.data.length > 1 ? <p className="font-medium">{m.institutionName}</p> : null}
+            <p>
+              <TotalsText t={m.totals} />
+            </p>
+            {notable.length ? (
+              <ul className="list-disc pl-5 text-muted">
+                {notable.map((d) => (
+                  <li key={d.date}>
+                    {d.date}: {cellText(d, m.cells[d.date]).title}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        );
+      })}
+    </section>
   );
 }
