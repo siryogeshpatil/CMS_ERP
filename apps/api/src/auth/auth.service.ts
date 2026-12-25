@@ -277,7 +277,7 @@ export class AuthService {
     }, userId);
   }
 
-  private async getMfaPermissions(): Promise<Set<string>> {
+  async getMfaPermissions(): Promise<Set<string>> {
     if (!this.mfaPermissions) {
       const { rows } = await this.db.pool.query('select code from iam.permissions where requires_mfa');
       this.mfaPermissions = new Set(rows.map((r) => r.code));

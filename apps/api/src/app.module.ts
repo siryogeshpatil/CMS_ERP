@@ -97,6 +97,8 @@ import { EarlyWarningController } from './ews/early-warning.controller';
 import { DashboardController } from './dsh/dashboard.controller';
 import { ReportsController } from './rpt/reports.controller';
 import { ReportsService } from './rpt/reports.service';
+import { SavedReportsController } from './rpt/saved-reports.controller';
+import { SavedReportsService } from './rpt/saved-reports.service';
 import { DashboardService } from './dsh/dashboard.service';
 import { EarlyWarningService } from './ews/early-warning.service';
 import { AccreditationService } from './qa/accreditation.service';
@@ -235,6 +237,7 @@ export class AppModule {
         EarlyWarningController,
         DashboardController,
         ReportsController,
+        SavedReportsController,
         NotificationKindsController,
         NotificationTemplatesController,
         MyNotificationPreferencesController,
@@ -305,6 +308,7 @@ export class AppModule {
         EarlyWarningService,
         DashboardService,
         ReportsService,
+        SavedReportsService,
         DeliveryService,
         WorkflowService,
         ScheduleService,

@@ -28,6 +28,7 @@ export function testConfig(overrides: Partial<Record<string, string>> = {}): App
     AUTH_RATE_LIMIT_PER_MINUTE: '1000',
     FILE_STORAGE_DIR: FILES_DIR,
     NOTIFY_DISPATCH_SECONDS: '0',
+    REPORT_SCHEDULE_SECONDS: '0',
     ...overrides,
   });
 }
