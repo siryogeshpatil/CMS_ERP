@@ -21,7 +21,7 @@ test('the admin adds a programme category and two subjects', async ({ page }) =>
   await expect(page.getByRole('cell', { name: 'Undergraduate', exact: true })).toBeVisible();
 
   await nav(page).getByRole('link', { name: 'Subjects', exact: true }).click();
-  for (const [code, name] of [['COM101', 'Financial Accounting'], ['COM102', 'Business Economics']]) {
+  for (const [code, name] of [['COM101', 'Financial Accounting'], ['COM102', 'Business Economics'], ['COM301', 'Marketing Management'], ['COM302', 'Advanced Accounting']]) {
     await page.getByRole('button', { name: 'New subject' }).click();
     dialog = page.getByRole('dialog');
     await dialog.getByLabel('Institution').selectOption({ label: 'Demo Arts and Commerce College' });
@@ -114,6 +114,18 @@ test('the admin builds a six-semester programme, adds subjects and publishes it'
     await expect(sem1.getByRole('cell', { name: code, exact: true })).toBeVisible();
   }
   await expect(sem1).toContainText('8 core credits');
+  // Semester 3 has two electives in one group; students choose one (see the electives stories).
+  const sem3 = page.getByRole('region', { name: 'Semester 3' });
+  for (const code of ['COM301', 'COM302']) {
+    await sem3.getByRole('button', { name: 'Add subject' }).click();
+    const dlg = page.getByRole('dialog');
+    const select = dlg.getByLabel('Subject');
+    await select.selectOption((await select.locator('option', { hasText: code }).getAttribute('value'))!);
+    await dlg.getByLabel('Elective').check();
+    await dlg.getByLabel('Elective group').fill('Discipline');
+    await dlg.getByRole('button', { name: 'Add' }).click();
+    await expect(sem3.getByRole('cell', { name: code, exact: true })).toBeVisible();
+  }
 
   // Outcomes are set while the version is a draft.
   await page.getByRole('link', { name: 'Outcomes', exact: true }).click();

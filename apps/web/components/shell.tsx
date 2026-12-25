@@ -61,6 +61,7 @@ const sections: { title: string; items: NavItem[] }[] = [
     items: [
       { href: '/students', label: 'Students', permission: 'stu.student.view' },
       { href: '/batches', label: 'Batches', permission: 'acad.programme.view' },
+      { href: '/electives', label: 'Electives', permission: 'stu.student.view' },
       { href: '/reservation-categories', label: 'Reservation categories', permission: 'stu.student.view' },
       { href: '/early-warning', label: 'Early warning', permission: ['ews.flag.view', 'ews.flag.manage', 'ews.flag.own', 'ews.rule.manage'] },
       { href: '/mentors', label: 'Mentors', permission: 'ews.mentor.manage' },

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, subjectTypes, useResource } from '@/components/academics';
+import { PrerequisitesPanel } from '@/components/electives';
 import { Alert, Button, Dialog, Field, Input, PageHeader } from '@/components/ui';
 import { api, post } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -70,6 +71,7 @@ export default function SubjectSyllabusPage() {
           </Alert>
         </div>
       ) : null}
+      <PrerequisitesPanel subjectId={id} canEdit={canEdit} />
       {units.length === 0 ? <p className="text-sm text-muted">No units yet. Add the units of the syllabus in order.</p> : null}
       <div className="space-y-4">
         {units.map((u) => (
