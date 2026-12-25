@@ -29,6 +29,8 @@ import { DocumentTypesController, MyDocumentsController, StudentDocumentControll
 import { StudentDocumentsService } from './stu/documents.service';
 import { LecturesController, RoomsController, TimetableController } from './tt/timetable.controller';
 import { TimetableService } from './tt/timetable.service';
+import { PlansController } from './tt/plans.controller';
+import { PlansService } from './tt/plans.service';
 import { AttendanceController, StatusCodesController } from './att/attendance.controller';
 import { AttendanceService } from './att/attendance.service';
 import { ExamsController, ExamTypesController } from './exm/exams.controller';
@@ -177,6 +179,7 @@ export class AppModule {
         RoomsController,
         TimetableController,
         LecturesController,
+        PlansController,
         StatusCodesController,
         AttendanceController,
         ExamTypesController,
@@ -291,6 +294,7 @@ export class AppModule {
         TransfersService,
         StudentDocumentsService,
         TimetableService,
+        PlansService,
         AttendanceService,
         ExamsService,
         PortalService,

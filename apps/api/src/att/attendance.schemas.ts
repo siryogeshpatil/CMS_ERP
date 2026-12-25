@@ -28,6 +28,8 @@ export const markAttendance = z.strictObject({
   /** Required when the lecture is still scheduled: marking completes it (TTL-04). */
   topicCovered: z.string().trim().min(2).max(500).optional(),
   topicId: uuid.nullable().optional(),
+  /** The teaching plan entry taught; it gives the topic covered when that is left out. */
+  planItemId: uuid.nullable().optional(),
   /** ATT-05: manual entry today; QR, biometric and import sources tag their marks. */
   source: z.enum(['manual', 'qr', 'biometric', 'import']).default('manual'),
   marks: z

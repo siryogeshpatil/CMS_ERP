@@ -81,6 +81,7 @@ const sections: { title: string; items: NavItem[] }[] = [
     items: [
       { href: '/lectures', label: 'Lectures', permission: ['tt.timetable.view', 'att.mark.own', 'att.mark.any'] },
       { href: '/timetable', label: 'Timetable', permission: 'tt.timetable.view' },
+      { href: '/teaching-plans', label: 'Teaching plans', permission: ['tt.plan.own', 'tt.plan.approve'] },
       { href: '/attendance', label: 'Attendance', permission: 'att.report.view' },
       { href: '/attendance-corrections', label: 'Attendance corrections', permission: ['att.correction.request', 'att.correction.approve'] },
       { href: '/rooms', label: 'Rooms', permission: ['tt.room.manage', 'tt.timetable.manage'] },
