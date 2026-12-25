@@ -18,6 +18,9 @@ export interface Step {
   slaHours: number;
   /** The step applies only to requests for at least this many rupees. */
   minAmount?: number | null;
+  /** Once overdue, holders of this role can decide the step too. */
+  escalateRoleId?: string | null;
+  escalateRoleName?: string | null;
 }
 export interface RequestRow {
   id: string;
@@ -152,7 +155,8 @@ export function RequestDetail({ id }: { id: string }) {
             return (
               <li key={s.seq} aria-current={current ? 'step' : undefined} className={current ? 'font-medium' : done ? 'text-muted' : ''}>
                 {done ? '✓' : current ? '→' : '○'} {s.seq}. {s.name} ({s.roleName}, {s.scope === 'department' ? 'department' : 'institution'}, {s.slaHours} h
-                {s.minAmount ? `, from ${rupees(s.minAmount)}` : ''})
+                {s.minAmount ? `, from ${rupees(s.minAmount)}` : ''}
+                {s.escalateRoleName ? `, then ${s.escalateRoleName} if overdue` : ''})
                 {current ? (
                   <span className="block pl-5 text-xs text-muted">
                     Due {when(d.dueAt)}

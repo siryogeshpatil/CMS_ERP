@@ -300,3 +300,16 @@ test('the vice principal hands approvals to Faculty One while away, then ends it
   await expect(page.getByRole('heading', { name: 'Approvals' })).toBeVisible();
   await expect(page.getByRole('listitem', { name: /^Sibling discount · / })).toHaveCount(0);
 });
+
+test('the office has the vice principal’s fee relief step escalate to the office when overdue', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Approval workflows' }).click();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  const item = page.getByRole('listitem', { name: 'Fee relief', exact: true });
+  await item.getByRole('button', { name: 'Edit' }).click();
+  const d = page.getByRole('dialog');
+  await d.getByRole('group', { name: 'Step 1' }).getByLabel('If overdue, also').selectOption({ label: 'Institution Administrator' });
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await expect(item).toContainText('Vice principal: Vice Principal, whole institution, within 48 hours; if overdue, also Institution Administrator');
+});
