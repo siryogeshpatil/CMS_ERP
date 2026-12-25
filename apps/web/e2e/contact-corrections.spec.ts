@@ -4,7 +4,7 @@ import pg from 'pg';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. The college's privacy contact is set up (privacy story). Rohan Deshmukh's mother is on
+// Runs after the fee claims. The college's privacy contact is set up (privacy story). Rohan Deshmukh's mother is on
 // his record with an old mobile number (written to the database, as the student stories cover adding
 // guardians). On his phone Rohan asks for the corrections; the office completes the request and the
 // record changes.
