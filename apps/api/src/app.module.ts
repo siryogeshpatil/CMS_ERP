@@ -95,6 +95,8 @@ import { AttainmentController } from './obe/attainment.controller';
 import { AccreditationController } from './qa/accreditation.controller';
 import { EarlyWarningController } from './ews/early-warning.controller';
 import { DashboardController } from './dsh/dashboard.controller';
+import { GradeCardsController } from './exm/grade-cards.controller';
+import { GradeCardsService } from './exm/grade-cards.service';
 import { ReportsController } from './rpt/reports.controller';
 import { ReportsService } from './rpt/reports.service';
 import { SavedReportsController } from './rpt/saved-reports.controller';
@@ -237,6 +239,7 @@ export class AppModule {
         EarlyWarningController,
         DashboardController,
         ReportsController,
+        GradeCardsController,
         SavedReportsController,
         NotificationKindsController,
         NotificationTemplatesController,
@@ -308,6 +311,7 @@ export class AppModule {
         EarlyWarningService,
         DashboardService,
         ReportsService,
+        GradeCardsService,
         SavedReportsService,
         DeliveryService,
         WorkflowService,
