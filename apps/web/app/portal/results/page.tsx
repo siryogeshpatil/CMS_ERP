@@ -1,9 +1,11 @@
 'use client';
 
+import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { ResultBadge } from '@/components/exams';
 import { useEnrolment } from '@/components/portal';
-import { Alert } from '@/components/ui';
+import { Alert, Button, Input } from '@/components/ui';
+import { post } from '@/lib/api';
 
 interface Result {
   periodSeq: number;
@@ -68,6 +70,111 @@ export default function PortalResults() {
           </ul>
         </section>
       ))}
+      <Revaluation enrolmentId={e.enrolmentId} />
     </div>
+  );
+}
+
+interface Revaluable {
+  markId: string;
+  periodSeq: number;
+  subjectCode: string;
+  subjectName: string;
+  componentName: string;
+  marks: number;
+  maxMarks: number;
+  openUntil: string;
+  open: boolean;
+  request: null | { id: string; status: 'requested' | 'decided' | 'rejected'; finalMarks: number | null; note: string | null };
+}
+
+/** Marks the student may ask to have revalued, within the window their regulation allows. */
+function Revaluation({ enrolmentId }: { enrolmentId: string }) {
+  const r = useResource<{ data: Revaluable[] }>(`/me/enrolments/${enrolmentId}/revaluations`);
+  const [asking, setAsking] = useState<{ markId: string; reason: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const items = r.data?.data ?? [];
+  if (!items.length) return null;
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      setAsking(null);
+      r.reload();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const date = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { dateStyle: 'medium' });
+  return (
+    <section aria-label="Revaluation" className="rounded-lg border border-line bg-white p-4 text-sm">
+      <h2 className="font-semibold text-navy">Revaluation</h2>
+      <p className="mb-2 text-muted">You can ask for these papers to be revalued. If your marks change, your result is revised.</p>
+      {error ? <Alert>{error}</Alert> : null}
+      <ul className="divide-y divide-line">
+        {items.map((x) => (
+          <li key={x.markId} aria-label={`${x.subjectCode} ${x.componentName}`} className="py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-medium">
+                  {x.subjectCode} · {x.componentName}
+                </p>
+                <p className="text-muted">
+                  Period {x.periodSeq} · {x.marks}/{x.maxMarks}
+                  {!x.request ? (x.open ? ` · ask by ${date(x.openUntil)}` : ` · closed ${date(x.openUntil)}`) : ''}
+                </p>
+              </div>
+              {x.request ? (
+                <span className="shrink-0">
+                  {x.request.status === 'requested'
+                    ? 'Asked, waiting'
+                    : x.request.status === 'decided'
+                      ? x.request.finalMarks === x.marks
+                        ? 'Revalued: no change'
+                        : `Revalued: ${x.request.finalMarks}/${x.maxMarks}`
+                      : 'Not taken up'}
+                </span>
+              ) : x.open && asking?.markId !== x.markId ? (
+                <Button variant="secondary" onClick={() => setAsking({ markId: x.markId, reason: '' })}>
+                  Ask for revaluation
+                </Button>
+              ) : null}
+            </div>
+            {x.request?.status === 'rejected' && x.request.note ? <p className="text-muted">{x.request.note}</p> : null}
+            {x.request?.status === 'requested' ? (
+              <Button variant="secondary" busy={busy} onClick={() => act(() => post(`/me/enrolments/${enrolmentId}/revaluations/${x.request!.id}/withdraw`))}>
+                Withdraw
+              </Button>
+            ) : null}
+            {asking?.markId === x.markId ? (
+              <form
+                className="mt-2 space-y-2"
+                onSubmit={(ev) => {
+                  ev.preventDefault();
+                  void act(() => post(`/me/enrolments/${enrolmentId}/revaluations`, { markId: x.markId, ...(asking.reason.trim() ? { reason: asking.reason.trim() } : {}) }));
+                }}
+              >
+                <label className="block">
+                  <span className="mb-1 block font-medium">Why (optional)</span>
+                  <Input value={asking.reason} maxLength={500} onChange={(ev) => setAsking({ ...asking, reason: ev.target.value })} />
+                </label>
+                <div className="flex gap-2">
+                  <Button type="submit" busy={busy}>
+                    Send request
+                  </Button>
+                  <Button variant="secondary" onClick={() => setAsking(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

@@ -11,8 +11,14 @@ export const examTypeCreate = z.strictObject({
   name: z.string().trim().min(2).max(100),
   head: z.string().trim().regex(/^[a-z][a-z0-9_]{0,30}$/, 'lower-case, as named in the regulation, e.g. internal'),
   mode: z.enum(['offline', 'online']).default('offline'),
+  /** Whether students may ask for these marks to be revalued once results are published. */
+  revaluable: z.boolean().default(false),
 });
-export const examTypeUpdate = z.strictObject({ name: z.string().trim().min(2).max(100).optional(), status: status.optional() });
+export const examTypeUpdate = z.strictObject({
+  name: z.string().trim().min(2).max(100).optional(),
+  status: status.optional(),
+  revaluable: z.boolean().optional(),
+});
 export const examTypeListQuery = z.object({ groupId: uuid.optional(), status: status.optional() });
 
 export const settingsPut = z.strictObject({ reviewRequired: z.boolean(), questionApprovalRequired: z.boolean().optional() });

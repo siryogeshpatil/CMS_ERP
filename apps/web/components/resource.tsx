@@ -15,7 +15,8 @@ export interface Option {
 export interface FieldDef {
   name: string;
   label: string;
-  type: 'text' | 'textarea' | 'select' | 'date' | 'number' | 'ref';
+  /** 'boolean' is a Yes / No choice sent as true or false. */
+  type: 'text' | 'textarea' | 'select' | 'date' | 'number' | 'ref' | 'boolean';
   required?: boolean;
   hint?: string;
   options?: Option[];
@@ -316,7 +317,7 @@ function ResourceForm({
     if (!row) return;
     const init: Record<string, string> = {};
     for (const f of config.fields) {
-      const v = row === 'new' ? (f.type === 'select' && f.required ? f.options?.[0]?.value : undefined) : getPath(row, f.name);
+      const v = row === 'new' ? (f.type === 'select' && f.required ? f.options?.[0]?.value : f.type === 'boolean' ? 'false' : undefined) : getPath(row, f.name);
       init[f.name] = v === undefined || v === null ? '' : String(v);
     }
     setValues(init);
@@ -342,7 +343,7 @@ function ResourceForm({
     for (const f of fields) {
       const raw = values[f.name] ?? '';
       const before = original ? getPath(original, f.name) : undefined;
-      let v: unknown = raw.trim() === '' ? undefined : f.type === 'number' ? Number(raw) : raw.trim();
+      let v: unknown = raw.trim() === '' ? undefined : f.type === 'number' ? Number(raw) : f.type === 'boolean' ? raw === 'true' : raw.trim();
       if (original) {
         if (String(before ?? '') === raw) continue; // send only changes
         if (v === undefined) v = null;
@@ -461,6 +462,13 @@ function FieldControl({
                     {o.label}
                   </option>
                 ))}
+              </Select>
+            );
+          case 'boolean':
+            return (
+              <Select {...common} value={value || 'false'} onChange={(e) => onChange(e.target.value)}>
+                <option value="true">Yes</option>
+                <option value="false">No</option>
               </Select>
             );
           case 'ref':

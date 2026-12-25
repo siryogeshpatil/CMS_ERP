@@ -11,7 +11,7 @@ import type * as S from './exams.schemas';
 
 const EXAM_TYPES: TableDef = {
   table: 'exm.exam_types',
-  fields: { groupId: 'group_id', code: 'code', name: 'name', head: 'head', mode: 'mode', status: 'status' },
+  fields: { groupId: 'group_id', code: 'code', name: 'name', head: 'head', mode: 'mode', status: 'status', revaluable: 'revaluable' },
 };
 const SCHEMES: TableDef = {
   table: 'exm.schemes',
@@ -103,7 +103,7 @@ export class ExamsService {
     return this.db.tx(access, (tx) => insertRow<Row>(tx, EXAM_TYPES, input, access.user.id));
   }
 
-  updateExamType(access: AccessContext, id: string, version: number, input: { name?: string; status?: string }) {
+  updateExamType(access: AccessContext, id: string, version: number, input: { name?: string; status?: string; revaluable?: boolean }) {
     return this.db.tx(access, async (tx) => {
       const row = await getRow<Row>(tx, EXAM_TYPES, id, 'Exam type');
       access.assert('exm.config.manage', { groupId: row.groupId as string });
@@ -682,11 +682,27 @@ export class ExamsService {
     ).rows) {
       marks.set(`${m.sheet_id}:${m.enrolment_id}`, { attendance: m.attendance, marks: m.marks });
     }
+    // Revalued marks replace the originals, which stay as they were on the approved mark sheet.
+    for (const r of (
+      await tx.query(
+        `select m.sheet_id, m.enrolment_id, r.final_marks::float8 as marks from exm.revaluations r join exm.marks m on m.id = r.mark_id
+          where r.batch_id = $1 and r.period_seq = $2 and r.status = 'decided'`,
+        [run.batch_id, run.period_seq],
+      )
+    ).rows) {
+      marks.set(`${r.sheet_id}:${r.enrolment_id}`, { attendance: 'present', marks: r.marks });
+    }
     const roster = (
       await tx.query(
+        // Students on the roll, and anyone already in this period's published results: a revision
+        // (after a revaluation, say) must not drop a student who has since completed or left.
         `select e.id, rv.rules from stu.enrolments e join acad.regulation_versions rv on rv.id = e.regulation_version_id
-          where e.batch_id = $1 and e.status = any ($2::stu.enrolment_status[]) order by e.enrolment_no`,
-        [run.batch_id, ON_ROLL],
+          where e.batch_id = $1
+            and (e.status = any ($2::stu.enrolment_status[])
+                 or exists (select 1 from exm.results r join exm.result_runs rr on rr.id = r.run_id
+                             where r.enrolment_id = e.id and rr.batch_id = $1 and rr.period_seq = $3 and rr.status in ('published', 'superseded')))
+          order by e.enrolment_no`,
+        [run.batch_id, ON_ROLL, run.period_seq],
       )
     ).rows;
 
