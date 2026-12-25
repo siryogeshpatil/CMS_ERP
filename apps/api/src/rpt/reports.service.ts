@@ -5,6 +5,7 @@ import { DbService, type Tx } from '../common/db.service';
 import { notFound, Problem } from '../common/problem';
 import { uuid } from '../common/validation';
 import { type FilterKey, GROUPED, REPORTS, type ReportDef } from './catalogue';
+import { buildCharts } from './charts';
 import { type Table, toCsv, toPdf, toXlsx } from './export';
 
 /** At most this many rows in one run or export; the result says when there were more. */
@@ -81,7 +82,7 @@ export class ReportsService {
 
   catalogue(access: AccessContext) {
     return {
-      data: REPORTS.filter((r) => r.permissions.some((p) => access.has(p))).map(({ sql: _s, ...r }) => r),
+      data: REPORTS.filter((r) => r.permissions.some((p) => access.has(p))).map(({ sql: _s, charts: _c, ...r }) => ({ ...r, charts: (_c ?? []).map((c) => ({ key: c.key, title: c.title })) })),
       maxRows: MAX_ROWS,
     };
   }
@@ -163,6 +164,7 @@ export class ReportsService {
         rows: data,
         total: data.length,
         truncated,
+        charts: buildCharts(def.charts, def.columns, data),
       };
       if (q.format === 'json') return result;
       const stamp = new Date().toLocaleString('en-IN', {
@@ -178,6 +180,7 @@ export class ReportsService {
         ],
         columns: def.columns,
         rows: data,
+        charts: result.charts,
       };
       const content = q.format === 'csv' ? toCsv(table) : q.format === 'xlsx' ? toXlsx(table) : toPdf(table);
       const date = new Date().toISOString().slice(0, 10);

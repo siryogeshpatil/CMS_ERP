@@ -27,6 +27,12 @@ test('the office previews fees outstanding and downloads it in three formats', a
   const table = page.getByRole('table', { name: 'Fees outstanding' });
   await expect(table.getByRole('row', { name: /Asha Patil/ })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Preview' })).toContainText(`Institution: ${COLLEGE}`);
+  // The charts sum every row; each can be read as a table.
+  const chart = page.getByRole('figure', { name: 'Outstanding by batch' });
+  await expect(chart.getByRole('listitem', { name: /^BCOM-2026: ₹/ })).toBeVisible();
+  await chart.getByRole('button', { name: 'Show as table' }).click();
+  await expect(chart.getByRole('table', { name: 'Outstanding by batch table' }).getByRole('row', { name: /BCOM-2026/ })).toBeVisible();
+  await expect(page.getByRole('figure', { name: 'Outstanding by days overdue' })).toBeVisible();
 
   // A due-date window before her invoice leaves nothing.
   await page.getByLabel('Due date to').fill(iso(-30));

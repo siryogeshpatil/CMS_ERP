@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
+import { type Chart, ReportCharts } from '@/components/report-charts';
 import { SaveReportDialog, SavedReports, type SavedReport } from '@/components/saved-reports';
 import { Alert, Button, EmptyState, Field, Input, PageHeader, Select } from '@/components/ui';
 import { get, query } from '@/lib/api';
@@ -43,6 +44,7 @@ interface Result {
   rows: Record<string, unknown>[];
   total: number;
   truncated: boolean;
+  charts?: Chart[];
 }
 
 /** Rows shown on screen; the downloads carry every row. */
@@ -295,6 +297,7 @@ export default function ReportsPage() {
                     {result.total > PREVIEW ? `. Showing the first ${PREVIEW}; the downloads have them all` : ''}.{' '}
                     {result.filters.length ? result.filters.map((f) => `${f.label}: ${f.value}`).join('; ') : 'No filters.'}
                   </p>
+                  {result.charts ? <ReportCharts charts={result.charts} /> : null}
                   {result.rows.length ? (
                     <div className="overflow-x-auto rounded-lg border border-line bg-white">
                       <table aria-label={result.title} className="w-full text-sm">
