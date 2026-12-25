@@ -8,6 +8,8 @@ import * as P from './filings.service';
 import { PayrollFilingsService } from './filings.service';
 import * as S from './payroll.service';
 import { PayrollService } from './payroll.service';
+import * as T from './tax';
+import { PayrollTaxService } from './tax.service';
 
 const M = 'pay.payroll.manage';
 const F = 'pay.payroll.finalise';
@@ -140,6 +142,49 @@ export class PayrollFilingsController {
   ) {
     const k = parse(z.enum(P.filingKinds), kind);
     return file(res, await this.s.download(a, parseId(id), k, parse(P.filingQuery, q).format));
+  }
+}
+
+/** Income tax rules per financial year and regime, and who has declared what. */
+@Controller('payroll')
+export class PayrollTaxController {
+  constructor(private readonly s: PayrollTaxService) {}
+
+  @Get('tax-rules') @RequirePermission(M)
+  rules(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.rules(a, parse(S.instQuery, q).institutionId);
+  }
+
+  @Post('tax-rules') @RequirePermission(M)
+  createRule(@Access() a: AccessContext, @Body() b: unknown) {
+    return this.s.createRule(a, parse(T.taxRuleCreate, b));
+  }
+
+  @Patch('tax-rules/:id') @RequirePermission(M)
+  updateRule(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown) {
+    return this.s.updateRule(a, parseId(id), parseIfMatch(m), parse(T.taxRuleUpdate, b));
+  }
+
+  @Get('tax-declarations') @RequirePermission(M)
+  declarations(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    const x = parse(S.instQuery.extend({ fyStart: z.iso.date() }), q);
+    return this.s.declarations(a, x.institutionId, x.fyStart);
+  }
+}
+
+/** A staff member's own tax declaration. */
+@Controller('me/tax')
+export class MyTaxController {
+  constructor(private readonly s: PayrollTaxService) {}
+
+  @Get()
+  mine(@Access() a: AccessContext) {
+    return this.s.mine(a);
+  }
+
+  @Put(':staffId')
+  declare(@Access() a: AccessContext, @Param('staffId') id: string, @Headers('if-match') m: string, @Body() b: unknown) {
+    return this.s.declare(a, parseId(id), parseIfMatch(m), parse(T.declarationFields, b));
   }
 }
 
