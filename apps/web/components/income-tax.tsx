@@ -23,7 +23,9 @@ export const fyLabel = (fyStart: string) => `${fyStart.slice(0, 4)}-${String(Num
 const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const REGIME = { new: 'New regime', old: 'Old regime' } as const;
 
-function YearForm({ y, onSaved }: { y: Year; onSaved: () => void }) {
+function YearForm({ y }: { y: Year }) {
+  // Kept here, so saving does not reload the form and lose its message.
+  const [version, setVersion] = useState(y.declaration?.version ?? 0);
   const def = y.rules.find((r) => r.isDefault)?.regime ?? y.rules[0]?.regime ?? 'new';
   const [regime, setRegime] = useState<'new' | 'old'>(y.declaration?.regime ?? def);
   const [v, setV] = useState({
@@ -40,8 +42,8 @@ function YearForm({ y, onSaved }: { y: Year; onSaved: () => void }) {
     setBusy(true);
     setMsg(null);
     try {
-      await api('PUT', `/me/tax/${y.staffId}`, {
-        ifMatch: y.declaration?.version ?? 0,
+      const saved = await api<{ version: number }>('PUT', `/me/tax/${y.staffId}`, {
+        ifMatch: version,
         body: {
           fyStart: y.fyStart,
           regime,
@@ -51,8 +53,8 @@ function YearForm({ y, onSaved }: { y: Year; onSaved: () => void }) {
           items: (rule?.deductions ?? []).map((d) => ({ code: d.code, amount: Number(items[d.code.toUpperCase()] || 0) })).filter((i) => i.amount > 0),
         },
       });
+      setVersion(saved.version);
       setMsg({ tone: 'success', text: 'Saved. The next payroll works out your tax from this.' });
-      onSaved();
     } catch (err) {
       setMsg({ tone: 'error', text: errorText(err) });
     } finally {
@@ -118,7 +120,7 @@ export function MyTax() {
       <h2 className="mb-1 text-base font-semibold text-navy">Income tax</h2>
       <p className="mb-2 text-muted">Choose your regime and declare what you claim. Tax on your salary each month is worked out from this, the salary paid so far and tax already deducted.</p>
       {r.data.data.map((y) => (
-        <YearForm key={`${y.staffId}-${y.fyStart}-${y.declaration?.version ?? 0}`} y={y} onSaved={r.reload} />
+        <YearForm key={`${y.staffId}-${y.fyStart}`} y={y} />
       ))}
     </section>
   );
