@@ -60,6 +60,7 @@ export default defineConfig({
     { name: 'grade-cards', testMatch: 'grade-cards.spec.ts', dependencies: ['saved-reports'] },
     { name: 'accreditation-fill', testMatch: 'accreditation-fill.spec.ts', dependencies: ['grade-cards'] },
     { name: 'teaching-plans', testMatch: 'teaching-plans.spec.ts', dependencies: ['accreditation-fill'] },
+    { name: 'fee-claims', testMatch: 'fee-claims.spec.ts', dependencies: ['teaching-plans'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

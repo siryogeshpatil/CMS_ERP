@@ -193,6 +193,43 @@ export const REPORTS: ReportDef[] = [
            where i.status = 'issued' and i.total - i.concession - i.paid + i.refunded > 0`,
   },
   {
+    key: 'fee-reimbursements',
+    title: 'Government reimbursements',
+    area: 'Fees',
+    description: 'Government freeships and scholarships given to students, and whether each has been claimed back, sanctioned or turned down.',
+    permissions: ['fin.report.view', 'fin.claim.manage'],
+    filters: ['date', 'institutionId', 'campusId', 'departmentId', 'programmeId', 'academicYearId', 'batchId'],
+    dateLabel: 'Concession approved on',
+    columns: [
+      { key: 'scheme', label: 'Scheme', type: 'text' },
+      { key: 'enrolmentNo', label: 'Enrolment no.', type: 'text' },
+      { key: 'name', label: 'Student', type: 'text' },
+      { key: 'batch', label: 'Batch', type: 'text' },
+      { key: 'invoiceNo', label: 'Invoice', type: 'text' },
+      { key: 'amount', label: 'Concession', type: 'money' },
+      { key: 'claimNo', label: 'Claim', type: 'text' },
+      { key: 'status', label: 'Status', type: 'text' },
+      { key: 'sanctioned', label: 'Sanctioned', type: 'money' },
+    ],
+    orderBy: 'scheme, batch, "enrolmentNo"',
+    charts: [
+      { key: 'by-status', title: 'Concession amount by claim status', by: 'status', measure: 'sum', of: 'amount', unit: 'rupees' },
+      { key: 'by-scheme', title: 'Concession amount by scheme', by: 'scheme', measure: 'sum', of: 'amount', unit: 'rupees' },
+    ],
+    sql: `select sc.code || ' ' || sc.name as scheme, e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name, b.code::text as batch, i.number as "invoiceNo",
+                 x.amount, cl.claim_no as "claimNo",
+                 case when l.id is null then 'Not claimed' when l.decision = 'pending' and cl.status = 'draft' then 'In a draft claim'
+                      when l.decision = 'pending' then 'Claimed, awaiting sanction' when l.decision = 'sanctioned' then 'Sanctioned' else 'Turned down' end as status,
+                 l.sanctioned,
+                 ${HIDDEN}, coalesce(fs.academic_year_id, i.academic_year_id) as _year, null::int as _period, x.decided_at::date as _date
+            from fin.concessions x join fin.schemes sc on sc.id = x.scheme_id
+            join fin.invoices i on i.id = x.invoice_id left join fin.fee_structures fs on fs.id = i.structure_id
+            join stu.enrolments e on e.id = i.enrolment_id join stu.students s on s.id = e.student_id ${CLASS}
+            left join lateral (select l.* from fin.claim_lines l where l.concession_id = x.id order by (l.decision <> 'rejected') desc, l.created_at desc limit 1) l on true
+            left join fin.claims cl on cl.id = l.claim_id
+           where x.status = 'approved' and x.funded_by = 'government' and i.status = 'issued'`,
+  },
+  {
     key: 'results',
     title: 'Published results',
     area: 'Exams',
