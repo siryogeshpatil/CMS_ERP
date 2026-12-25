@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { ConfirmAction, errorText, useResource } from '@/components/academics';
 import { PortalAccess } from '@/components/portal-access';
 import { EnrolDialog } from '@/components/enrol-dialog';
+import { TransferDialog } from '@/components/transfers';
 import { FormDialog, numOrNull, orNull } from '@/components/form-dialog';
 import { StatusBadge } from '@/components/resource';
 import {
@@ -94,7 +95,7 @@ interface Student {
 type DialogState =
   | null
   | { kind: 'edit' | 'guardian' | 'education' | 'consent' | 'enrol' }
-  | { kind: 'status' | 'enrolment'; e: Enrolment };
+  | { kind: 'status' | 'enrolment' | 'transfer'; e: Enrolment };
 
 const genderLabel = new Map(genderOptions.map((g) => [g.value, g.label]));
 const levelLabel = new Map(educationLevels.map((l) => [l.value, l.label]));
@@ -211,6 +212,11 @@ export default function StudentPage() {
                   {can('stu.enrolment.manage') && nextStatuses[e.status] && e.status !== 'completed' ? (
                     <Button variant="secondary" onClick={() => setDialog({ kind: 'enrolment', e })}>
                       Edit
+                    </Button>
+                  ) : null}
+                  {can('stu.enrolment.status') && (e.status === 'admitted' || e.status === 'active') ? (
+                    <Button variant="secondary" onClick={() => setDialog({ kind: 'transfer', e })}>
+                      Transfer
                     </Button>
                   ) : null}
                   {can('stu.enrolment.status') && nextStatuses[e.status] ? (
@@ -454,6 +460,7 @@ export default function StudentPage() {
           onDone={done}
         />
       ) : null}
+      <TransferDialog enrolment={dialog?.kind === 'transfer' ? dialog.e : null} onClose={close} onDone={done} />
       <EnrolDialog open={dialog?.kind === 'enrol'} studentId={id} onClose={close} onDone={done} />
     </div>
   );

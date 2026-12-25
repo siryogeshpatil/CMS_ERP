@@ -105,6 +105,9 @@ test('the office approves the marks and revises the result', async ({ page }) =>
   let d = page.getByRole('dialog');
   await d.getByLabel('What is being corrected').fill('Re-exam, June 2027: improvement marks');
   await d.getByRole('button', { name: 'Create revision' }).click();
+  await expect(d).toBeHidden();
+  // Wait for the new draft revision to load before opening a student's subjects.
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeVisible();
   const row = page.getByRole('row', { name: /Rohan Deshmukh/ });
   await row.getByRole('button', { name: 'Subjects for Rohan Deshmukh' }).click();
   // Best of 45 and 55: 55 of 100 scales to 33 of 60.
