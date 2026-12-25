@@ -13,11 +13,14 @@ export const examTypeCreate = z.strictObject({
   mode: z.enum(['offline', 'online']).default('offline'),
   /** Whether students may ask for these marks to be revalued once results are published. */
   revaluable: z.boolean().default(false),
+  /** Whether students may take these papers again: a re-exam after failing, or an improvement attempt. */
+  reattemptable: z.boolean().default(false),
 });
 export const examTypeUpdate = z.strictObject({
   name: z.string().trim().min(2).max(100).optional(),
   status: status.optional(),
   revaluable: z.boolean().optional(),
+  reattemptable: z.boolean().optional(),
 });
 export const examTypeListQuery = z.object({ groupId: uuid.optional(), status: status.optional() });
 

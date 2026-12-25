@@ -11,7 +11,7 @@ import type * as S from './exams.schemas';
 
 const EXAM_TYPES: TableDef = {
   table: 'exm.exam_types',
-  fields: { groupId: 'group_id', code: 'code', name: 'name', head: 'head', mode: 'mode', status: 'status', revaluable: 'revaluable' },
+  fields: { groupId: 'group_id', code: 'code', name: 'name', head: 'head', mode: 'mode', status: 'status', revaluable: 'revaluable', reattemptable: 'reattemptable' },
 };
 const SCHEMES: TableDef = {
   table: 'exm.schemes',
@@ -103,7 +103,7 @@ export class ExamsService {
     return this.db.tx(access, (tx) => insertRow<Row>(tx, EXAM_TYPES, input, access.user.id));
   }
 
-  updateExamType(access: AccessContext, id: string, version: number, input: { name?: string; status?: string; revaluable?: boolean }) {
+  updateExamType(access: AccessContext, id: string, version: number, input: { name?: string; status?: string; revaluable?: boolean; reattemptable?: boolean }) {
     return this.db.tx(access, async (tx) => {
       const row = await getRow<Row>(tx, EXAM_TYPES, id, 'Exam type');
       access.assert('exm.config.manage', { groupId: row.groupId as string });
@@ -691,6 +691,25 @@ export class ExamsService {
       )
     ).rows) {
       marks.set(`${r.sheet_id}:${r.enrolment_id}`, { attendance: 'present', marks: r.marks });
+    }
+    // Approved re-exams and improvement attempts, in the order they were approved. A re-exam the
+    // student sat replaces the earlier marks; an improvement counts under the regulation's rule.
+    // Absence keeps the earlier marks.
+    for (const a of (
+      await tx.query(
+        `select m.sheet_id, m.enrolment_id, a.kind, a.attendance, a.marks::float8 as marks, rv.rules -> 'improvement' ->> 'rule' as rule
+           from exm.reattempts a join exm.marks m on m.id = a.mark_id
+           join stu.enrolments e on e.id = a.enrolment_id join acad.regulation_versions rv on rv.id = e.regulation_version_id
+          where a.batch_id = $1 and a.period_seq = $2 and a.status = 'approved' and a.attendance = 'present'
+          order by a.approved_at, a.id`,
+        [run.batch_id, run.period_seq],
+      )
+    ).rows) {
+      const key = `${a.sheet_id}:${a.enrolment_id}`;
+      const before = marks.get(key);
+      const earlier = before?.attendance === 'present' ? (before.marks ?? 0) : null;
+      const counts = a.kind === 'reexam' || a.rule === 'latest' || earlier === null ? a.marks : Math.max(earlier, a.marks);
+      marks.set(key, { attendance: 'present', marks: counts });
     }
     const roster = (
       await tx.query(
