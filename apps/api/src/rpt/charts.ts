@@ -12,10 +12,12 @@ export interface Chart {
 const MAX_BARS = 12;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-function bandLabel(bands: number[], i: number, suffix: string) {
+function bandLabel(bands: number[], i: number, suffix: string, whole: boolean) {
   const lo = bands[i];
   const hi = bands[i + 1];
-  return hi === undefined ? `${lo}${suffix} or more` : hi - lo === 1 ? `${lo}${suffix}` : `${lo} to under ${hi}${suffix}`;
+  if (hi === undefined) return `${lo}${suffix} or more`;
+  if (whole) return hi - lo === 1 ? `${lo}${suffix}` : `${lo} to ${hi - 1}${suffix}`;
+  return `${lo} to under ${hi}${suffix}`;
 }
 
 /** Groups the rows of a run into the bars of each chart. */
@@ -23,7 +25,8 @@ export function buildCharts(defs: ChartDef[] | undefined, columns: Column[], row
   return (defs ?? []).map((d) => {
     const byCol = columns.find((c) => c.key === d.by);
     const ofCol = d.of ? columns.find((c) => c.key === d.of) : undefined;
-    const suffix = byCol?.type === 'percent' ? '%' : '';
+    const suffix = byCol?.type === 'percent' ? '%' : d.bandUnit ? ` ${d.bandUnit}` : '';
+    const whole = byCol?.type === 'number';
     const groups = new Map<string, { sum: number; n: number; rows: number; sortKey: string | number }>();
     for (const r of rows) {
       const raw = r[d.by];
@@ -35,7 +38,7 @@ export function buildCharts(defs: ChartDef[] | undefined, columns: Column[], row
         let i = d.bands.length - 1;
         while (i > 0 && v < d.bands[i]) i -= 1;
         if (v < d.bands[0]) continue;
-        label = bandLabel(d.bands, i, suffix);
+        label = bandLabel(d.bands, i, suffix, whole);
         sortKey = i;
       } else if (d.byMonth) {
         if (!raw) continue;
