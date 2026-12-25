@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
+import { ChangeList, type ContactChange } from '@/components/contact-correction';
 import { ERASE_LABELS, KIND_HINTS, KIND_LABELS, RequestBadge, type RequestKind, type RequestStatus, when } from '@/components/privacy';
 import { Alert, Button, Field, PageHeader, Select, Textarea } from '@/components/ui';
 import { api, get } from '@/lib/api';
@@ -26,6 +27,8 @@ interface Detail {
   studentName: string;
   enrolmentNo: string;
   canDecide: boolean;
+  contactChanges: ContactChange[] | null;
+  contactAppliedAt: string | null;
 }
 
 export default function PrivacyRequestPage() {
@@ -74,10 +77,23 @@ export default function PrivacyRequestPage() {
         <p className="mt-2 text-muted">
           <Link href={`/students/${d.studentId}`} className="text-brand hover:underline">
             Open the student record
-          </Link>{' '}
-          to make a correction.
+          </Link>
+          {d.contactChanges ? '' : ' to make a correction.'}
         </p>
       </section>
+      {d.contactChanges ? (
+        <section aria-label="Changes asked for" className="rounded-lg border border-line bg-white p-4 text-sm">
+          <h2 className="mb-2 font-semibold text-navy">Changes asked for</h2>
+          <ChangeList changes={d.contactChanges} />
+          <p className="mt-2 text-muted">
+            {d.contactAppliedAt
+              ? `Written to the record ${when(d.contactAppliedAt)}.`
+              : d.status === 'open'
+                ? 'Completing the request writes these to the record, as long as it still holds what the student saw. Declining leaves the record as it is.'
+                : 'Not written to the record.'}
+          </p>
+        </section>
+      ) : null}
       {d.status !== 'open' ? (
         <section aria-label="Decision" className="rounded-lg border border-line bg-white p-4 text-sm">
           <p className="whitespace-pre-line">{d.resolution}</p>

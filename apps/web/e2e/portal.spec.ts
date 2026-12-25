@@ -11,7 +11,7 @@ const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const asAdmin = (page: Page) => signIn(page, E2E.admin.email, E2E.admin.password, readFileSync(MFA_FILE, 'utf8').trim());
 const rohan = { email: 'rohan.deshmukh@student.test', password: 'Rohan-studies-2026!' };
 const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
-const YESTERDAY = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+const YESTERDAY = new Date(Date.now() - 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 test('the office gives a student portal access once their email is on record', async ({ page }) => {
   await asAdmin(page);

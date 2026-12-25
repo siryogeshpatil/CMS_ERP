@@ -10,7 +10,7 @@ test.describe.configure({ mode: 'serial' });
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const asAdmin = (page: Page) => signIn(page, E2E.admin.email, E2E.admin.password, readFileSync(MFA_FILE, 'utf8').trim());
 const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026!' };
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
 const COLLEGE = 'Demo Arts and Commerce College';
 const YESTERDAY = day(-1);

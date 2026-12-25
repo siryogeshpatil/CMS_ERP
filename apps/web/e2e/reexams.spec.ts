@@ -16,7 +16,7 @@ const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026
 const COLLEGE = 'Demo Arts and Commerce College';
 const BATCH = 'BCOM-2026 · BCom first year 2026';
 const ROUND = 'Re-exam, June 2027';
-const inDays = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+const inDays = (n: number) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 async function asRohan(page: Page) {
   await page.setViewportSize({ width: 360, height: 740 });

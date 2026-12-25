@@ -33,6 +33,13 @@ export const decidePost = z
   })
   .refine((d) => d.status === 'completed' || d.erase.length === 0, { path: ['erase'], message: 'nothing is erased when a request is declined' });
 export const myRequestPost = z.strictObject({ kind: z.enum(KINDS), details: z.string().trim().min(10).max(5000) });
+/** Leave a field out to keep it; send an empty string to have it removed. */
+export const myContactPost = z.strictObject({
+  mobile: z.string().max(20).optional(),
+  email: z.string().max(200).optional(),
+  guardians: z.array(z.strictObject({ id: uuid, mobile: z.string().max(20).optional(), email: z.string().max(200).optional() })).max(10).default([]),
+  note: z.string().trim().max(500).default(''),
+});
 
 const breachBase = {
   title: z.string().trim().min(5).max(200),
@@ -58,8 +65,9 @@ const REQUEST = `
   select r.id, r.version, r.group_id as "groupId", r.institution_id as "institutionId", r.kind, r.details, r.status, r.due_at as "dueAt",
          r.status = 'open' and r.due_at < now() as overdue, r.resolution, r.erased, r.created_at as "createdAt", r.decided_at as "decidedAt",
          du.display_name as "decidedByName", r.student_id as "studentId", s.student_no as "studentNo",
-         concat_ws(' ', s.first_name, s.middle_name, s.last_name) as "studentName", e.enrolment_no as "enrolmentNo"
-    from prv.requests r join stu.students s on s.id = r.student_id join stu.enrolments e on e.id = r.enrolment_id
+         concat_ws(' ', s.first_name, s.middle_name, s.last_name) as "studentName", e.enrolment_no as "enrolmentNo",
+         cc.changes as "contactChanges", cc.applied_at as "contactAppliedAt"
+    from prv.requests r left join prv.contact_corrections cc on cc.request_id = r.id join stu.students s on s.id = r.student_id join stu.enrolments e on e.id = r.enrolment_id
     left join iam.users du on du.id = r.decided_by`;
 
 const BREACH_ROW = `
@@ -168,6 +176,7 @@ export class PrivacyService {
         if (erase.has('email')) await tx.query('update stu.students set email = null where id = $1', [sid]);
         if (erase.has('guardian_contacts')) await tx.query('update stu.guardians set mobile = null, email = null where student_id = $1', [sid]);
         if (erase.has('education')) await tx.query('delete from stu.education_history where student_id = $1', [sid]);
+        if (input.status === 'completed' && r.contactChanges && !r.contactAppliedAt) await this.applyContact(tx, id, sid, r.contactChanges as ContactChange[]);
         const done = await tx.query(
           `update prv.requests set status = $3, resolution = $4, erased = $5::text[], decided_by = $6, decided_at = now(), updated_by = $6
             where id = $1 and version = $2 and status = 'open'`,
@@ -236,6 +245,36 @@ export class PrivacyService {
     return this.run(access, async (tx) => (await tx.query('select portal.my_privacy($1) as x', [enrolmentId])).rows[0].x);
   }
 
+  myContact(access: AccessContext, enrolmentId: string) {
+    return this.run(access, async (tx) => (await tx.query('select portal.my_contact($1) as x', [enrolmentId])).rows[0].x);
+  }
+
+  correctContact(access: AccessContext, enrolmentId: string, input: z.infer<typeof myContactPost>) {
+    return this.run(access, async (tx) => {
+      await tx.query('select portal.correct_contact($1, $2, $3, $4::jsonb, $5)', [
+        enrolmentId, input.mobile ?? null, input.email ?? null, JSON.stringify(input.guardians), input.note,
+      ]);
+      return (await tx.query('select portal.my_contact($1) as x', [enrolmentId])).rows[0].x;
+    });
+  }
+
+  /** Writes a completed contact correction to the record, if the record still holds what the student saw. */
+  private async applyContact(tx: Tx, requestId: string, studentId: string, changes: ContactChange[]) {
+    for (const c of changes) {
+      const table = c.guardianId ? 'stu.guardians' : 'stu.students';
+      const col = c.field === 'mobile' ? 'mobile' : 'email';
+      const where = c.guardianId ? 'id = $2 and student_id = $3' : 'id = $3 and $2::uuid is null';
+      const r = await tx.query(
+        `update ${table} set ${col} = $1, updated_by = app.current_user_id() where ${where} and ${col}::text is not distinct from $4`,
+        [c.to, c.guardianId, studentId, c.from],
+      );
+      if (r.rowCount !== 1) {
+        throw new Problem(409, 'conflict', 'Conflict', `${c.label} has changed since the student asked; check the record, then decide again`);
+      }
+    }
+    await tx.query('update prv.contact_corrections set applied_at = now() where request_id = $1', [requestId]);
+  }
+
   ask(access: AccessContext, enrolmentId: string, input: z.infer<typeof myRequestPost>) {
     return this.run(access, async (tx) => {
       await tx.query('select portal.privacy_request($1, $2::prv.request_kind, $3)', [enrolmentId, input.kind, input.details]);
@@ -292,3 +331,5 @@ export class PrivacyService {
 }
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
+
+type ContactChange = { field: 'mobile' | 'email'; guardianId: string | null; label: string; from: string | null; to: string | null };

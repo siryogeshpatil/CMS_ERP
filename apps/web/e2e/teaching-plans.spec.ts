@@ -13,7 +13,7 @@ const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const asAdmin = (page: Page) => signIn(page, E2E.admin.email, E2E.admin.password, readFileSync(MFA_FILE, 'utf8').trim());
 const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026!' };
 const COLLEGE = 'Demo Arts and Commerce College';
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const classRow = (page: Page) => page.getByRole('row').filter({ hasText: 'COM101' }).filter({ hasText: 'Teaching term' });
 
 async function addEntry(page: Page, e: { topic?: string; title?: string; on: string; lectures?: string; method?: string }) {

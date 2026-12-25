@@ -12,7 +12,7 @@ const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const asAdmin = (page: Page) => signIn(page, E2E.admin.email, E2E.admin.password, readFileSync(MFA_FILE, 'utf8').trim());
 const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026!' };
 const COLLEGE = 'Demo Arts and Commerce College';
-const iso = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+const iso = (n: number) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 test('the office previews fees outstanding and downloads it in three formats', async ({ page }) => {
   await asAdmin(page);
