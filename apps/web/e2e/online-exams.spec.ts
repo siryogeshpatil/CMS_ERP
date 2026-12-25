@@ -146,7 +146,7 @@ test('the admin approves it, then lets new questions be used straight away', asy
   await expect(setting).toBeEnabled();
   await expect(setting).toHaveValue('true');
   await setting.selectOption('false');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Saved.')).toBeVisible();
 });
 

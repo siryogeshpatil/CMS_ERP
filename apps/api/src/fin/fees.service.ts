@@ -181,14 +181,14 @@ const BALANCE = `(case when i.status = 'cancelled' then 0 else i.total - i.conce
 const INVOICE = `
   select i.id, i.version, i.group_id as "groupId", i.institution_id as "institutionId", i.number, i.enrolment_id as "enrolmentId",
          e.enrolment_no as "enrolmentNo", concat_ws(' ', st.first_name, st.middle_name, st.last_name) as "studentName", b.code as "batchCode",
-         rc.code as "categoryCode", i.structure_id as "structureId", s.name as "title", y.label as "academicYear", i.issued_on as "issuedOn",
+         rc.code as "categoryCode", i.structure_id as "structureId", coalesce(s.name, i.title) as "title", y.label as "academicYear", i.issued_on as "issuedOn",
          i.due_date as "dueDate", i.status, i.total::float8 as total, i.concession::float8 as concession, i.paid::float8 as paid,
          i.refunded::float8 as refunded, i.late_fee::float8 as "lateFee", ${BALANCE}::float8 as balance,
          fin.overdue_amount(i.id)::float8 as "overdueAmount", (fin.overdue_amount(i.id) > 0) as overdue,
          i.cancel_reason as "cancelReason", i.cancelled_at as "cancelledAt"
     from fin.invoices i join stu.enrolments e on e.id = i.enrolment_id join stu.students st on st.id = e.student_id
     join acad.batches b on b.id = e.batch_id left join stu.reservation_categories rc on rc.id = e.category_id
-    join fin.fee_structures s on s.id = i.structure_id join acad.academic_years y on y.id = s.academic_year_id`;
+    left join fin.fee_structures s on s.id = i.structure_id left join acad.academic_years y on y.id = coalesce(s.academic_year_id, i.academic_year_id)`;
 const CONCESSION = `
   select c.id, c.version, c.group_id as "groupId", c.institution_id as "institutionId", c.invoice_id as "invoiceId", i.number as "invoiceNumber",
          e.enrolment_no as "enrolmentNo", concat_ws(' ', st.first_name, st.last_name) as "studentName",

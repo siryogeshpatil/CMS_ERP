@@ -118,8 +118,8 @@ export const REPORTS: ReportDef[] = [
     orderBy: '"paidOn", "receiptNo"',
     sql: `select x.receipt_no as "receiptNo", x.paid_on as "paidOn", e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name,
                  i.number as "invoiceNo", x.mode::text as mode, x.reference, x.amount,
-                 ${HIDDEN}, fs.academic_year_id as _year, null::int as _period, x.paid_on as _date
-            from fin.payments x join fin.invoices i on i.id = x.invoice_id join fin.fee_structures fs on fs.id = i.structure_id
+                 ${HIDDEN}, coalesce(fs.academic_year_id, i.academic_year_id) as _year, null::int as _period, x.paid_on as _date
+            from fin.payments x join fin.invoices i on i.id = x.invoice_id left join fin.fee_structures fs on fs.id = i.structure_id
             join stu.enrolments e on e.id = i.enrolment_id join stu.students s on s.id = e.student_id ${CLASS}
            where x.status = 'recorded'`,
   },
@@ -146,8 +146,8 @@ export const REPORTS: ReportDef[] = [
     sql: `select i.number as "invoiceNo", e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name, b.code::text as batch, i.due_date as "dueDate",
                  greatest(current_date - coalesce((select d.since from fin.overdue(i.id, current_date) d), current_date), 0) as "daysOverdue", i.total - i.concession as total, i.paid - i.refunded as paid,
                  i.total - i.concession - i.paid + i.refunded as balance,
-                 ${HIDDEN}, fs.academic_year_id as _year, null::int as _period, i.due_date as _date
-            from fin.invoices i join fin.fee_structures fs on fs.id = i.structure_id
+                 ${HIDDEN}, coalesce(fs.academic_year_id, i.academic_year_id) as _year, null::int as _period, i.due_date as _date
+            from fin.invoices i left join fin.fee_structures fs on fs.id = i.structure_id
             join stu.enrolments e on e.id = i.enrolment_id join stu.students s on s.id = e.student_id ${CLASS}
            where i.status = 'issued' and i.total - i.concession - i.paid + i.refunded > 0`,
   },
