@@ -6,7 +6,9 @@ import { DbService, type Tx } from '../common/db.service';
 import { conflict, notFound, Problem, unprocessable } from '../common/problem';
 import { cleanName, detect } from '../files/detect';
 import { FileStore } from '../files/file-store';
+import type { Table } from '../rpt/export';
 import type * as S from './accreditation.schemas';
+import { SOURCES } from './sources';
 
 type Row = Record<string, unknown>;
 type Framework = { id: string; groupId: string; institutionId: string | null; unit: 'institution' | 'programme'; version: number };
@@ -23,7 +25,7 @@ const VERSION = `select v.id, v.framework_id as "frameworkId", v.label, v.status
                         (select count(*)::int from qa.metrics m where m.version_id = v.id) as metrics
                    from qa.framework_versions v`;
 const METRIC = `select m.id, m.criterion_id as "criterionId", m.code, m.title, m.kind, m.value_type as "valueType", m.unit,
-                       m.weightage::float8 as weightage, m.description, m.seq, m.version
+                       m.weightage::float8 as weightage, m.description, m.seq, m.source, m.version
                   from qa.metrics m`;
 const VALUE = `select mv.id, mv.metric_id as "metricId", mv.programme_id as "programmeId", mv.number_value::float8 as "numberValue",
                       mv.text_value as "textValue", mv.bool_value as "boolValue", mv.notes, mv.status, mv.finalised_at as "finalisedAt",
@@ -204,6 +206,121 @@ export class AccreditationService {
       await this.patch(tx, 'qa.metrics', id, version, cols, input);
       return this.versionDetail(tx, access, versionId);
     });
+  }
+
+  /** Links a metric to a data source, or unlinks it with null. Allowed on a published version too. */
+  setSource(access: AccessContext, id: string, version: number, source: string | null) {
+    return this.run(access, 'Metric', async (tx) => {
+      const versionId = await this.versionOfChild(tx, 'metrics', id, 'Metric');
+      await this.managedVersion(tx, access, versionId);
+      if (source) {
+        const src = SOURCES.find((x) => x.key === source);
+        if (!src) throw unprocessable('Unknown data source', [{ path: 'source', message: 'choose one of the listed data sources' }]);
+        const m = (await tx.query('select value_type from qa.metrics where id = $1', [id])).rows[0];
+        if (m.value_type !== src.valueType) {
+          throw unprocessable('The source does not fit', [{ path: 'source', message: `this source gives a ${src.valueType === 'percent' ? 'percentage' : 'number'}, and the metric takes a ${m.value_type.replace('_', '/')}` }]);
+        }
+      }
+      const r = await tx.query('update qa.metrics set source = $3, updated_by = app.current_user_id() where id = $1 and version = $2', [id, version, source]);
+      if (!r.rowCount) throw precondition();
+      return this.versionDetail(tx, access, versionId);
+    });
+  }
+
+  /** Works out every linked metric for the institution and year, and records it as a draft value. Final values are left alone. */
+  fill(access: AccessContext, q: z.infer<typeof S.workspaceQuery>) {
+    return this.run(access, 'Metric', async (tx) => {
+      const ctx = await this.dataContext(tx, access, q.institutionId, q.versionId, q.academicYearId, q.programmeId ?? null, ['qa.data.manage']);
+      access.assert('qa.data.manage', ctx.target);
+      const y = (await tx.query(`select to_char(start_date, 'YYYY-MM-DD') as s, to_char(end_date, 'YYYY-MM-DD') as e, label from acad.academic_years where id = $1`, [q.academicYearId])).rows[0];
+      const metrics = (await tx.query('select id, code, source from qa.metrics where version_id = $1 and source is not null order by seq, code', [q.versionId])).rows;
+      const out = { filled: [] as { code: string; value: number; detail: string }[], skipped: [] as { code: string; reason: string }[] };
+      const today = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
+      for (const m of metrics) {
+        const src = SOURCES.find((x) => x.key === m.source);
+        if (!src) {
+          out.skipped.push({ code: m.code, reason: 'its data source is no longer offered' });
+          continue;
+        }
+        const cur = (
+          await tx.query(
+            'select id, status from qa.metric_values where metric_id = $1 and institution_id = $2 and academic_year_id = $3 and programme_id is not distinct from $4',
+            [m.id, q.institutionId, q.academicYearId, ctx.programmeId],
+          )
+        ).rows[0];
+        if (cur?.status === 'final') {
+          out.skipped.push({ code: m.code, reason: 'its value is final; reopen it to fill it again' });
+          continue;
+        }
+        const r = (await tx.query('select value::float8 as value, detail from qa.source_value($1, $2, $3, $4, $5)', [q.institutionId, y.s, y.e, src.byProgramme ? ctx.programmeId : null, src.key])).rows[0];
+        const value = Number(r?.value ?? 0);
+        const notes = `Filled from data on ${today}: ${src.label}, ${y.label}${ctx.programmeId && src.byProgramme ? ', this programme' : ''}. ${r?.detail ?? ''}.`.slice(0, 2000);
+        if (cur) {
+          await tx.query('update qa.metric_values set number_value = $2, text_value = null, bool_value = null, notes = $3, updated_by = app.current_user_id() where id = $1', [cur.id, value, notes]);
+        } else {
+          await tx.query(
+            `insert into qa.metric_values (group_id, institution_id, metric_id, academic_year_id, programme_id, number_value, notes, created_by, updated_by)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $8)`,
+            [ctx.target.groupId, q.institutionId, m.id, q.academicYearId, ctx.programmeId, value, notes, access.user.id],
+          );
+        }
+        out.filled.push({ code: m.code, value, detail: r?.detail ?? '' });
+      }
+      return out;
+    });
+  }
+
+  /** The framework's data for an institution and year as a table, for Excel or PDF. */
+  async exportTable(access: AccessContext, q: z.infer<typeof S.workspaceQuery>): Promise<Table> {
+    const w = await this.workspace(access, q);
+    const names = await this.db.tx(access, async (tx) => ({
+      inst: (await tx.query('select name from org.institutions where id = $1', [q.institutionId])).rows[0]?.name as string,
+      year: (await tx.query('select label from acad.academic_years where id = $1', [q.academicYearId])).rows[0]?.label as string,
+      prog: q.programmeId ? ((await tx.query(`select code || ' ' || name as n from acad.programmes where id = $1`, [q.programmeId])).rows[0]?.n as string) : null,
+    }));
+    const crit = new Map((w.criteria as Row[]).map((c) => [c.id as string, c]));
+    type M = Row & { criterionId: string; value: Row | null; evidence: Row[] };
+    const ms = w.metrics as M[];
+    const shown = (m: M) => {
+      const v = m.value as Row | null;
+      if (!v) return '';
+      if (v.numberValue !== null && v.numberValue !== undefined) return `${v.numberValue}${m.valueType === 'percent' ? '%' : ''}${m.unit ? ` ${m.unit}` : ''}`;
+      if (v.boolValue !== null && v.boolValue !== undefined) return v.boolValue ? 'Yes' : 'No';
+      return (v.textValue as string) ?? '';
+    };
+    const stamp = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+    await this.db.tx(access, (tx) =>
+      tx.query(`select ops.log_event('qa.data_exported', 'qa.framework_versions', $1, $2::jsonb)`, [q.versionId, JSON.stringify({ institutionId: q.institutionId, academicYearId: q.academicYearId, programmeId: q.programmeId ?? null })]),
+    );
+    return {
+      title: `${(w.framework as Row).name} ${w.version.label}: ${names.inst}${names.prog ? `, ${names.prog}` : ''}, ${names.year}`,
+      subtitle: [
+        `Ready: ${w.total.ready} of ${w.total.metrics} metrics have a final value and evidence. ${w.readiness.map((r) => `${r.code} ${r.ready}/${r.metrics}`).join(', ')}.`,
+        `Generated ${stamp} IST by ${access.user.displayName}. Draft values are not yet checked by a verifier.`,
+      ],
+      columns: [
+        { key: 'criterion', label: 'Criterion', type: 'text' },
+        { key: 'code', label: 'Metric', type: 'text' },
+        { key: 'title', label: 'Asks for', type: 'text' },
+        { key: 'value', label: 'Value', type: 'text' },
+        { key: 'status', label: 'Status', type: 'text' },
+        { key: 'evidence', label: 'Evidence', type: 'text' },
+        { key: 'notes', label: 'Notes', type: 'text' },
+      ],
+      rows: ms.map((m) => {
+        const c = crit.get(m.criterionId);
+        const v = m.value as Row | null;
+        return {
+          criterion: c ? `${c.code} ${c.title}` : '',
+          code: m.code,
+          title: m.title,
+          value: shown(m),
+          status: v ? (v.status === 'final' ? 'Final' : 'Draft') : 'No value',
+          evidence: (m.evidence as Row[]).map((e) => e.title).join('; '),
+          notes: v?.notes ?? '',
+        };
+      }),
+    };
   }
 
   removeMetric(access: AccessContext, id: string, version: number) {

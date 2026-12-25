@@ -4,9 +4,9 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { ConfirmAction, errorText, useResource } from '@/components/academics';
-import { type Criterion, type Metric, ordered, StatusBadge, valueTypes, type VersionDetail } from '@/components/accreditation';
+import { type Criterion, type DataSource, type Metric, ordered, StatusBadge, valueTypes, type VersionDetail } from '@/components/accreditation';
 import { FormDialog } from '@/components/form-dialog';
-import { Alert, Badge, Button, EmptyState, PageHeader } from '@/components/ui';
+import { Alert, Badge, Button, EmptyState, PageHeader, Select } from '@/components/ui';
 import { api } from '@/lib/api';
 
 type Editing =
@@ -23,6 +23,18 @@ export default function AccreditationVersionPage() {
   const [error, setError] = useState<string | null>(null);
   const v = r.data;
   const editable = !!v && v.status === 'draft' && v.framework.canManage;
+  const sources = useResource<DataSource[]>('/accreditation/sources');
+  // The data source can be linked on a published manual too: it changes how values are gathered, not what is asked.
+  const canLink = !!v && v.status !== 'retired' && v.framework.canManage;
+  const link = async (m: Metric, source: string) => {
+    setError(null);
+    try {
+      await api('PUT', `/accreditation/metrics/${m.id}/source`, { ifMatch: m.version, body: { source: source || null } });
+      r.reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
   const remove = async (path: string, version: number) => {
     setError(null);
     try {
@@ -159,6 +171,7 @@ export default function AccreditationVersionPage() {
                                 {m.weightage !== null ? ` · weightage ${m.weightage}` : ''}
                               </p>
                               {m.description ? <p className="whitespace-pre-line text-muted">{m.description}</p> : null}
+                              <MetricSource m={m} sources={sources.data ?? []} canLink={canLink} onLink={(s) => void link(m, s)} />
                             </div>
                             {editable ? (
                               <div className="flex gap-1">
@@ -274,5 +287,31 @@ export default function AccreditationVersionPage() {
         </>
       )}
     </div>
+  );
+}
+
+function MetricSource({ m, sources, canLink, onLink }: { m: Metric; sources: DataSource[]; canLink: boolean; onLink: (source: string) => void }) {
+  const fits = sources.filter((s) => s.valueType === m.valueType);
+  const current = sources.find((s) => s.key === m.source);
+  if (!canLink) return current ? <p className="mt-1 text-muted">Filled from data: {current.label}</p> : null;
+  if (!fits.length && !current) return null;
+  return (
+    <label className="mt-2 flex flex-wrap items-center gap-2 text-muted">
+      <span>Fill from data</span>
+      <Select className="w-auto max-w-full" aria-label={`Data source for ${m.code}`} value={m.source ?? ''} onChange={(e) => onLink(e.target.value)}>
+        <option value="">Entered by hand</option>
+        {[...new Set(fits.map((s) => s.area))].map((area) => (
+          <optgroup key={area} label={area}>
+            {fits
+              .filter((s) => s.area === area)
+              .map((s) => (
+                <option key={s.key} value={s.key} title={s.description}>
+                  {s.label}
+                </option>
+              ))}
+          </optgroup>
+        ))}
+      </Select>
+    </label>
   );
 }
