@@ -682,8 +682,8 @@ export class FeesService implements OnModuleInit, OnModuleDestroy {
         coalesce(sum(i.concession), 0)::float8 as relief,
         coalesce(sum(i.paid - i.refunded), 0)::float8 as "netPaid",
         coalesce(sum(greatest(${BALANCE}, 0)), 0)::float8 as outstanding,
-        coalesce(sum((select d.amount from fin.overdue(i.id, current_date) d)), 0)::float8 as overdue,
-        count(*) filter (where (select d.amount from fin.overdue(i.id, current_date) d) > 0)::int as "overdueInvoices"`;
+        coalesce(sum((select d.amount from fin.overdue(i.id, app.today(i.institution_id)) d)), 0)::float8 as overdue,
+        count(*) filter (where (select d.amount from fin.overdue(i.id, app.today(i.institution_id)) d) > 0)::int as "overdueInvoices"`;
       const summary = (await tx.query(`select ${dues} from fin.invoices i where i.institution_id = $1 and i.status = 'issued'`, [q.institutionId])).rows[0];
       const byBatch = (
         await tx.query(

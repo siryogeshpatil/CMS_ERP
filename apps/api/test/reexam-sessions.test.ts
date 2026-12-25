@@ -147,7 +147,7 @@ describe('exam sessions for re-exam rounds', () => {
     expect(g.body.session.papers[0]).toMatchObject({ subjectCode: 'ECO101', candidates: 1 });
 
     const fee = (await instA.get(`/reexam-attempts?roundId=${roundId}`)).body.data.find((a: { enrolmentId: string }) => a.enrolmentId === ids.Asha).fee;
-    expect((await instA.post(`/fee-invoices/${fee.invoiceId}/payments`, { amount: 750, mode: 'cash', paidOn: new Date().toISOString().slice(0, 10) })).status).toBe(201);
+    expect((await instA.post(`/fee-invoices/${fee.invoiceId}/payments`, { amount: 750, mode: 'cash', paidOn: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) })).status).toBe(201);
     const again = await instA.post(`/exam-sessions/${session.id}/hall-tickets`, {});
     expect(again.body).toMatchObject({ created: 0, changed: 1 });
     expect(await of('Asha')).toMatchObject({ status: 'issued' });

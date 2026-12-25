@@ -13,7 +13,7 @@ const students: Record<string, Client> = {};
 const ids: Record<string, string> = {};
 const PASSWORD = 'Student-passphrase-2026';
 
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const consent = { noticeVersion: 'N-2026-1', givenBy: 'self' as const };
 const emailOf = (k: string) => `${k}.fin.${w.suffix}@example.test`.toLowerCase();
 const inv = async (k: string) => (await instA.get(`/fee-invoices/${ids[`inv_${k}`]}`)).body;

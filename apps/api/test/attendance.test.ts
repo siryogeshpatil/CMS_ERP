@@ -12,7 +12,7 @@ let hod: Client;
 const ids: Record<string, string> = {};
 const lectures: Record<string, { id: string; version: number; [k: string]: unknown }> = {};
 
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const isoWeekday = (date: string) => {
   const d = new Date(`${date}T00:00:00Z`).getUTCDay();
   return d === 0 ? 7 : d;

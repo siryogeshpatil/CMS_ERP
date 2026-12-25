@@ -15,7 +15,7 @@ function aadhaar(): string {
   const base = `8${String(Date.now() % 1e7).padStart(7, '0')}${String(seq++).padStart(3, '0')}`;
   return base + verhoeffDigit(base);
 }
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 const rules = {
   version: 1,

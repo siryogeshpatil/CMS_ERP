@@ -320,6 +320,8 @@ export class AlumniService {
             : null;
     return {
       target: inst,
+      /** The institution's date today. */
+      today: (await tx.query('select app.today($1)::text as d', [inst.institutionId])).rows[0].d as string,
       batch: { id: batchId, code: batch.code as string, name: batch.name as string, admissionYear: batch.admissionYear as number, programmeVersionId: batch.programmeVersionId as string },
       enrolments,
       /** Why graduates without a record cannot be created here, or null when they can. */

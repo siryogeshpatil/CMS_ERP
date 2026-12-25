@@ -14,7 +14,7 @@ let CAT = '';
 const FS = ['Structure Code', 'Structure Name', 'Batch', 'Academic Year', 'Due Date', 'Fee Head Code', 'Fee Head Name', 'Refundable', 'Category', 'Amount'];
 const row = (v: Record<string, Cell>) => FS.map((h) => v[h] ?? null);
 type Issue = { row: number; column: string; message: string; level: string };
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 const binary = (c: Client, url: string) =>
   c.agent

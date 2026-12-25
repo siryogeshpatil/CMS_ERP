@@ -191,7 +191,7 @@ export class TimetableService {
           // Future lectures that nobody has substituted move to the new faculty member.
           await tx.query(
             `update tt.lectures set faculty_user_id = $2
-              where assignment_id = $1 and status = 'scheduled' and faculty_user_id = scheduled_faculty_user_id and lecture_date >= current_date`,
+              where assignment_id = $1 and status = 'scheduled' and faculty_user_id = scheduled_faculty_user_id and lecture_date >= app.today(institution_id)`,
             [id, input.facultyUserId],
           );
         }
