@@ -5,6 +5,7 @@ import { errorText, useResource } from '@/components/academics';
 import { useInstitutionChoice } from '@/components/library';
 import { Alert, Badge, Button, Field, Input, PageHeader, Select } from '@/components/ui';
 import { api } from '@/lib/api';
+import { feeText } from '@/components/exam-fees';
 
 interface Revaluation {
   id: string;
@@ -29,6 +30,7 @@ interface Revaluation {
   enteredBy: string | null;
   enteredByMe: boolean;
   inResult: boolean;
+  fee: { number: string; amount: number; balance: number; status: string; settled: boolean } | null;
 }
 const STATUS: Record<Revaluation['status'], ['good' | 'warn' | 'bad' | 'neutral', string]> = {
   requested: ['warn', 'Waiting'],
@@ -127,6 +129,7 @@ export default function RevaluationsPage() {
                   }`
                 : ''}
             </p>
+            {r.fee ? <p className={r.fee.settled || r.fee.status === 'cancelled' ? 'text-muted' : 'text-danger'}>{feeText(r.fee)}</p> : null}
             {r.reason ? <p className="text-muted">Student&apos;s reason: {r.reason}</p> : null}
             {r.note ? <p className="text-muted">Note: {r.note}</p> : null}
             {r.status === 'requested' && open?.id !== r.id ? (

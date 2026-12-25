@@ -86,12 +86,29 @@ interface Revaluable {
   maxMarks: number;
   openUntil: string;
   open: boolean;
-  request: null | { id: string; status: 'requested' | 'decided' | 'rejected'; finalMarks: number | null; note: string | null };
+  request: null | { id: string; status: 'requested' | 'decided' | 'rejected'; finalMarks: number | null; note: string | null; fee: ExamFee };
+}
+type ExamFee = { number: string; amount: number; balance: number; dueDate: string; status: string; settled: boolean } | null;
+
+/** What the student still owes for a request, with a link to pay it. */
+function FeeDue({ fee }: { fee: ExamFee }) {
+  if (!fee || fee.settled || fee.status === 'cancelled') return null;
+  const due = new Date(`${fee.dueDate}T00:00:00`).toLocaleDateString('en-IN', { dateStyle: 'medium' });
+  return (
+    <p className="text-danger">
+      Fee ₹{fee.balance} to pay by {due} ({fee.number}).{' '}
+      <a href="/portal/fees" className="underline">
+        Pay on the Fees page
+      </a>
+      . It is taken up once paid.
+    </p>
+  );
 }
 
 /** Marks the student may ask to have revalued, within the window their regulation allows. */
 function Revaluation({ enrolmentId }: { enrolmentId: string }) {
   const r = useResource<{ data: Revaluable[] }>(`/me/enrolments/${enrolmentId}/revaluations`);
+  const fees = useResource<{ data: MyReexams }>(`/me/enrolments/${enrolmentId}/reexams`).data?.data.fees;
   const [asking, setAsking] = useState<{ markId: string; reason: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -146,6 +163,7 @@ function Revaluation({ enrolmentId }: { enrolmentId: string }) {
               ) : null}
             </div>
             {x.request?.status === 'rejected' && x.request.note ? <p className="text-muted">{x.request.note}</p> : null}
+            {x.request?.status === 'requested' ? <FeeDue fee={x.request.fee} /> : null}
             {x.request?.status === 'requested' ? (
               <Button variant="secondary" busy={busy} onClick={() => act(() => post(`/me/enrolments/${enrolmentId}/revaluations/${x.request!.id}/withdraw`))}>
                 Withdraw
@@ -159,6 +177,7 @@ function Revaluation({ enrolmentId }: { enrolmentId: string }) {
                   void act(() => post(`/me/enrolments/${enrolmentId}/revaluations`, { markId: x.markId, ...(asking.reason.trim() ? { reason: asking.reason.trim() } : {}) }));
                 }}
               >
+                {fees?.revaluation ? <p>The fee is ₹{fees.revaluation}, to pay within {fees.dueDays} days on the Fees page.</p> : null}
                 <label className="block">
                   <span className="mb-1 block font-medium">Why (optional)</span>
                   <Input value={asking.reason} maxLength={500} onChange={(ev) => setAsking({ ...asking, reason: ev.target.value })} />
@@ -195,7 +214,9 @@ interface MyReexams {
     attendance: 'present' | 'absent' | null;
     marks: number | null;
     maxMarks: number;
+    fee: ExamFee;
   }[];
+  fees: { revaluation: number; reexam: number; improvement: number; dueDays: number };
 }
 
 /** Re-exams for failed papers, and improvement attempts where the regulation allows them. */
@@ -245,6 +266,7 @@ function Reexams({ enrolmentId }: { enrolmentId: string }) {
                   : a.status === 'entered'
                     ? 'Exam taken, marks awaited'
                     : 'Registered'}
+                {a.status === 'registered' ? <FeeDue fee={a.fee} /> : null}
                 {a.status === 'registered' && a.open ? (
                   <Button variant="secondary" busy={busy} onClick={() => act(() => post(`/me/enrolments/${enrolmentId}/reexams/${a.id}/withdraw`))}>
                     Withdraw
@@ -285,6 +307,7 @@ function Reexams({ enrolmentId }: { enrolmentId: string }) {
                   </p>
                   <p className="text-muted">
                     Period {p.periodSeq} · grade {p.grade} · {what(p.kind)}
+                    {d.fees[p.kind] ? ` · fee ₹${d.fees[p.kind]}` : ''}
                     {p.blocked ? ` · ${p.blocked}` : ''}
                   </p>
                 </div>

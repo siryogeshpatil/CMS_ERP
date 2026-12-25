@@ -43,6 +43,16 @@ export class ExamsController {
     return this.s.getSettings(a, parseId(id));
   }
 
+  @Get('exam-fees/:institutionId') @RequirePermission('exm.config.manage', 'exm.scheme.view')
+  fees(@Access() a: AccessContext, @Param('institutionId') id: string) {
+    return this.s.getFees(a, parseId(id));
+  }
+
+  @Put('exam-fees/:institutionId') @RequirePermission('exm.config.manage')
+  putFees(@Access() a: AccessContext, @Param('institutionId') id: string, @Body() b: unknown) {
+    return this.s.putFees(a, parseId(id), parse(S.feesPut, b));
+  }
+
   @Put('exam-settings/:institutionId') @RequirePermission('exm.config.manage')
   putSettings(@Access() a: AccessContext, @Param('institutionId') id: string, @Body() b: unknown) {
     return this.s.putSettings(a, parseId(id), parse(S.settingsPut, b));

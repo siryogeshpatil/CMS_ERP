@@ -26,7 +26,7 @@ const SELECT = `
          c.name as "componentName", r.status, r.reason, r.original_marks::float8 as "originalMarks", r.max_marks::float8 as "maxMarks",
          r.revalued_marks::float8 as "revaluedMarks", r.final_marks::float8 as "finalMarks", r.rule, r.note,
          r.requested_at as "requestedAt", du.display_name as "decidedBy", r.decided_at as "decidedAt", eu.display_name as "enteredBy",
-         ms.submitted_by = app.current_user_id() as "enteredByMe",
+         ms.submitted_by = app.current_user_id() as "enteredByMe", exm.fee_json(r.invoice_id) as fee,
          -- Whether a result published since the decision already carries the final marks.
          (r.status = 'decided' and exists (select 1 from exm.result_runs rr where rr.batch_id = r.batch_id and rr.period_seq = r.period_seq
                                              and rr.status = 'published' and rr.computed_at > r.decided_at)) as "inResult"

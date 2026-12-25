@@ -24,6 +24,20 @@ export const examTypeUpdate = z.strictObject({
 });
 export const examTypeListQuery = z.object({ groupId: uuid.optional(), status: status.optional() });
 
+const fee = z.number().min(0).max(100000).refine((v) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6, 'at most two decimals');
+/** Fees per paper for a revaluation, a re-exam and an improvement attempt; 0 charges nothing. */
+export const feesPut = z
+  .strictObject({
+    feeHeadId: uuid.nullable(),
+    revaluationFee: fee,
+    reexamFee: fee,
+    improvementFee: fee,
+    dueDays: z.number().int().min(0).max(90),
+  })
+  .refine((v) => v.feeHeadId !== null || (v.revaluationFee === 0 && v.reexamFee === 0 && v.improvementFee === 0), {
+    path: ['feeHeadId'],
+    message: 'choose the fee head the fees are charged under',
+  });
 export const settingsPut = z.strictObject({ reviewRequired: z.boolean(), questionApprovalRequired: z.boolean().optional() });
 
 export const schemeCreate = z.strictObject({ programmeVersionId: uuid, subjectId: uuid, academicYearId: uuid, heads: schemeHeads });
@@ -87,3 +101,5 @@ export type ComponentCreate = z.infer<typeof componentCreate>;
 export type ComponentUpdate = z.infer<typeof componentUpdate>;
 export type MarksPut = z.infer<typeof marksPut>;
 export type RunCreate = z.infer<typeof runCreate>;
+
+export type FeesPut = z.infer<typeof feesPut>;

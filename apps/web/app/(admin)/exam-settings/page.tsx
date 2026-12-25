@@ -5,6 +5,7 @@ import { errorText } from '@/components/academics';
 import { Alert, Button, Field, PageHeader, Select } from '@/components/ui';
 import { api, get, type Page } from '@/lib/api';
 import { useSession } from '@/lib/session';
+import { ExamFeesForm } from '@/components/exam-fees';
 
 export default function ExamSettingsPage() {
   const { can } = useSession();
@@ -101,6 +102,7 @@ export default function ExamSettingsPage() {
           </Button>
         ) : null}
       </form>
+      {inst ? <ExamFeesForm institutionId={inst} canEdit={can('exm.config.manage')} /> : null}
     </div>
   );
 }

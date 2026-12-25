@@ -46,7 +46,7 @@ const ATTEMPT_SELECT = `
          c.name as "componentName", a.subject_id as "subjectId", c.evaluator_user_id as "evaluatorUserId", a.kind, a.status, a.attendance, a.marks::float8 as marks, a.max_marks::float8 as "maxMarks",
          m.attendance as "earlierAttendance", m.marks::float8 as "earlierMarks",
          a.registered_at as "registeredAt", ru.display_name as "registeredBy", eu.display_name as "enteredBy", a.entered_at as "enteredAt",
-         a.entered_by = app.current_user_id() as "enteredByMe", au.display_name as "approvedBy", a.approved_at as "approvedAt",
+         a.entered_by = app.current_user_id() as "enteredByMe", exm.fee_json(a.invoice_id) as fee, au.display_name as "approvedBy", a.approved_at as "approvedAt",
          -- Whether a result published since the approval already counts the attempt.
          (a.status = 'approved' and exists (select 1 from exm.result_runs rr where rr.batch_id = a.batch_id and rr.period_seq = a.period_seq
                                               and rr.status = 'published' and rr.computed_at > a.approved_at)) as "inResult"

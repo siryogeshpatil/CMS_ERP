@@ -52,7 +52,7 @@ test('the admin sets up exam types, the approval chain and approved schemes for 
   await expect(page.getByLabel('Approval chain')).toBeEnabled();
   await expect(page.getByLabel('Approval chain')).toHaveValue('true');
   await page.getByLabel('Approval chain').selectOption('false');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Saved.')).toBeVisible();
 
   for (const subject of ['COM101 · Financial Accounting', 'COM102 · Business Economics']) {

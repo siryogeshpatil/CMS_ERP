@@ -143,6 +143,52 @@ export class ExamsService {
     });
   }
 
+  // ------------------------------------------------------------ fees for revaluation and re-exams
+
+  getFees(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      const groupId = await this.groupOf(tx, institutionId);
+      if (!access.hasInInstitution('exm.config.manage', groupId, institutionId) && !access.hasInInstitution('exm.scheme.view', groupId, institutionId)) {
+        throw forbidden('Missing permission exm.scheme.view for this scope');
+      }
+      return this.fees(tx, institutionId);
+    });
+  }
+
+  putFees(access: AccessContext, institutionId: string, input: S.FeesPut) {
+    return this.db.tx(access, async (tx) => {
+      const groupId = await this.groupOf(tx, institutionId);
+      access.assert('exm.config.manage', { groupId, institutionId });
+      try {
+        await tx.query(
+          `insert into exm.settings (group_id, institution_id, review_required, fee_head_id, revaluation_fee, reexam_fee, improvement_fee, fee_due_days, created_by, updated_by)
+           values ($1, $2, true, $3, $4, $5, $6, $7, $8, $8)
+           on conflict (institution_id) do update set fee_head_id = excluded.fee_head_id, revaluation_fee = excluded.revaluation_fee,
+             reexam_fee = excluded.reexam_fee, improvement_fee = excluded.improvement_fee, fee_due_days = excluded.fee_due_days, updated_by = excluded.updated_by`,
+          [groupId, institutionId, input.feeHeadId, input.revaluationFee.toFixed(2), input.reexamFee.toFixed(2), input.improvementFee.toFixed(2), input.dueDays, access.user.id],
+        );
+      } catch (e) {
+        if ((e as { code?: string }).code === '22023') {
+          throw unprocessable('Validation failed', [{ path: 'feeHeadId', message: (e as Error).message }]);
+        }
+        throw e;
+      }
+      return this.fees(tx, institutionId);
+    });
+  }
+
+  private async fees(tx: Tx, institutionId: string) {
+    const r = (
+      await tx.query(
+        `select s.fee_head_id as "feeHeadId", h.name as "feeHeadName", s.revaluation_fee::float8 as "revaluationFee", s.reexam_fee::float8 as "reexamFee",
+                s.improvement_fee::float8 as "improvementFee", s.fee_due_days as "dueDays"
+           from exm.settings s left join fin.fee_heads h on h.id = s.fee_head_id where s.institution_id = $1`,
+        [institutionId],
+      )
+    ).rows[0];
+    return { institutionId, feeHeadId: null, feeHeadName: null, revaluationFee: 0, reexamFee: 0, improvementFee: 0, dueDays: 7, ...r };
+  }
+
   // ------------------------------------------------------------ assessment schemes (IAS-01, IAS-02)
 
   /** A starting point: one head per passing head of the programme's regulation. */
