@@ -4,6 +4,7 @@ import type { AccessContext, Target } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
 import { notFound, Problem } from '../common/problem';
 import { uuid } from '../common/validation';
+import { letterPdf } from './letter-pdf';
 
 const M = 'wfl.workflow.manage';
 const V = 'wfl.request.view';
@@ -34,15 +35,37 @@ const workflowBase = z.strictObject({
 export const workflowFields = workflowBase.extend({ institutionId: uuid });
 export const workflowUpdate = workflowBase;
 
-const typeBase = z.strictObject({
-  name: z.string().trim().min(3).max(120),
-  description: z.string().trim().max(1000).default(''),
-  workflowId: uuid,
-  requesters: z.enum(['students', 'staff', 'everyone']),
-  active: z.boolean().default(true),
-});
-export const typeFields = typeBase.extend({ institutionId: uuid });
-export const typeUpdate = typeBase;
+/** Placeholders a letter template may use, filled from the requester's own records when it is issued. */
+export const PLACEHOLDERS = ['name', 'institution', 'date', 'number', 'title', 'details', 'enrolment_no', 'programme', 'batch', 'employee_code', 'designation', 'department'];
+const template = (min: number, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(min)
+    .max(max)
+    .superRefine((v, ctx) => {
+      for (const m of v.matchAll(/\{\{\s*([^}]*?)\s*\}\}/g)) {
+        if (!PLACEHOLDERS.includes(m[1])) ctx.addIssue({ code: 'custom', message: `unknown placeholder {{${m[1]}}}; use one of ${PLACEHOLDERS.map((p) => `{{${p}}}`).join(', ')}` });
+      }
+    })
+    .transform((v) => v.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, '{{$1}}'));
+const typeBase = z
+  .strictObject({
+    name: z.string().trim().min(3).max(120),
+    description: z.string().trim().max(1000).default(''),
+    workflowId: uuid,
+    requesters: z.enum(['students', 'staff', 'everyone']),
+    active: z.boolean().default(true),
+    /** A certificate or letter issued when a request is approved; all three, or none. */
+    letterTitle: template(3, 120).nullable().default(null),
+    letterBody: template(10, 5000).nullable().default(null),
+    signatory: z.string().trim().min(2).max(120).nullable().default(null),
+  });
+const letterComplete = (t: { letterTitle: string | null; letterBody: string | null; signatory: string | null }) =>
+  (t.letterTitle === null) === (t.letterBody === null) && (t.letterBody === null) === (t.signatory === null);
+const LETTER_MSG = { path: ['letterBody'], message: 'a letter needs a title, a body and who signs it, or none of them' };
+export const typeFields = typeBase.extend({ institutionId: uuid }).refine(letterComplete, LETTER_MSG);
+export const typeUpdate = typeBase.refine(letterComplete, LETTER_MSG);
 
 export const requestFields = z.strictObject({
   requestTypeId: uuid,
@@ -94,7 +117,7 @@ const DELEGATION = `
 
 const TYPE = `
   select t.id, t.version, t.institution_id as "institutionId", t.name, t.description, t.workflow_id as "workflowId", w.name as "workflowName",
-         t.requesters, t.active
+         t.requesters, t.active, t.letter_title as "letterTitle", t.letter_body as "letterBody", t.signatory
     from wfl.request_types t join wfl.workflows w on w.id = t.workflow_id`;
 
 const REQUEST = `
@@ -219,9 +242,11 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
       const t = await this.institution(tx, access, input.institutionId, [M]);
       await this.checkTypeWorkflow(tx, input.workflowId);
       const { rows } = await tx.query(
-        `insert into wfl.request_types (group_id, institution_id, name, description, workflow_id, requesters, active, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $8) returning id`,
-        [t.groupId, input.institutionId, input.name, input.description, input.workflowId, input.requesters, input.active, access.user.id],
+        `insert into wfl.request_types (group_id, institution_id, name, description, workflow_id, requesters, active, letter_title, letter_body, signatory,
+                                        created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $9, $10, $11, $8, $8) returning id`,
+        [t.groupId, input.institutionId, input.name, input.description, input.workflowId, input.requesters, input.active, access.user.id,
+          input.letterTitle, input.letterBody, input.signatory],
       );
       return this.type(tx, rows[0].id);
     });
@@ -233,8 +258,10 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
       await this.institution(tx, access, cur.institutionId, [M]);
       await this.checkTypeWorkflow(tx, input.workflowId);
       const u = await tx.query(
-        `update wfl.request_types set name = $3, description = $4, workflow_id = $5, requesters = $6, active = $7, updated_by = $8 where id = $1 and version = $2`,
-        [id, version, input.name, input.description, input.workflowId, input.requesters, input.active, access.user.id],
+        `update wfl.request_types set name = $3, description = $4, workflow_id = $5, requesters = $6, active = $7, updated_by = $8,
+                letter_title = $9, letter_body = $10, signatory = $11
+          where id = $1 and version = $2`,
+        [id, version, input.name, input.description, input.workflowId, input.requesters, input.active, access.user.id, input.letterTitle, input.letterBody, input.signatory],
       );
       if (!u.rowCount) throw precondition();
       return this.type(tx, id);
@@ -295,6 +322,21 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
     return this.db.tx(access, (tx) => this.detail(tx, access, id));
   }
 
+  /** The certificate or letter issued for an approved request, as a PDF, for those who can see the request. */
+  letter(access: AccessContext, id: string) {
+    return this.db.tx(access, async (tx) => {
+      await this.detail(tx, access, id);
+      const l = (
+        await tx.query(
+          `select number, title, body, signatory, institution_name as "institutionName", issued_on::text as "issuedOn" from wfl.letters where request_id = $1`,
+          [id],
+        )
+      ).rows[0];
+      if (!l) throw notFound('Letter');
+      return { filename: `${l.number.replace(/[^A-Za-z0-9-]+/g, '-')}.pdf`, content: letterPdf(l) };
+    });
+  }
+
   act(access: AccessContext, id: string, version: number | undefined, input: z.infer<typeof actFields>) {
     return this.run(access, async (tx) => {
       const r = await this.detail(tx, access, id);
@@ -324,8 +366,10 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
       r.status === 'in_progress'
         ? (await tx.query('select wfl.assignee_names($1) as names', [id])).rows[0].names
         : [];
+    const letter = (await tx.query('select number, title, issued_on::text as "issuedOn" from wfl.letters where request_id = $1', [id])).rows[0] ?? null;
     return {
       ...r,
+      letter,
       history,
       assignees,
       canAct,

@@ -313,3 +313,49 @@ test('the office has the vice principal’s fee relief step escalate to the offi
   await expect(d).toBeHidden();
   await expect(item).toContainText('Vice principal: Vice Principal, whole institution, within 48 hours; if overdue, also Institution Administrator');
 });
+
+test('the office has experience letters issued on approval, and Faculty One downloads one', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Request types' }).click();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('button', { name: 'Edit Experience letter' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Certificate or letter title').fill('Experience Certificate');
+  await d.getByLabel('Letter text').fill('This is to certify that {{nmae}} works at {{institution}}.');
+  await d.getByLabel('Signed by').fill('Principal');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toContainText('unknown placeholder {{nmae}}');
+  await d.getByLabel('Letter text').fill('This is to certify that {{name}} has worked at {{institution}}.\n\nIssued for: {{details}}');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await expect(page.getByRole('table', { name: 'Request types' })).toContainText('Experience Certificate');
+
+  await page.context().clearCookies();
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'Requests', exact: true }).click();
+  await page.getByRole('button', { name: 'New request' }).click();
+  d = page.getByRole('dialog');
+  await d.getByRole('combobox', { name: 'Kind of request *' }).selectOption({ label: 'Experience letter' });
+  await d.getByRole('textbox', { name: 'Title *' }).fill('Experience certificate for a bank loan');
+  await d.getByLabel('Details').fill('a home loan application');
+  await d.getByRole('button', { name: 'Submit request' }).click();
+  await expect(page.getByRole('heading', { name: 'Experience certificate for a bank loan' })).toBeVisible();
+  const at = page.url();
+
+  await page.context().clearCookies();
+  await signIn(page, vp.email, vp.password);
+  await nav(page).getByRole('link', { name: 'Approvals', exact: true }).click();
+  await page.getByRole('link', { name: 'Experience certificate for a bank loan' }).click();
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.getByText('Approved', { exact: true })).toBeVisible();
+
+  await page.context().clearCookies();
+  await signIn(page, faculty.email, faculty.password);
+  await page.goto(at);
+  await expect(page.getByText(/Experience Certificate issued under .+\/LTR\/\d{4}\/\d{5}/)).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Download Experience Certificate' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/-LTR-\d{4}-\d{5}\.pdf$/);
+  expect(readFileSync(await file.path(), 'latin1').startsWith('%PDF-1.4')).toBe(true);
+});

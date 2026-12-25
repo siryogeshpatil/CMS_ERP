@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Res, StreamableFile } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
@@ -85,6 +85,16 @@ export class RequestsController {
   @Post()
   async submit(@Access() a: AccessContext, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
     return withEtag(res, await this.s.submit(a, parse(requestFields, b)));
+  }
+
+  /** The certificate or letter issued when the request was approved, as a PDF. */
+  @Get(':id/letter')
+  async letter(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    const f = await this.s.letter(a, parseId(id));
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${f.filename}"`);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    return new StreamableFile(f.content);
   }
 
   @Get(':id')
