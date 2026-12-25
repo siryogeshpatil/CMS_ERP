@@ -33,7 +33,7 @@ export const LECTURES: TableDef = {
     batchId: 'batch_id', divisionId: 'division_id', subjectId: 'subject_id', kind: 'kind', facultyUserId: 'faculty_user_id',
     scheduledFacultyUserId: 'scheduled_faculty_user_id', roomId: 'room_id', slotId: 'slot_id', lectureDate: 'lecture_date',
     startTime: "to_char(start_time, 'HH24:MI')", endTime: "to_char(end_time, 'HH24:MI')", status: 'status',
-    topicCovered: 'topic_covered', topicId: 'topic_id', note: 'note', completedAt: 'completed_at',
+    topicCovered: 'topic_covered', topicId: 'topic_id', planItemId: 'plan_item_id', note: 'note', completedAt: 'completed_at',
   },
 };
 const SLOTS_W: TableDef = { ...SLOTS, fields: { ...SLOTS.fields, startTime: 'start_time', endTime: 'end_time' } };
@@ -50,7 +50,7 @@ const LECTURE_VIEW = `
          l.faculty_user_id as "facultyUserId", fu.display_name as "facultyName",
          l.scheduled_faculty_user_id as "scheduledFacultyUserId", l.room_id as "roomId", r.code as "roomCode",
          l.lecture_date as "lectureDate", to_char(l.start_time, 'HH24:MI') as "startTime", to_char(l.end_time, 'HH24:MI') as "endTime",
-         l.status, l.topic_covered as "topicCovered", l.topic_id as "topicId", l.note, l.completed_at as "completedAt",
+         l.status, l.topic_covered as "topicCovered", l.topic_id as "topicId", l.plan_item_id as "planItemId", pi.title as "planItemTitle", l.note, l.completed_at as "completedAt",
          l.group_id as "groupId", l.institution_id as "institutionId", p.department_id as "departmentId",
          (select count(*)::int from att.marks m where m.lecture_id = l.id) as "marked"
     from tt.lectures l
@@ -60,7 +60,8 @@ const LECTURE_VIEW = `
     left join acad.divisions d on d.id = l.division_id
     join acad.subjects s on s.id = l.subject_id
     join iam.users fu on fu.id = l.faculty_user_id
-    left join tt.rooms r on r.id = l.room_id`;
+    left join tt.rooms r on r.id = l.room_id
+    left join tt.plan_items pi on pi.id = l.plan_item_id`;
 
 const ASSIGNMENT_VIEW = `
   select a.id, a.version, a.term_id as "termId", t.label as "termLabel", a.batch_id as "batchId", b.code as "batchCode",
@@ -416,10 +417,14 @@ export class TimetableService {
       access,
       async (tx) => {
         const l = await this.lectureView(tx, id);
-        const { topicCovered, topicId, note, ...schedule } = input;
+        const { topicCovered, topicId, planItemId, note, ...schedule } = input;
         const scheduling = Object.values(schedule).some((v) => v !== undefined);
         if (scheduling || note !== undefined) access.assert('tt.timetable.manage', targetOf(l));
-        if (topicCovered !== undefined || topicId !== undefined) this.assertTeaches(access, l);
+        if (topicCovered !== undefined || topicId !== undefined || planItemId !== undefined) this.assertTeaches(access, l);
+        if (planItemId) {
+          const item = await this.planItem(tx, l.assignmentId as string, planItemId);
+          if (topicId === undefined && item.topicId) input = { ...input, topicId: item.topicId };
+        }
         if (schedule.facultyUserId) await this.checkFaculty(tx, l.institutionId as string, schedule.facultyUserId);
         await this.checkRoom(tx, l.institutionId as string, schedule.roomId);
         if (topicId) await this.checkTopic(tx, l.subjectId as string, topicId);
@@ -461,6 +466,16 @@ export class TimetableService {
     access.assert('att.mark.any', targetOf(l));
   }
 
+  /** An entry of the class's teaching plan, to mark a lecture against. */
+  async planItem(tx: Tx, assignmentId: string, id: string): Promise<{ title: string; topicId: string | null }> {
+    const { rows } = await tx.query(
+      `select i.title, i.topic_id as "topicId" from tt.plan_items i join tt.teaching_plans p on p.id = i.plan_id where i.id = $1 and p.assignment_id = $2`,
+      [id, assignmentId],
+    );
+    if (!rows[0]) throw unprocessable('Unknown plan entry', [{ path: 'planItemId', message: 'not an entry of this class\'s teaching plan' }]);
+    return rows[0];
+  }
+
   async checkTopic(tx: Tx, subjectId: string, topicId: string) {
     const { rows } = await tx.query(
       'select 1 from acad.topics t join acad.syllabus_units u on u.id = t.unit_id where t.id = $1 and u.subject_id = $2',
@@ -469,7 +484,7 @@ export class TimetableService {
     if (!rows[0]) throw unprocessable('Unknown topic', [{ path: 'topicId', message: 'not a topic of this subject' }]);
   }
 
-  private async assignmentView(tx: Tx, id: string): Promise<Row> {
+  async assignmentView(tx: Tx, id: string): Promise<Row> {
     const { rows } = await tx.query(`${ASSIGNMENT_VIEW} where a.id = $1`, [id]);
     if (!rows[0]) throw notFound('Teaching assignment');
     return rows[0];

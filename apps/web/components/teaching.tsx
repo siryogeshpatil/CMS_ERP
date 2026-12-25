@@ -32,6 +32,8 @@ export interface Lecture {
   endTime: string;
   status: 'scheduled' | 'completed' | 'cancelled';
   topicCovered: string | null;
+  planItemId?: string | null;
+  planItemTitle?: string | null;
   note: string | null;
   institutionId: string;
   marked: number;

@@ -29,6 +29,7 @@ export default function LecturePage() {
   const reg = useResource<Register>(canSeeRegister ? `/lectures/${id}/attendance` : null);
   const [marks, setMarks] = useState<Record<string, string>>({});
   const [topic, setTopic] = useState('');
+  const [planItem, setPlanItem] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -41,6 +42,10 @@ export default function LecturePage() {
     if (!roster) return;
     setMarks(Object.fromEntries(roster.map((r) => [r.enrolmentId, r.statusCodeId ?? ''])));
   }, [roster]);
+  const planned = useResource<{ items: { id: string; seq: number; title: string; plannedOn: string; coveredOn: string | null }[] }>(
+    lec.data && (can('tt.plan.own') || can('tt.plan.approve')) ? `/teaching-assignments/${lec.data.assignmentId}/plan` : null,
+  );
+  const planItems = planned.data?.items ?? [];
   const institutionId = lec.data?.institutionId;
   const manage = can('tt.timetable.manage');
   useEffect(() => {
@@ -76,6 +81,7 @@ export default function LecturePage() {
       await api('PUT', `/lectures/${id}/attendance`, {
         body: {
           topicCovered: topic.trim() || undefined,
+          planItemId: planItem || undefined,
           marks: Object.entries(marks)
             .filter(([, v]) => v)
             .map(([enrolmentId, statusCodeId]) => ({ enrolmentId, statusCodeId })),
@@ -83,7 +89,9 @@ export default function LecturePage() {
       });
       setNotice('Attendance saved.');
       setTopic('');
+      setPlanItem('');
       reload();
+      planned.reload();
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -125,7 +133,12 @@ export default function LecturePage() {
           </div>
         }
       />
-      {l.topicCovered ? <p className="mb-4 text-sm">Topic covered: {l.topicCovered}</p> : null}
+      {l.topicCovered ? (
+        <p className="mb-4 text-sm">
+          Topic covered: {l.topicCovered}
+          {l.planItemTitle ? <span className="text-muted"> (teaching plan: {l.planItemTitle})</span> : null}
+        </p>
+      ) : null}
       {l.status === 'cancelled' && l.note ? <Alert tone="warning">Cancelled: {l.note}</Alert> : null}
       {error ? (
         <div className="mb-4">
@@ -162,9 +175,26 @@ export default function LecturePage() {
           <form onSubmit={save}>
             {editable ? (
               <div className="flex flex-wrap items-end gap-3 border-b border-line px-4 py-3">
+                {planItems.length ? (
+                  <div className="min-w-64">
+                    <Field label="From the teaching plan">
+                      {(fid) => (
+                        <Select id={fid} value={planItem} onChange={(e) => setPlanItem(e.target.value)}>
+                          <option value="">{l.planItemId ? 'Keep as marked' : 'Not from the plan'}</option>
+                          {planItems.map((i) => (
+                            <option key={i.id} value={i.id}>
+                              {i.seq}. {i.title}
+                              {i.coveredOn ? ' (covered)' : ''}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
+                  </div>
+                ) : null}
                 <div className="min-w-72 flex-1">
-                  <Field label="Topic covered" required={l.status === 'scheduled'}>
-                    {(fid) => <Input id={fid} value={topic} required={l.status === 'scheduled'} onChange={(e) => setTopic(e.target.value)} />}
+                  <Field label="Topic covered" required={l.status === 'scheduled' && !planItem}>
+                    {(fid) => <Input id={fid} value={topic} required={l.status === 'scheduled' && !planItem} placeholder={planItem ? 'The plan entry, unless you say otherwise' : undefined} onChange={(e) => setTopic(e.target.value)} />}
                   </Field>
                 </div>
                 {present ? (

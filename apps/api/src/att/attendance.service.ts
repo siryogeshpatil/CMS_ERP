@@ -191,6 +191,10 @@ export class AttendanceService {
       this.tt.assertTeaches(access, l);
       if (l.status === 'cancelled') throw conflict('The lecture was cancelled');
       const completing = l.status === 'scheduled';
+      if (input.planItemId) {
+        const item = await this.tt.planItem(tx, l.assignmentId as string, input.planItemId);
+        input = { ...input, topicCovered: input.topicCovered ?? item.title, topicId: input.topicId !== undefined ? input.topicId : (item.topicId ?? undefined) };
+      }
       if (completing && !input.topicCovered) {
         throw unprocessable('Give the topic covered', [{ path: 'topicCovered', message: 'required when completing the lecture' }]);
       }
@@ -214,12 +218,13 @@ export class AttendanceService {
           [l.groupId, l.institutionId, lectureId, m.enrolmentId, m.statusCodeId, input.source, access.user.id],
         );
       }
-      if (completing || input.topicCovered || input.topicId !== undefined) {
+      if (completing || input.topicCovered || input.topicId !== undefined || input.planItemId !== undefined) {
         await tx.query(
           `update tt.lectures set status = 'completed', topic_covered = coalesce($2, topic_covered),
-                  topic_id = case when $4 then $3::uuid else topic_id end
+                  topic_id = case when $4 then $3::uuid else topic_id end,
+                  plan_item_id = case when $6 then $5::uuid else plan_item_id end
             where id = $1`,
-          [lectureId, input.topicCovered ?? null, input.topicId ?? null, input.topicId !== undefined],
+          [lectureId, input.topicCovered ?? null, input.topicId ?? null, input.topicId !== undefined, input.planItemId ?? null, input.planItemId !== undefined],
         );
       }
     }

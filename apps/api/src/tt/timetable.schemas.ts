@@ -74,6 +74,8 @@ export const lectureUpdate = z
     facultyUserId: uuid.optional(),
     topicCovered: z.string().trim().min(2).max(500).optional(),
     topicId: uuid.nullable().optional(),
+    /** The teaching plan entry the lecture covered; null to unmark. */
+    planItemId: uuid.nullable().optional(),
     note: z.string().trim().max(500).nullable().optional(),
   })
   .refine(later, laterIssue);
