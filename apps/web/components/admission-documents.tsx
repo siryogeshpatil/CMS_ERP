@@ -8,7 +8,9 @@ export interface AdmissionDocument {
   code: string;
   label: string;
   required: boolean;
-  file: { id: string; name: string; sizeBytes: number; status: 'uploaded' | 'accepted' | 'rejected'; note: string | null; uploadedAt: string; uploadedVia: 'applicant' | 'office' } | null;
+  file: { id: string; name: string; sizeBytes: number; status: 'uploaded' | 'accepted' | 'rejected'; note: string | null; uploadedAt: string; uploadedVia: string } | null;
+  /** Student records: whether the student may upload this one. */
+  studentUpload?: boolean;
 }
 export interface DocumentRule {
   code: string;
@@ -17,7 +19,9 @@ export interface DocumentRule {
   categories?: string[];
 }
 
-const statusText = { uploaded: 'Waiting for review', accepted: 'Accepted', rejected: 'Turned down' } as const;
+const admissionText = { uploaded: 'Waiting for review', accepted: 'Accepted', rejected: 'Turned down' };
+const admissionVia: Record<string, string> = { office: 'added by the office', applicant: 'uploaded by the applicant' };
+const admissionNote = 'The applicant sees this reason on their tracking page and can upload a new file.';
 const tone = { uploaded: 'warn', accepted: 'good', rejected: 'bad' } as const;
 const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
@@ -28,12 +32,25 @@ export function DocumentList({
   upload,
   href,
   review,
+  statusText = admissionText,
+  viaText = admissionVia,
+  rejectNote = admissionNote,
+  acceptLabel = 'Accept',
+  empty = 'No documents are asked for in this admission cycle.',
+  canUploadDoc,
 }: {
   docs: AdmissionDocument[];
   canUpload: boolean;
   upload: (code: string, file: File) => Promise<unknown>;
   href: (fileId: string) => string;
   review?: { accept: (fileId: string) => Promise<unknown>; reject: (fileId: string, note: string) => Promise<unknown> };
+  statusText?: Record<'uploaded' | 'accepted' | 'rejected', string>;
+  viaText?: Record<string, string>;
+  rejectNote?: string;
+  acceptLabel?: string;
+  empty?: string;
+  /** Narrows canUpload per document. */
+  canUploadDoc?: (d: AdmissionDocument) => boolean;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -55,14 +72,14 @@ export function DocumentList({
     }
   };
 
-  if (!docs.length) return <p className="text-sm text-muted">No documents are asked for in this admission cycle.</p>;
+  if (!docs.length) return <p className="text-sm text-muted">{empty}</p>;
   return (
     <div className="space-y-3">
       {error ? <Alert>{error}</Alert> : null}
       <ul className="divide-y divide-line">
         {docs.map((d) => {
           const f = d.file;
-          const replaceable = canUpload && f?.status !== 'accepted';
+          const replaceable = canUpload && (canUploadDoc?.(d) ?? true) && f?.status !== 'accepted';
           return (
             <li key={d.code} aria-label={d.label} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
               <div className="min-w-0">
@@ -75,7 +92,7 @@ export function DocumentList({
                     <a href={href(f.id)} className="text-brand hover:underline">
                       {f.name}
                     </a>{' '}
-                    · {size(f.sizeBytes)} · {f.uploadedVia === 'office' ? 'added by the office' : 'uploaded by the applicant'}
+                    · {size(f.sizeBytes)} · {viaText[f.uploadedVia] ?? f.uploadedVia}
                   </p>
                 ) : (
                   <p className="text-muted">Not uploaded yet</p>
@@ -87,7 +104,7 @@ export function DocumentList({
                 {review && f?.status === 'uploaded' ? (
                   <>
                     <Button busy={busy === `a:${d.code}`} onClick={() => void run(`a:${d.code}`, () => review.accept(f.id))}>
-                      Accept
+                      {acceptLabel}
                     </Button>
                     <Button
                       variant="danger"
@@ -136,7 +153,7 @@ export function DocumentList({
           }}
         >
           {error ? <Alert>{error}</Alert> : null}
-          <p className="text-sm">The applicant sees this reason on their tracking page and can upload a new file.</p>
+          <p className="text-sm">{rejectNote}</p>
           <Field label="Reason" required>
             {(id) => <Input id={id} required minLength={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />}
           </Field>

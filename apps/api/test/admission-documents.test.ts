@@ -168,6 +168,8 @@ describe('admission fee', () => {
     expect((await instA.post(`/admission-cycles/${ids.cycle}/allot`)).body.offered).toBe(1);
     const app = (await instA.get(`/applications/${ids.app}`)).body;
     expect(app.status).toBe('offered');
+    // The caste certificate is kept on student records already; the marksheet type is added after enrolment.
+    ids.casteType = (await instA.post('/document-types', { institutionId: w.institutions.a, code: 'caste', label: 'Caste certificate' })).body.id;
     const acc = await instA.postIf(`/applications/${ids.app}/actions`, app.version, { action: 'accept' });
     const e = await instA.postIf(`/applications/${ids.app}/enrol`, acc.body.version, { admittedOn: day(0) });
     expect(e.status).toBe(200);
@@ -182,5 +184,18 @@ describe('admission fee', () => {
     const inv = (await instA.get(`/fee-invoices?institutionId=${w.institutions.a}`)).body.data.find((i: { title: string }) => i.title === 'Admission fee: BCom admissions 2026');
     expect(inv).toBeTruthy();
     expect(inv.enrolmentId).toBe(e.body.enrolmentId);
+  });
+});
+
+describe('documents on the student record', () => {
+  it('carries the accepted admission documents over to the record, already verified', async () => {
+    const studentId = await owner(async (c) =>
+      (await c.query('select e.student_id from adm.applications a join stu.enrolments e on e.id = a.enrolment_id where a.id = $1', [ids.app])).rows[0].student_id,
+    );
+    type D = { typeCode: string; file: { status: string; uploadedVia: string; name: string } | null };
+    const docs = async () => ((await instA.get(`/students/${studentId}/documents`)).body.data[0].documents as D[]);
+    expect((await docs()).find((d) => d.typeCode === 'caste')!.file).toMatchObject({ status: 'accepted', uploadedVia: 'admission', name: 'caste certificate.pdf' });
+    expect((await instA.post('/document-types', { institutionId: w.institutions.a, code: 'marksheet', label: 'HSC marksheet', required: true })).status).toBe(201);
+    expect((await docs()).find((d) => d.typeCode === 'marksheet')!.file).toMatchObject({ status: 'accepted', uploadedVia: 'admission' });
   });
 });
