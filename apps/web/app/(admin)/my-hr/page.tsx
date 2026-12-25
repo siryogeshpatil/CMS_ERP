@@ -61,6 +61,7 @@ export default function MyHrPage() {
             <Profile key={s.id} s={s} reload={r.reload} />
           ))}
           <MyAttendance />
+          <MyPayslips />
         </div>
       )}
     </div>
@@ -359,6 +360,31 @@ function MyAttendance() {
           </div>
         );
       })}
+    </section>
+  );
+}
+
+function MyPayslips() {
+  const r = useResource<{ data: { id: string; institutionName: string; month: string; gross: number; deductions: number; net: number }[] }>('/me/payslips');
+  const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  return (
+    <section aria-label="My payslips" className="rounded-lg border border-line bg-white p-4 text-sm">
+      <h2 className="mb-2 text-base font-semibold text-navy">My payslips</h2>
+      {r.error ? <Alert>{errorText(r.error)}</Alert> : null}
+      {r.data && !r.data.data.length ? <p className="text-muted">No payslips yet.</p> : null}
+      <ul className="divide-y divide-line">
+        {r.data?.data.map((p) => (
+          <li key={p.id} aria-label={`Payslip ${p.month}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span>
+              {p.month}
+              {r.data!.data.some((x) => x.institutionName !== p.institutionName) ? ` · ${p.institutionName}` : ''} · net {inr(p.net)}
+            </span>
+            <a className="font-medium text-brand underline" href={`/api/v1/me/payslips/${p.id}/pdf`}>
+              Download
+            </a>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
