@@ -144,8 +144,9 @@ export class DashboardService {
           this.params(r),
         );
         const due = await q(
-          `select coalesce(sum(x.total - x.concession - x.paid + x.refunded), 0) as amount, count(distinct x.enrolment_id) as students from fin.invoices x
-            where x.status <> 'cancelled' and x.due_date < current_date and x.total - x.concession - x.paid + x.refunded > 0 and ${where}`,
+          `select coalesce(sum(d.amount), 0) as amount, count(distinct x.enrolment_id) as students
+             from fin.invoices x cross join lateral fin.overdue(x.id, current_date) d
+            where x.status = 'issued' and d.amount > 0 and ${where}`,
           this.params(r),
         );
         add({ key: 'fees-month', section: 'Fees', title: 'Collected this month', value: n(paid.amount), format: 'money', detail: `${n(paid.receipts)} receipts`,

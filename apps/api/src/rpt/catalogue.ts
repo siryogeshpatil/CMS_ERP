@@ -144,7 +144,7 @@ export const REPORTS: ReportDef[] = [
     ],
     orderBy: '"dueDate", "invoiceNo"',
     sql: `select i.number as "invoiceNo", e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name, b.code::text as batch, i.due_date as "dueDate",
-                 greatest(current_date - i.due_date, 0) as "daysOverdue", i.total - i.concession as total, i.paid - i.refunded as paid,
+                 greatest(current_date - coalesce((select d.since from fin.overdue(i.id, current_date) d), current_date), 0) as "daysOverdue", i.total - i.concession as total, i.paid - i.refunded as paid,
                  i.total - i.concession - i.paid + i.refunded as balance,
                  ${HIDDEN}, fs.academic_year_id as _year, null::int as _period, i.due_date as _date
             from fin.invoices i join fin.fee_structures fs on fs.id = i.structure_id
