@@ -46,6 +46,8 @@ export interface ChartDef {
   by: string;
   /** Lower bounds of bands of the "by" column, ascending, for number columns. */
   bands?: number[];
+  /** Word after a band, such as "days". */
+  bandUnit?: string;
   /** Group a date column by month. */
   byMonth?: boolean;
   measure: 'count' | 'sum' | 'avg';
@@ -148,8 +150,8 @@ export const REPORTS: ReportDef[] = [
     ],
     orderBy: '"paidOn", "receiptNo"',
     charts: [
-      { key: 'by-mode', title: 'Collected by mode', by: 'mode', measure: 'sum', of: 'amount', unit: '₹ collected' },
-      { key: 'by-month', title: 'Collected by month', by: 'paidOn', byMonth: true, measure: 'sum', of: 'amount', unit: '₹ collected', order: 'label' },
+      { key: 'by-mode', title: 'Collected by mode', by: 'mode', measure: 'sum', of: 'amount', unit: 'rupees collected' },
+      { key: 'by-month', title: 'Collected by month', by: 'paidOn', byMonth: true, measure: 'sum', of: 'amount', unit: 'rupees collected', order: 'label' },
     ],
     sql: `select x.receipt_no as "receiptNo", x.paid_on as "paidOn", e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name,
                  i.number as "invoiceNo", x.mode::text as mode, x.reference, x.amount,
@@ -179,8 +181,8 @@ export const REPORTS: ReportDef[] = [
     ],
     orderBy: '"dueDate", "invoiceNo"',
     charts: [
-      { key: 'by-batch', title: 'Outstanding by batch', by: 'batch', measure: 'sum', of: 'balance', unit: '₹ outstanding' },
-      { key: 'by-age', title: 'Outstanding by days overdue', by: 'daysOverdue', bands: [0, 1, 31, 61, 91], measure: 'sum', of: 'balance', unit: '₹ outstanding' },
+      { key: 'by-batch', title: 'Outstanding by batch', by: 'batch', measure: 'sum', of: 'balance', unit: 'rupees outstanding' },
+      { key: 'by-age', title: 'Outstanding by days overdue', by: 'daysOverdue', bands: [0, 1, 31, 61, 91], bandUnit: 'days', measure: 'sum', of: 'balance', unit: 'rupees outstanding' },
     ],
     sql: `select i.number as "invoiceNo", e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name, b.code::text as batch, i.due_date as "dueDate",
                  greatest(current_date - coalesce((select d.since from fin.overdue(i.id, current_date) d), current_date), 0) as "daysOverdue", i.total - i.concession as total, i.paid - i.refunded as paid,
@@ -271,7 +273,7 @@ export const REPORTS: ReportDef[] = [
     ],
     orderBy: '"dueOn", "accessionNo"',
     charts: [
-      { key: 'by-age', title: 'Overdue books by days overdue', by: 'daysOverdue', bands: [1, 8, 31, 91], measure: 'count', unit: 'books' },
+      { key: 'by-age', title: 'Overdue books by days overdue', by: 'daysOverdue', bands: [1, 8, 31, 91], bandUnit: 'days', measure: 'count', unit: 'books' },
       { key: 'by-borrower', title: 'Overdue books by borrower type', by: 'borrowerKind', measure: 'count', unit: 'books' },
     ],
     sql: `select c.accession_no as "accessionNo", t.title, coalesce(${STUDENT}, u.display_name) as borrower, l.borrower_kind::text as "borrowerKind",

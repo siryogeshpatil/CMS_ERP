@@ -23,10 +23,10 @@ function BarChart({ c }: { c: Chart }) {
     <figure aria-label={c.title} className="rounded-lg border border-line bg-white p-4">
       <div className="mb-3 flex items-baseline justify-between gap-2">
         <figcaption>
-          <span className="font-semibold text-navy">{c.title}</span>
-          <span className="ml-2 text-xs text-muted">{c.unit}</span>
+          <span className="block font-semibold text-navy">{c.title}</span>
+          <span className="block text-xs text-muted">{c.unit}</span>
         </figcaption>
-        <button type="button" className="text-xs text-brand underline" onClick={() => setTable(!table)}>
+        <button type="button" className="shrink-0 whitespace-nowrap text-xs text-brand underline" onClick={() => setTable(!table)}>
           {table ? 'Show as chart' : 'Show as table'}
         </button>
       </div>
@@ -61,7 +61,7 @@ function BarChart({ c }: { c: Chart }) {
               onMouseEnter={() => setHover(i)}
               onFocus={() => setHover(i)}
               onBlur={() => setHover(null)}
-              className={`relative grid grid-cols-[minmax(6rem,11rem)_1fr] items-center gap-3 rounded py-1 text-sm outline-none ${hover === i ? 'bg-surface' : ''}`}
+              className={`grid grid-cols-[minmax(6rem,11rem)_1fr] items-center gap-3 rounded py-1 text-sm outline-none ${hover === i ? 'bg-surface' : ''}`}
             >
               <span className="truncate text-muted" title={b.label}>
                 {b.label}
@@ -74,15 +74,17 @@ function BarChart({ c }: { c: Chart }) {
                 />
                 <span className="whitespace-nowrap tabular-nums">{chartValue(c, b.value)}</span>
               </span>
-              {hover === i ? (
-                <span role="tooltip" className="pointer-events-none absolute -top-8 left-40 z-10 whitespace-nowrap rounded bg-navy px-2 py-1 text-xs text-white shadow">
-                  {b.label}: {chartValue(c, b.value)} · {b.rows.toLocaleString('en-IN')} row{b.rows === 1 ? '' : 's'}
-                </span>
-              ) : null}
             </li>
           ))}
         </ul>
       )}
+      {!table && c.bars.length ? (
+        <p aria-live="polite" className="mt-2 min-h-5 text-xs text-muted">
+          {hover !== null && c.bars[hover]
+            ? `${c.bars[hover].label}: ${chartValue(c, c.bars[hover].value)} · ${c.bars[hover].rows.toLocaleString('en-IN')} row${c.bars[hover].rows === 1 ? '' : 's'}`
+            : 'Point at a bar for its details.'}
+        </p>
+      ) : null}
     </figure>
   );
 }
