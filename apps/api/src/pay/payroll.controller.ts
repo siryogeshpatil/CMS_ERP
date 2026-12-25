@@ -1,8 +1,11 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
 import type { Response } from 'express';
+import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { Access, RequirePermission } from '../auth/decorators';
 import { parse, parseId, parseIfMatch } from '../common/validation';
+import * as P from './filings.service';
+import { PayrollFilingsService } from './filings.service';
 import * as S from './payroll.service';
 import { PayrollService } from './payroll.service';
 
@@ -13,7 +16,7 @@ function file(res: Response, f: { filename: string; content: Buffer }) {
   const ext = f.filename.split('.').pop();
   res.setHeader(
     'Content-Type',
-    ext === 'pdf' ? 'application/pdf' : ext === 'csv' ? 'text/csv; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ext === 'pdf' ? 'application/pdf' : ext === 'csv' ? 'text/csv; charset=utf-8' : ext === 'txt' ? 'text/plain; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
   res.setHeader('Content-Disposition', `attachment; filename="${f.filename}"`);
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
@@ -94,6 +97,49 @@ export class PayrollController {
   @Get('payslips/:id/pdf') @RequirePermission(M, F)
   async pdf(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
     return file(res, await this.s.payslipPdf(a, parseId(id)));
+  }
+}
+
+/** PF, ESI and TDS details and files, and the bank salary file, for a finalised payroll. */
+@Controller('payroll')
+export class PayrollFilingsController {
+  constructor(private readonly s: PayrollFilingsService) {}
+
+  @Get('statutory') @RequirePermission(M)
+  statutory(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.statutory(a, parse(S.instQuery, q).institutionId);
+  }
+
+  @Put('statutory') @RequirePermission(M)
+  saveStatutory(@Access() a: AccessContext, @Headers('if-match') m: string, @Body() b: unknown) {
+    return this.s.saveStatutory(a, parseIfMatch(m), parse(P.statutoryFields, b));
+  }
+
+  @Get('staff-accounts') @RequirePermission(M)
+  accounts(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.accounts(a, parse(S.instQuery, q).institutionId);
+  }
+
+  @Put('staff/:staffId/account') @RequirePermission(M)
+  saveAccount(@Access() a: AccessContext, @Param('staffId') id: string, @Headers('if-match') m: string, @Body() b: unknown) {
+    return this.s.saveAccount(a, parseId(id), parseIfMatch(m), parse(P.accountFields, b));
+  }
+
+  @Get('runs/:id/filings') @RequirePermission(M, F)
+  filings(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.summary(a, parseId(id));
+  }
+
+  @Get('runs/:id/filings/:kind') @RequirePermission(M, F)
+  async download(
+    @Access() a: AccessContext,
+    @Param('id') id: string,
+    @Param('kind') kind: string,
+    @Query() q: Record<string, unknown>,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const k = parse(z.enum(P.filingKinds), kind);
+    return file(res, await this.s.download(a, parseId(id), k, parse(P.filingQuery, q).format));
   }
 }
 
