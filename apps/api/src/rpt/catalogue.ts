@@ -32,6 +32,28 @@ export interface ReportDef {
   /** Default order, using output column keys. */
   orderBy: string;
   sql: string;
+  /** Charts drawn from every row of the run, not only the rows on screen. */
+  charts?: ChartDef[];
+}
+
+/**
+ * A bar chart: rows grouped by one column, or by bands of a number column, with a count of rows
+ * or the sum or average of a number column. At most 12 bars; the rest are summed into "Other".
+ */
+export interface ChartDef {
+  key: string;
+  title: string;
+  by: string;
+  /** Lower bounds of bands of the "by" column, ascending, for number columns. */
+  bands?: number[];
+  /** Group a date column by month. */
+  byMonth?: boolean;
+  measure: 'count' | 'sum' | 'avg';
+  of?: string;
+  /** Text for the measure, such as "students" or "₹ collected". */
+  unit: string;
+  /** Order of the bars: by size (largest first), or by label (bands keep their order). */
+  order?: 'size' | 'label';
 }
 
 const STUDENT = `concat_ws(' ', s.first_name, s.middle_name, s.last_name)`;
@@ -64,6 +86,11 @@ export const REPORTS: ReportDef[] = [
       { key: 'admittedOn', label: 'Admitted on', type: 'date' },
     ],
     orderBy: '"enrolmentNo"',
+    charts: [
+      { key: 'by-programme', title: 'Students by programme', by: 'programme', measure: 'count', unit: 'students' },
+      { key: 'by-category', title: 'Students by category', by: 'category', measure: 'count', unit: 'students' },
+      { key: 'by-status', title: 'Students by status', by: 'status', measure: 'count', unit: 'students' },
+    ],
     sql: `select e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name, s.gender::text as gender, rc.code::text as category,
                  p.code || ' ' || pv.version_label as programme, b.code::text as batch, dv.code::text as division,
                  e.current_period_seq as period, e.status::text as status, e.admitted_on as "admittedOn",
@@ -91,6 +118,10 @@ export const REPORTS: ReportDef[] = [
     ],
     orderBy: '"enrolmentNo"',
     // One row per student and lecture, grouped by the engine's filters below (see groupBy).
+    charts: [
+      { key: 'bands', title: 'Students by attendance', by: 'percent', bands: [0, 50, 65, 75, 90], measure: 'count', unit: 'students' },
+      { key: 'by-batch', title: 'Average attendance by batch', by: 'batch', measure: 'avg', of: 'percent', unit: '% attendance' },
+    ],
     sql: `select e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name, b.code::text as batch,
                  sc.kind::text as _kind, ${HIDDEN}, t.academic_year_id as _year, t.period_seq as _period, l.lecture_date as _date
             from att.marks m join tt.lectures l on l.id = m.lecture_id and l.status <> 'cancelled'
@@ -116,6 +147,10 @@ export const REPORTS: ReportDef[] = [
       { key: 'amount', label: 'Amount', type: 'money' },
     ],
     orderBy: '"paidOn", "receiptNo"',
+    charts: [
+      { key: 'by-mode', title: 'Collected by mode', by: 'mode', measure: 'sum', of: 'amount', unit: '₹ collected' },
+      { key: 'by-month', title: 'Collected by month', by: 'paidOn', byMonth: true, measure: 'sum', of: 'amount', unit: '₹ collected', order: 'label' },
+    ],
     sql: `select x.receipt_no as "receiptNo", x.paid_on as "paidOn", e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name,
                  i.number as "invoiceNo", x.mode::text as mode, x.reference, x.amount,
                  ${HIDDEN}, coalesce(fs.academic_year_id, i.academic_year_id) as _year, null::int as _period, x.paid_on as _date
@@ -143,6 +178,10 @@ export const REPORTS: ReportDef[] = [
       { key: 'balance', label: 'Balance', type: 'money' },
     ],
     orderBy: '"dueDate", "invoiceNo"',
+    charts: [
+      { key: 'by-batch', title: 'Outstanding by batch', by: 'batch', measure: 'sum', of: 'balance', unit: '₹ outstanding' },
+      { key: 'by-age', title: 'Outstanding by days overdue', by: 'daysOverdue', bands: [0, 1, 31, 61, 91], measure: 'sum', of: 'balance', unit: '₹ outstanding' },
+    ],
     sql: `select i.number as "invoiceNo", e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name, b.code::text as batch, i.due_date as "dueDate",
                  greatest(current_date - coalesce((select d.since from fin.overdue(i.id, current_date) d), current_date), 0) as "daysOverdue", i.total - i.concession as total, i.paid - i.refunded as paid,
                  i.total - i.concession - i.paid + i.refunded as balance,
@@ -171,6 +210,10 @@ export const REPORTS: ReportDef[] = [
       { key: 'backlogs', label: 'Backlogs', type: 'number' },
     ],
     orderBy: '"enrolmentNo", period',
+    charts: [
+      { key: 'by-result', title: 'Students by result', by: 'status', measure: 'count', unit: 'students' },
+      { key: 'sgpa-by-batch', title: 'Average SGPA by batch', by: 'batch', measure: 'avg', of: 'sgpa', unit: 'SGPA' },
+    ],
     sql: `select e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name, b.code::text as batch, run.period_seq as period, x.status::text as status,
                  x.sgpa, x.cgpa, x.credits_earned as "creditsEarned", x.backlogs,
                  ${HIDDEN}, run.academic_year_id as _year, run.period_seq as _period, run.published_at::date as _date
@@ -197,6 +240,10 @@ export const REPORTS: ReportDef[] = [
       { key: 'detail', label: 'Detail', type: 'text' },
     ],
     orderBy: '"raisedOn" desc',
+    charts: [
+      { key: 'by-rule', title: 'Flags by rule', by: 'rule', measure: 'count', unit: 'flags' },
+      { key: 'by-severity', title: 'Flags by severity', by: 'severity', measure: 'count', unit: 'flags' },
+    ],
     sql: `select f.raised_at::date as "raisedOn", e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name, r.name as rule, f.severity::text as severity,
                  replace(f.status::text, '_', ' ') as status, mu.display_name as mentor,
                  (select count(*)::int from ews.interventions i where i.flag_id = f.id) as interventions, f.detail,
@@ -223,6 +270,10 @@ export const REPORTS: ReportDef[] = [
       { key: 'daysOverdue', label: 'Days overdue', type: 'number' },
     ],
     orderBy: '"dueOn", "accessionNo"',
+    charts: [
+      { key: 'by-age', title: 'Overdue books by days overdue', by: 'daysOverdue', bands: [1, 8, 31, 91], measure: 'count', unit: 'books' },
+      { key: 'by-borrower', title: 'Overdue books by borrower type', by: 'borrowerKind', measure: 'count', unit: 'books' },
+    ],
     sql: `select c.accession_no as "accessionNo", t.title, coalesce(${STUDENT}, u.display_name) as borrower, l.borrower_kind::text as "borrowerKind",
                  l.issued_at::date as "issuedOn", l.due_on as "dueOn", current_date - l.due_on as "daysOverdue",
                  l.group_id as _group, l.institution_id as _inst, null::uuid as _dept, null::uuid as _campus, null::uuid as _programme,

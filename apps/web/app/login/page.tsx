@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Field, Input } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 
@@ -15,6 +15,10 @@ export default function LoginPage() {
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Typing before the page is interactive would be lost when React takes over the form, so the
+  // fields stay disabled until then.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -73,14 +77,14 @@ export default function LoginPage() {
         {step.kind === 'password' ? (
           <form onSubmit={signIn} className="space-y-4">
             <Field label="Email">
-              {(id) => <Input id={id} type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />}
+              {(id) => <Input id={id} type="email" autoComplete="username" required disabled={!ready} value={email} onChange={(e) => setEmail(e.target.value)} />}
             </Field>
             <Field label="Password">
               {(id) => (
-                <Input id={id} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+                <Input id={id} type="password" autoComplete="current-password" required disabled={!ready} value={password} onChange={(e) => setPassword(e.target.value)} />
               )}
             </Field>
-            <Button type="submit" busy={busy} className="w-full">
+            <Button type="submit" busy={busy} disabled={!ready} className="w-full">
               Sign in
             </Button>
             <button type="button" className="w-full text-center text-sm text-brand hover:underline" onClick={() => setStep({ kind: 'forgot' })}>

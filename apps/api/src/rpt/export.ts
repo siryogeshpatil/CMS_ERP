@@ -4,6 +4,7 @@
  */
 import { deflateRawSync } from 'node:zlib';
 import type { Column } from './catalogue';
+import type { Chart } from './charts';
 
 export interface Table {
   title: string;
@@ -11,6 +12,8 @@ export interface Table {
   subtitle: string[];
   columns: Column[];
   rows: Record<string, unknown>[];
+  /** PDF only: charts drawn on pages after the table. */
+  charts?: Chart[];
 }
 
 // ------------------------------------------------------------------ values
@@ -331,12 +334,47 @@ export function toPdf(t: Table): Buffer {
     y -= lineH;
   }
   pages.push(ops.join('\n'));
+  pages.push(...chartPages(t.charts ?? [], W, H, M));
 
   return assemble(
     pages.map((body, i) => `${body}\nBT /F1 8 Tf ${W - M - 60} ${M - 12} Td ${pdfString(`Page ${i + 1} of ${pages.length}`)} Tj ET`),
     W,
     H,
   );
+}
+
+const chartValue = (c: Chart, v: number) =>
+  c.valueType === 'money' ? `Rs ${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}` : c.valueType === 'percent' ? `${v}%` : v.toLocaleString('en-IN');
+
+/** Horizontal bar charts, one under another, in the brand blue, each bar labelled with its value. */
+function chartPages(charts: Chart[], W: number, H: number, M: number): string[] {
+  const pages: string[] = [];
+  let ops: string[] = [];
+  let y = H - M;
+  const labelW = 170;
+  const barMax = W - 2 * M - labelW - 90;
+  for (const c of charts.filter((x) => x.bars.length)) {
+    const need = 34 + c.bars.length * 16;
+    if (ops.length && y - need < M + 16) {
+      pages.push(ops.join('\n'));
+      ops = [];
+      y = H - M;
+    }
+    ops.push(`BT /F2 11 Tf ${M} ${(y - 11).toFixed(2)} Td ${pdfString(fit(winAnsi(c.title), W - 2 * M, 11, true))} Tj ET`);
+    ops.push(`BT /F1 8 Tf ${M} ${(y - 24).toFixed(2)} Td ${pdfString(fit(winAnsi(c.unit), W - 2 * M, 8))} Tj ET`);
+    y -= 34;
+    const max = Math.max(...c.bars.map((b) => b.value), 0) || 1;
+    for (const b of c.bars) {
+      const w = Math.max(b.value > 0 ? 1 : 0, (b.value / max) * barMax);
+      ops.push(`BT /F1 8 Tf ${M} ${(y - 9).toFixed(2)} Td ${pdfString(fit(winAnsi(b.label), labelW - 8, 8))} Tj ET`);
+      if (w > 0) ops.push(`0.169 0.365 0.71 rg ${M + labelW} ${(y - 11).toFixed(2)} ${w.toFixed(2)} 11 re f 0 g`);
+      ops.push(`BT /F1 8 Tf ${(M + labelW + w + 4).toFixed(2)} ${(y - 9).toFixed(2)} Td ${pdfString(chartValue(c, b.value))} Tj ET`);
+      y -= 16;
+    }
+    y -= 14;
+  }
+  if (ops.length) pages.push(ops.join('\n'));
+  return pages;
 }
 
 /** Writes a PDF of pages of content streams in Helvetica (/F1) and Helvetica-Bold (/F2). */

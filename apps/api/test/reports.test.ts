@@ -192,7 +192,8 @@ describe('reports (RPT-01)', () => {
     expect(text.startsWith('%PDF-1.4')).toBe(true);
     expect(text).toContain('(Fees outstanding) Tj');
     expect(text).toContain('(Chitra Rao) Tj');
-    expect(text).toContain('(Page 1 of 1) Tj');
+    expect(text).toContain('(Page 1 of 2) Tj'); // the table, then the charts
+    expect(text).toContain('(Outstanding by batch) Tj');
     expect(text.trimEnd().endsWith('%%EOF')).toBe(true);
 
     const runs = await owner(
