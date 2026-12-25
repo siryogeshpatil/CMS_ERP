@@ -36,6 +36,7 @@ const tabs = [
   { href: '/portal/timetable', label: 'Timetable' },
   { href: '/portal/assignments', label: 'Assignments' },
   { href: '/portal/exams', label: 'Exams' },
+  { href: '/portal/hall-tickets', label: 'Hall tickets' },
   { href: '/portal/attendance', label: 'Attendance' },
   { href: '/portal/results', label: 'Results' },
   { href: '/portal/fees', label: 'Fees' },
