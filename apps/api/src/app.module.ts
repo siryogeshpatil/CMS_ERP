@@ -19,6 +19,8 @@ import {
 import { StudentsService } from './stu/students.service';
 import { AdmissionCyclesController, ApplicationsController, PublicAdmissionsController } from './adm/admissions.controller';
 import { AdmissionsService } from './adm/admissions.service';
+import { ApplicationDocumentsController, PublicApplicationDocumentsController } from './adm/documents.controller';
+import { AdmissionDocumentsService } from './adm/documents.service';
 import { LecturesController, RoomsController, TimetableController } from './tt/timetable.controller';
 import { TimetableService } from './tt/timetable.service';
 import { AttendanceController, StatusCodesController } from './att/attendance.controller';
@@ -149,6 +151,8 @@ export class AppModule {
         AdmissionCyclesController,
         ApplicationsController,
         PublicAdmissionsController,
+        ApplicationDocumentsController,
+        PublicApplicationDocumentsController,
         RoomsController,
         TimetableController,
         LecturesController,
@@ -259,6 +263,7 @@ export class AppModule {
         CurriculumService,
         StudentsService,
         AdmissionsService,
+        AdmissionDocumentsService,
         TimetableService,
         AttendanceService,
         ExamsService,

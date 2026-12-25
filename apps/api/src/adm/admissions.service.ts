@@ -20,8 +20,10 @@ export const CYCLES: TableDef = {
     groupId: 'group_id', institutionId: 'institution_id', programmeVersionId: 'programme_version_id', batchId: 'batch_id',
     code: 'code', name: 'name', opensOn: 'opens_on', closesOn: 'closes_on', acceptsPublic: 'accepts_public',
     noticeVersion: 'notice_version', rules: 'rules', status: 'status',
+    feeHeadId: 'fee_head_id', admissionFee: 'admission_fee', feeDueDays: 'fee_due_days',
   },
   jsonFields: ['rules'],
+  numberFields: ['admissionFee'],
 };
 /** Never selects the Aadhaar ciphertext, its hash or the tracking-token hash. */
 export const APPLICATIONS: TableDef = {
@@ -445,6 +447,7 @@ export class AdmissionsService {
         id: r.id, code: r.code, name: r.name, institutionName: r.institution_name, programme: r.programme,
         opensOn: r.opens_on, closesOn: r.closes_on, noticeVersion: r.notice_version,
         inputs: (r.rules as AdmissionRules).inputs, categories: r.categories,
+        documents: ((r.rules as AdmissionRules).documents ?? []).map((d) => ({ code: d.code, label: d.label, required: d.required ?? true, categories: d.categories ?? [] })),
       })),
     };
   }

@@ -25,6 +25,10 @@ export const cycleCreate = z
     acceptsPublic: z.boolean().default(false),
     noticeVersion: z.string().trim().min(1).max(40),
     rules: z.unknown(),
+    /** The admission fee, charged when the application becomes an enrolment; 0 charges nothing. */
+    feeHeadId: uuid.nullable().optional(),
+    admissionFee: z.number().min(0).max(10000000).default(0),
+    feeDueDays: z.number().int().min(0).max(180).default(15),
   })
   .refine((c) => c.closesOn >= c.opensOn, { path: ['closesOn'], message: 'must be on or after the opening date' });
 export const cycleUpdate = z.strictObject({
@@ -35,6 +39,9 @@ export const cycleUpdate = z.strictObject({
   acceptsPublic: z.boolean().optional(),
   noticeVersion: z.string().trim().min(1).max(40).optional(),
   rules: z.unknown().optional(),
+  feeHeadId: uuid.nullable().optional(),
+  admissionFee: z.number().min(0).max(10000000).optional(),
+  feeDueDays: z.number().int().min(0).max(180).optional(),
 });
 export const cycleStatus = z.strictObject({ status: z.enum(['open', 'closed']) });
 export const cycleListQuery = z.object({

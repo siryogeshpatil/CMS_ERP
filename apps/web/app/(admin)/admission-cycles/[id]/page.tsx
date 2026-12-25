@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ConfirmAction, errorText, useResource } from '@/components/academics';
 import { type AdmissionRules, ApplicationBadge, applicantFields, applicantBody, applicationStatusLabels, CycleBadge, RulesSummary } from '@/components/admissions';
+import { rupees } from '@/components/admission-documents';
 import { FormDialog } from '@/components/form-dialog';
 import { fullName } from '@/components/students';
 import { Alert, Button, Input, PageHeader, Select } from '@/components/ui';
@@ -31,6 +32,10 @@ interface Cycle {
   noticeVersion: string;
   rules: AdmissionRules;
   status: 'draft' | 'open' | 'closed';
+  institutionId: string;
+  feeHeadId: string | null;
+  admissionFee: number;
+  feeDueDays: number;
   seats: Seat[];
   counts: Record<string, number>;
 }
@@ -57,6 +62,7 @@ export default function AdmissionCyclePage() {
   const apps = useResource<Page<Application>>(`/applications${query({ cycleId: id, status, limit: 200 })}`);
   const [categories, setCategories] = useState<(Option & { code: string })[]>([]);
   const [batches, setBatches] = useState<Option[]>([]);
+  const [heads, setHeads] = useState<Option[]>([]);
   const [seats, setSeats] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<null | 'edit' | 'rules' | 'apply'>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -75,6 +81,13 @@ export default function AdmissionCyclePage() {
       .then((r) => setBatches(r.data.map((b) => ({ value: b.id, label: `${b.code} · ${b.name}` }))))
       .catch(() => setBatches([]));
   }, [pv]);
+  const inst = c.data?.institutionId;
+  useEffect(() => {
+    if (!inst) return;
+    get<Page<{ id: string; code: string; name: string; active: boolean }>>(`/fee-heads?institutionId=${inst}&limit=200`)
+      .then((r) => setHeads(r.data.filter((h) => h.active).map((h) => ({ value: h.id, label: `${h.code} · ${h.name}` }))))
+      .catch(() => setHeads([]));
+  }, [inst]);
   const loadedSeats = c.data?.seats;
   useEffect(() => {
     if (!loadedSeats) return;
@@ -132,7 +145,7 @@ export default function AdmissionCyclePage() {
       </p>
       <PageHeader
         title={cy.name}
-        description={`${cy.code} · ${cy.programmeLabel ?? ''} · applications ${cy.opensOn} to ${cy.closesOn}${cy.acceptsPublic ? ' · public form on' : ''}`}
+        description={`${cy.code} · ${cy.programmeLabel ?? ''} · applications ${cy.opensOn} to ${cy.closesOn}${cy.acceptsPublic ? ' · public form on' : ''} · ${cy.admissionFee > 0 ? `admission fee ${rupees(cy.admissionFee)}, due ${cy.feeDueDays} days after enrolment` : 'no admission fee'}`}
         actions={
           <div className="flex items-center gap-2">
             <CycleBadge status={cy.status} />
@@ -334,10 +347,13 @@ export default function AdmissionCyclePage() {
           { name: 'closesOn', label: 'Applications close', type: 'date', required: true },
           { name: 'noticeVersion', label: 'Privacy notice version', required: true },
           { name: 'acceptsPublic', label: 'Accept applications from the public form', type: 'checkbox' },
+          { name: 'admissionFee', label: 'Admission fee (₹)', type: 'number', hint: 'Invoiced when the applicant is enrolled. 0 charges nothing.' },
+          { name: 'feeHeadId', label: 'Fee head for the admission fee', type: 'select', options: heads, when: (v) => Number(v.admissionFee) > 0 },
+          { name: 'feeDueDays', label: 'Days to pay', type: 'number', when: (v) => Number(v.admissionFee) > 0 },
         ]}
         initial={{
           name: cy.name, batchId: cy.batchId ?? '', opensOn: cy.opensOn, closesOn: cy.closesOn, noticeVersion: cy.noticeVersion,
-          acceptsPublic: String(cy.acceptsPublic),
+          acceptsPublic: String(cy.acceptsPublic), admissionFee: String(cy.admissionFee), feeHeadId: cy.feeHeadId ?? '', feeDueDays: String(cy.feeDueDays),
         }}
         submit={(v) =>
           api('PATCH', `/admission-cycles/${id}`, {
@@ -345,6 +361,9 @@ export default function AdmissionCyclePage() {
             body: {
               name: v.name.trim(), batchId: v.batchId || null, opensOn: v.opensOn, closesOn: v.closesOn, noticeVersion: v.noticeVersion.trim(),
               acceptsPublic: v.acceptsPublic === 'true',
+              admissionFee: Number(v.admissionFee || 0),
+              feeHeadId: Number(v.admissionFee) > 0 ? v.feeHeadId || null : null,
+              feeDueDays: Number(v.feeDueDays || 15),
             },
           })
         }

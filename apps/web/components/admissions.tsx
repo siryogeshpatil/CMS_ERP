@@ -15,6 +15,7 @@ export interface AdmissionRules {
   inputs: RuleInput[];
   eligibility: { minimums: { input: string; min: number; relaxed?: Record<string, number> }[]; minAge?: number; maxAge?: number; ageOn?: string };
   merit: { components: { input: string; weight: number }[]; tieBreakers: ({ input: string } | 'date_of_birth_older_first')[] };
+  documents?: { code: string; label: string; required?: boolean; categories?: string[] }[];
 }
 
 export const applicationStatusLabels: Record<string, string> = {
@@ -49,7 +50,7 @@ export function CycleBadge({ status }: { status: string }) {
 export function RulesSummary({ rules }: { rules: AdmissionRules }) {
   const label = new Map(rules.inputs.map((i) => [i.key, i.label]));
   return (
-    <div className="grid gap-4 text-sm md:grid-cols-3">
+    <div className="grid gap-4 text-sm md:grid-cols-2 lg:grid-cols-4">
       <div>
         <h3 className="mb-1 font-medium">Applicants give</h3>
         <ul className="list-disc pl-5">
@@ -82,6 +83,22 @@ export function RulesSummary({ rules }: { rules: AdmissionRules }) {
         <p className="mt-1 text-muted">
           Ties: {rules.merit.tieBreakers.map((t) => (t === 'date_of_birth_older_first' ? 'older first' : `higher ${label.get(t.input)}`)).join(', then ')}
         </p>
+      </div>
+      <div>
+        <h3 className="mb-1 font-medium">Documents</h3>
+        {rules.documents?.length ? (
+          <ul className="list-disc pl-5">
+            {rules.documents.map((d) => (
+              <li key={d.code}>
+                {d.label}
+                {d.required === false ? ', optional' : ''}
+                {d.categories?.length ? ` (${d.categories.join(', ')} only)` : ''}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-muted">None asked for</p>
+        )}
       </div>
     </div>
   );

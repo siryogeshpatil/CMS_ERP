@@ -97,6 +97,9 @@ export function mapPgError(err: unknown): unknown {
     case '55000':
       // Raised by our own triggers (for example, editing a published version); the message is written for users.
       return conflict(e.message.charAt(0).toUpperCase() + e.message.slice(1));
+    case '22023':
+      // Raised by our own triggers for a value they refuse; the message is written for users.
+      return unprocessable(e.message.charAt(0).toUpperCase() + e.message.slice(1));
     case '42501':
       return forbidden('The database refused this change for your scope');
     default:
