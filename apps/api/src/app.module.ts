@@ -46,6 +46,8 @@ import { ImportsController } from './imp/import.controller';
 import { ImportService } from './imp/import.service';
 import { MyPrivacyController, PrivacyBreachesController, PrivacyRequestsController, PrivacySettingsController } from './prv/privacy.controller';
 import { PrivacyService } from './prv/privacy.service';
+import { RetentionController } from './prv/retention.controller';
+import { RetentionService } from './prv/retention.service';
 import { QuestionsController } from './qbk/questions.controller';
 import { QuestionsService } from './qbk/questions.service';
 import { FeedbackController, MyFeedbackController } from './fbk/feedback.controller';
@@ -272,6 +274,7 @@ export class AppModule {
         PrivacyRequestsController,
         PrivacyBreachesController,
         MyPrivacyController,
+        RetentionController,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: config },
@@ -330,6 +333,7 @@ export class AppModule {
         Gateway,
         ImportService,
         PrivacyService,
+        RetentionService,
       ],
     };
   }

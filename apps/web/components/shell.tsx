@@ -190,6 +190,7 @@ const sections: { title: string; items: NavItem[] }[] = [
       { href: '/privacy-requests', label: 'Privacy requests', permission: ['prv.request.handle', 'prv.record.view'] },
       { href: '/privacy-breaches', label: 'Data breaches', permission: ['prv.breach.manage', 'prv.record.view'] },
       { href: '/privacy-settings', label: 'Privacy contact', permission: ['prv.request.handle', 'prv.record.view'] },
+      { href: '/retention', label: 'Data retention', permission: ['prv.retention.manage', 'prv.record.view'] },
     ],
   },
   {
