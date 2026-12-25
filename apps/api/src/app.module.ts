@@ -30,6 +30,8 @@ import { StudentDocumentsService } from './stu/documents.service';
 import { LecturesController, RoomsController, TimetableController } from './tt/timetable.controller';
 import { TimetableService } from './tt/timetable.service';
 import { PlansController } from './tt/plans.controller';
+import { FeeClaimsController } from './fin/claims.controller';
+import { ClaimsService } from './fin/claims.service';
 import { PlansService } from './tt/plans.service';
 import { AttendanceController, StatusCodesController } from './att/attendance.controller';
 import { AttendanceService } from './att/attendance.service';
@@ -205,6 +207,7 @@ export class AppModule {
         FeePaymentsController,
         FeeLateFeesController,
         FeeConcessionsController,
+        FeeClaimsController,
         FeeRefundsController,
         FeesReportController,
         MyFeesController,
@@ -295,6 +298,7 @@ export class AppModule {
         StudentDocumentsService,
         TimetableService,
         PlansService,
+        ClaimsService,
         AttendanceService,
         ExamsService,
         PortalService,

@@ -112,6 +112,7 @@ const sections: { title: string; items: NavItem[] }[] = [
       { href: '/online-payments', label: 'Online payments', permission: 'fin.invoice.view' },
       { href: '/fee-approvals', label: 'Fee approvals', permission: ['fin.concession.approve', 'fin.refund.approve'] },
       { href: '/fee-report', label: 'Fee report', permission: 'fin.report.view' },
+      { href: '/fee-claims', label: 'Government reimbursements', permission: ['fin.claim.manage', 'fin.invoice.view', 'fin.report.view'] },
       { href: '/fee-structures', label: 'Fee structures', permission: ['fin.config.manage', 'fin.invoice.view'] },
       { href: '/fee-schemes', label: 'Scholarships and discounts', permission: ['fin.config.manage', 'fin.invoice.view'] },
       { href: '/fee-heads', label: 'Fee heads', permission: 'fin.config.manage' },

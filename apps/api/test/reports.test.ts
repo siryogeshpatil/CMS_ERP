@@ -63,7 +63,7 @@ afterAll(() => t?.close());
 describe('reports (RPT-01)', () => {
   it('lists only the reports the user may run, with their filters', async () => {
     const keys = async (c: Client) => ((await c.get('/reports')).body.data as { key: string }[]).map((r) => r.key);
-    expect(await keys(instA)).toEqual(['students', 'attendance', 'fee-collection', 'fee-dues', 'results', 'early-warning', 'library-overdue']);
+    expect(await keys(instA)).toEqual(['students', 'attendance', 'fee-collection', 'fee-dues', 'fee-reimbursements', 'results', 'early-warning', 'library-overdue']);
     expect(await keys(faculty)).not.toContain('fee-collection');
     expect(await keys(faculty)).not.toContain('students');
     const students = (await instA.get('/reports')).body.data.find((r: { key: string }) => r.key === 'students');
