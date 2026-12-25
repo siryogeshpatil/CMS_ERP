@@ -49,6 +49,7 @@ export default defineConfig({
     { name: 'privacy', testMatch: 'privacy.spec.ts', dependencies: ['imports'] },
     { name: 'online-payments', testMatch: 'online-payments.spec.ts', dependencies: ['privacy'] },
     { name: 'revaluation', testMatch: 'revaluation.spec.ts', dependencies: ['online-payments'] },
+    { name: 'reexams', testMatch: 'reexams.spec.ts', dependencies: ['revaluation'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
