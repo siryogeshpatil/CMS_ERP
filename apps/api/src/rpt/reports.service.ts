@@ -22,7 +22,7 @@ export const runQuery = z.object({
   period: z.coerce.number().int().min(1).max(40).optional(),
   batchId: uuid.optional(),
 });
-type RunQuery = z.infer<typeof runQuery>;
+export type RunQuery = z.infer<typeof runQuery>;
 
 const COLUMN: Record<Exclude<FilterKey, 'date'>, string> = {
   institutionId: '_inst',
@@ -44,6 +44,10 @@ export interface FileOut {
   content: Buffer;
   mediaType: string;
   filename: string;
+  /** For scheduled runs: what the file holds. */
+  title?: string;
+  summary?: string[];
+  rows?: number;
 }
 
 /**
@@ -120,7 +124,8 @@ export class ReportsService {
     });
   }
 
-  async run(access: AccessContext, key: string, q: RunQuery) {
+  /** The report, if the user may run it with these filters; throws 404 or 422 otherwise. */
+  check(access: AccessContext, key: string, q: RunQuery) {
     const def = REPORTS.find((r) => r.key === key);
     if (!def || !def.permissions.some((p) => access.has(p))) throw notFound('Report');
     const unsupported = (Object.keys(COLUMN) as (keyof typeof COLUMN)[]).filter((k) => q[k] !== undefined && !def.filters.includes(k));
@@ -129,6 +134,11 @@ export class ReportsService {
       throw new Problem(422, 'validation', 'Validation failed', `This report cannot be filtered by ${unsupported.join(', ')}`);
     }
     if (q.from && q.to && q.from > q.to) throw new Problem(422, 'validation', 'Validation failed', 'The start date is after the end date');
+    return def;
+  }
+
+  async run(access: AccessContext, key: string, q: RunQuery, opts: { scheduled?: string } = {}) {
+    const def = this.check(access, key, q);
 
     return this.db.tx(access, async (tx) => {
       const { sql, params } = this.build(access, def, q);
@@ -141,6 +151,7 @@ export class ReportsService {
           report: def.key,
           format: q.format,
           rows: data.length,
+          ...(opts.scheduled ? { scheduled: opts.scheduled } : {}),
           filters: Object.fromEntries(Object.entries(q).filter(([k]) => k !== 'format')),
         }),
       ]);
@@ -163,7 +174,7 @@ export class ReportsService {
         title: def.title,
         subtitle: [
           filters.length ? filters.map((f) => `${f.label}: ${f.value}`).join('; ') : 'No filters',
-          `${data.length} row${data.length === 1 ? '' : 's'}${truncated ? ` (only the first ${MAX_ROWS.toLocaleString('en-IN')}; narrow the filters)` : ''}. Generated ${stamp} IST by ${access.user.displayName}.`,
+          `${data.length} row${data.length === 1 ? '' : 's'}${truncated ? ` (only the first ${MAX_ROWS.toLocaleString('en-IN')}; narrow the filters)` : ''}. Generated ${stamp} IST ${opts.scheduled ? 'on a schedule for' : 'by'} ${access.user.displayName}.`,
         ],
         columns: def.columns,
         rows: data,
@@ -174,6 +185,9 @@ export class ReportsService {
         content,
         mediaType: MEDIA[q.format],
         filename: `${def.key}-${date}.${q.format}`,
+        title: def.title,
+        summary: table.subtitle,
+        rows: data.length,
       } satisfies FileOut;
     });
   }

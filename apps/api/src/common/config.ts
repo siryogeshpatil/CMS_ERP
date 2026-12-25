@@ -40,6 +40,8 @@ const schema = z.object({
   SMS_SENDER_ID: z.string().regex(/^[A-Za-z0-9]{3,11}$/).optional(),
   // How often queued email and SMS are sent; 0 turns the background sender off (tests).
   NOTIFY_DISPATCH_SECONDS: z.coerce.number().int().min(0).max(3600).default(30),
+  /** How often to look for scheduled reports that are due; 0 turns the scheduler off. */
+  REPORT_SCHEDULE_SECONDS: z.coerce.number().int().min(0).max(3600).default(60),
   // Online fee payments. 'off' hides them; 'razorpay' uses Razorpay payment links with the keys
   // below (server-side only, never sent to the browser); 'dev' is a pretend gateway page for a
   // local machine, refused in production.

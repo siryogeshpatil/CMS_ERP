@@ -14,6 +14,8 @@ export interface ChannelMessage {
   body: string;
   /** SMS only: the template registered on the operator's DLT platform. */
   dltTemplateId?: string;
+  /** Email only. */
+  attachments?: { filename: string; content: Buffer; contentType: string }[];
 }
 
 /**
@@ -45,7 +47,7 @@ export class Transport {
       throw new Error(this.failNext.error);
     }
     if (m.channel === 'email' && this.smtp) {
-      const info = await this.smtp.sendMail({ from: this.config.EMAIL_FROM, to: m.to, subject: m.subject, text: m.body });
+      const info = await this.smtp.sendMail({ from: this.config.EMAIL_FROM, to: m.to, subject: m.subject, text: m.body, attachments: m.attachments });
       return String(info.messageId ?? '');
     }
     if (m.channel === 'sms' && this.config.SMS_TRANSPORT === 'http') return this.postSms(m);
@@ -83,6 +85,7 @@ export class Transport {
       const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${m.channel}-${safeTo}.txt`);
       const head = m.channel === 'email' ? `To: ${m.to}\nSubject: ${m.subject}\n` : `SMS to: ${m.to}\nDLT template: ${m.dltTemplateId}\n`;
       await writeFile(file, `${head}\n${m.body}`, { mode: 0o600 });
+      for (const a of m.attachments ?? []) await writeFile(`${file}.${a.filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`, a.content, { mode: 0o600 });
     }
     this.log.log(`kept ${m.channel} for delivery reference ${ref}`);
     return ref;

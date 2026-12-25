@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
+import { SaveReportDialog, SavedReports, type SavedReport } from '@/components/saved-reports';
 import { Alert, Button, EmptyState, Field, Input, PageHeader, Select } from '@/components/ui';
 import { get, query } from '@/lib/api';
 
@@ -81,6 +82,8 @@ export default function ReportsPage() {
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [savedVersion, setSavedVersion] = useState(0);
 
   const def = reports.find((r) => r.key === key);
   const has = (f: FilterKey) => !!def?.filters.includes(f);
@@ -126,6 +129,13 @@ export default function ReportsPage() {
     }
   };
 
+  const open = (sr: SavedReport) => {
+    setKey(sr.reportKey);
+    setV({ ...EMPTY, ...Object.fromEntries(Object.entries(sr.filters).map(([k, x]) => [k, String(x)])) });
+    setResult(null);
+    setError('');
+  };
+
   const areas = [...new Set(reports.map((r) => r.area))];
   const pick = (label: string, field: keyof Values, list: Option[], onPick?: (id: string) => Partial<Values>) => (
     <Field label={label}>
@@ -158,6 +168,14 @@ export default function ReportsPage() {
         description="Pick a report, narrow it with the filters, check the preview, then download it as Excel, CSV or PDF. You only see rows from where you have access."
       />
       {catalogue.error ? <Alert>{errorText(catalogue.error)}</Alert> : null}
+      {reports.length ? (
+        <SavedReports
+          version={savedVersion}
+          titles={Object.fromEntries(reports.map((r) => [r.key, r.title]))}
+          hasDate={(k) => !!reports.find((r) => r.key === k)?.filters.includes('date')}
+          onOpen={open}
+        />
+      ) : null}
       {catalogue.data && !reports.length ? <EmptyState title="No reports for your role">Ask an administrator if you need one.</EmptyState> : null}
       <div className="grid gap-6 lg:grid-cols-[16rem_1fr]">
         <nav aria-label="Report list" className="space-y-4">
@@ -248,10 +266,25 @@ export default function ReportsPage() {
                     Download {f === 'xlsx' ? 'Excel' : f.toUpperCase()}
                   </a>
                 ))}
+                <Button variant="secondary" onClick={() => setSaving(true)}>
+                  Save or schedule
+                </Button>
                 <button type="button" className="text-sm text-brand underline" onClick={() => set(EMPTY)}>
                   Clear filters
                 </button>
               </div>
+              <SaveReportDialog
+                open={saving}
+                reportKey={def.key}
+                title={def.title}
+                hasDate={has('date')}
+                filters={params}
+                onClose={() => setSaving(false)}
+                onDone={() => {
+                  setSaving(false);
+                  setSavedVersion((n) => n + 1);
+                }}
+              />
               {error ? <Alert>{error}</Alert> : null}
               {result ? (
                 <section aria-label="Preview">
