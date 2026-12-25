@@ -51,6 +51,18 @@ export const actFields = z.strictObject({
   action: z.enum(['approve', 'reject', 'comment', 'withdraw']),
   comment: z.string().trim().max(2000).optional(),
 });
+export const delegationFields = z
+  .strictObject({
+    institutionId: uuid,
+    /** Whose steps are handed over; the signed-in user when left out. Setting it for someone else needs wfl.workflow.manage. */
+    delegatorId: uuid.optional(),
+    delegateId: uuid,
+    startsOn: z.iso.date(),
+    endsOn: z.iso.date(),
+    note: z.string().trim().max(500).default(''),
+  })
+  .refine((d) => d.endsOn >= d.startsOn, { path: ['endsOn'], message: 'must be on or after the start' });
+
 export const requestQuery = z.object({
   institutionId: uuid,
   status: z.enum(['in_progress', 'approved', 'rejected', 'withdrawn']).optional(),
@@ -65,6 +77,17 @@ const WORKFLOW = `
          (select count(*)::int from wfl.request_types t where t.workflow_id = w.id) as "requestTypes",
          (select count(*)::int from wfl.requests q join wfl.request_types t on t.id = q.request_type_id where t.workflow_id = w.id and q.status = 'in_progress') as "openRequests"
     from wfl.workflows w`;
+
+const DELEGATION = `
+  select d.id, d.version, d.institution_id as "institutionId", d.delegator_id as "delegatorId", fu.display_name as "delegatorName",
+         d.delegate_id as "delegateId", tu.display_name as "delegateName", d.starts_on::text as "startsOn", d.ends_on::text as "endsOn", d.note,
+         d.revoked_at as "revokedAt",
+         case when d.revoked_at is not null then 'ended'
+              when (now() at time zone i.timezone)::date > d.ends_on then 'over'
+              when (now() at time zone i.timezone)::date < d.starts_on then 'upcoming'
+              else 'active' end as status
+    from wfl.delegations d join iam.users fu on fu.id = d.delegator_id join iam.users tu on tu.id = d.delegate_id
+    join org.institutions i on i.id = d.institution_id`;
 
 const TYPE = `
   select t.id, t.version, t.institution_id as "institutionId", t.name, t.description, t.workflow_id as "workflowId", w.name as "workflowName",
@@ -291,7 +314,7 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
     const viewer = !!g[0] && access.hasInInstitution(V, g[0].group_id, r.institutionId);
     if (!isRequester && !canAct && !acted && !viewer) throw notFound('Request');
     const { rows: history } = await tx.query(
-      `select id, action, step_seq as "step", comment, created_at as "at", actor_name as "by" from wfl.request_history where request_id = $1 order by id`,
+      `select id, action, step_seq as "step", comment, created_at as "at", actor_name as "by", on_behalf_of_name as "onBehalfOf" from wfl.request_history where request_id = $1 order by id`,
       [id],
     );
     const assignees =
@@ -321,6 +344,71 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
     const { rows } = await tx.query(`${TYPE} where t.id = $1`, [id]);
     if (!rows[0]) throw notFound('Request type');
     return rows[0] as { institutionId: string; version: number } & Record<string, unknown>;
+  }
+
+  // ------------------------------------------------------------ delegation
+
+  /** Delegations the user gave or holds, and for managers every delegation in the institution. */
+  listDelegations(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      const { manage } = await this.staffIn(tx, access, institutionId);
+      const { rows } = await tx.query(
+        `${DELEGATION} where d.institution_id = $1 and ($3 or d.delegator_id = $2 or d.delegate_id = $2) order by d.revoked_at is not null, d.starts_on desc limit 500`,
+        [institutionId, access.user.id, manage],
+      );
+      return { data: rows };
+    });
+  }
+
+  /** Staff of the institution by name, to choose a stand-in from. */
+  staff(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      await this.staffIn(tx, access, institutionId);
+      return { data: (await tx.query('select id, name from wfl.staff_of($1)', [institutionId])).rows };
+    });
+  }
+
+  createDelegation(access: AccessContext, input: z.infer<typeof delegationFields>) {
+    return this.run(access, async (tx) => {
+      const { groupId, manage } = await this.staffIn(tx, access, input.institutionId);
+      const delegator = input.delegatorId ?? access.user.id;
+      if (delegator !== access.user.id && !manage) throw new Problem(403, 'forbidden', 'You do not have permission for this action', 'You can hand over only your own approvals');
+      if (delegator === input.delegateId) throw invalid('Choose someone else to stand in');
+      const staff = new Set((await tx.query('select id from wfl.staff_of($1)', [input.institutionId])).rows.map((r) => r.id as string));
+      if (!staff.has(delegator)) throw invalid('The person handing over is not on the staff of this institution');
+      if (!staff.has(input.delegateId)) throw invalid('Choose a stand-in from the staff of this institution');
+      const today = (await tx.query('select (now() at time zone timezone)::date::text as d from org.institutions where id = $1', [input.institutionId])).rows[0].d;
+      if (input.endsOn < today) throw invalid('The dates are already over');
+      const { rows } = await tx.query(
+        `insert into wfl.delegations (group_id, institution_id, delegator_id, delegate_id, starts_on, ends_on, note, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $8) returning id`,
+        [groupId, input.institutionId, delegator, input.delegateId, input.startsOn, input.endsOn, input.note, access.user.id],
+      );
+      return (await tx.query(`${DELEGATION} where d.id = $1`, [rows[0].id])).rows[0];
+    });
+  }
+
+  /** Ends a delegation now: by the person who delegated, the stand-in, or a manager. */
+  revokeDelegation(access: AccessContext, id: string) {
+    return this.run(access, async (tx) => {
+      const d = (await tx.query(`${DELEGATION} where d.id = $1`, [id])).rows[0];
+      if (!d) throw notFound('Delegation');
+      const { manage } = await this.staffIn(tx, access, d.institutionId);
+      if (!manage && d.delegatorId !== access.user.id && d.delegateId !== access.user.id) throw notFound('Delegation');
+      if (d.revokedAt) throw new Problem(409, 'conflict', 'Conflict', 'This delegation has already ended');
+      await tx.query('update wfl.delegations set revoked_at = now(), updated_by = $2 where id = $1', [id, access.user.id]);
+      return (await tx.query(`${DELEGATION} where d.id = $1`, [id])).rows[0];
+    });
+  }
+
+  /** The user must be on the institution's staff; managers (wfl.workflow.manage) see and set every delegation there. */
+  private async staffIn(tx: Tx, access: AccessContext, institutionId: string) {
+    const g = (await tx.query('select group_id from org.institutions where id = $1', [institutionId])).rows[0];
+    if (!g) throw notFound('Institution');
+    const mine = (await tx.query('select 1 from wfl.staff_of($1) where id = $2', [institutionId, access.user.id])).rowCount;
+    const manage = access.hasInInstitution(M, g.group_id, institutionId);
+    if (!mine && !manage) throw notFound('Institution');
+    return { groupId: g.group_id as string, manage };
   }
 
   private async institution(tx: Tx, access: AccessContext, institutionId: string, perms: string[]): Promise<Target & { groupId: string }> {

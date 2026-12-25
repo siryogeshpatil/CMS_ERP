@@ -21,6 +21,7 @@ const sections: { title: string; items: NavItem[] }[] = [
     items: [
       { href: '/', label: 'Dashboard' },
       { href: '/approvals', label: 'Approvals' },
+      { href: '/stand-ins', label: 'Stand-ins' },
       { href: '/requests', label: 'Requests' },
       {
         href: '/reports',

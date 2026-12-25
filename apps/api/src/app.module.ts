@@ -47,7 +47,7 @@ import {
 } from './ntf/delivery.controller';
 import { DeliveryService } from './ntf/delivery.service';
 import { Transport } from './ntf/transport';
-import { RequestsController, RequestTypesController, WorkflowsController } from './wfl/workflow.controller';
+import { DelegationsController, RequestsController, RequestTypesController, WorkflowsController } from './wfl/workflow.controller';
 import { WorkflowService } from './wfl/workflow.service';
 import { FeedbackService } from './fbk/feedback.service';
 import { GrievanceCategoriesController, GrievancesController, MyGrievancesController } from './grv/grievances.controller';
@@ -211,6 +211,7 @@ export class AppModule {
         WorkflowsController,
         RequestTypesController,
         RequestsController,
+        DelegationsController,
         AnnouncementsController,
         ImportsController,
         PrivacySettingsController,

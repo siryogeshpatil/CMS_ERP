@@ -268,3 +268,35 @@ test('the office adds a trustee step that applies only to large fee relief', asy
   await expect(item).toContainText('Vice principal: Vice Principal, whole institution, within 48 hours');
   await expect(item).toContainText('Trustee: Institution Administrator, whole institution, within 48 hours, only from ₹25,000.00');
 });
+
+test('the vice principal hands approvals to Faculty One while away, then ends it early', async ({ page }) => {
+  await signIn(page, vp.email, vp.password);
+  await nav(page).getByRole('link', { name: 'Stand-ins' }).click();
+  const form = page.getByRole('form', { name: 'New stand-in' });
+  const who = form.getByLabel('Stand-in');
+  await who.selectOption((await who.locator('option', { hasText: 'Faculty One' }).getAttribute('value'))!);
+  await form.getByLabel('Until').fill(leaveDay);
+  await form.getByLabel('Note').fill('At the university for evaluation');
+  await form.getByRole('button', { name: 'Hand over' }).click();
+  await expect(page.getByText(/Faculty One will decide your approval steps/)).toBeVisible();
+  const item = page.getByRole('listitem', { name: 'Faculty One for Meera Kulkarni' });
+  await expect(item).toContainText('In effect');
+
+  // Faculty One now sees what waits for the vice principal, such as the sibling discount.
+  await page.context().clearCookies();
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'Approvals', exact: true }).click();
+  await expect(page.getByRole('listitem', { name: /^Sibling discount · / })).toBeVisible();
+
+  await page.context().clearCookies();
+  await signIn(page, vp.email, vp.password);
+  await nav(page).getByRole('link', { name: 'Stand-ins' }).click();
+  await item.getByRole('button', { name: 'End now' }).click();
+  await expect(item).toContainText('Ended early');
+
+  await page.context().clearCookies();
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'Approvals', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Approvals' })).toBeVisible();
+  await expect(page.getByRole('listitem', { name: /^Sibling discount · / })).toHaveCount(0);
+});

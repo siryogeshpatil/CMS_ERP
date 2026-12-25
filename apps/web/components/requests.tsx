@@ -41,7 +41,7 @@ export interface RequestRow {
   amount?: number | null;
 }
 interface Detail extends RequestRow {
-  history: { id: string; action: string; step: number | null; comment: string | null; at: string; by: string | null }[];
+  history: { id: string; action: string; step: number | null; comment: string | null; at: string; by: string | null; onBehalfOf?: string | null }[];
   assignees: string[];
   canAct: boolean;
   canWithdraw: boolean;
@@ -171,7 +171,8 @@ export function RequestDetail({ id }: { id: string }) {
           {d.history.map((h) => (
             <li key={h.id}>
               <span className="text-xs text-muted">{when(h.at)}</span>{' '}
-              {h.by ? <strong>{h.by}</strong> : null} {ACTION[h.action] ?? h.action}
+              {h.by ? <strong>{h.by}</strong> : null}
+              {h.onBehalfOf ? ` (standing in for ${h.onBehalfOf})` : ''} {ACTION[h.action] ?? h.action}
               {h.step ? ` (step ${h.step})` : ''}
               {h.comment ? <span className="mt-0.5 block whitespace-pre-wrap rounded bg-surface px-2 py-1">{h.comment}</span> : null}
             </li>
