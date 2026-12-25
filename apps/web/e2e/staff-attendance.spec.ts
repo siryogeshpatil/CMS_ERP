@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. Faculty One and the staff member imported earlier are on the staff of the college.
+// Runs after the retention story. Faculty One and the staff member imported earlier are on the staff of the college.
 // The office marks today, corrects Faculty One's mark with a reason, and Faculty One sees it.
 test.describe.configure({ mode: 'serial' });
 
