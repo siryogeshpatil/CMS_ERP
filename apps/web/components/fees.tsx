@@ -11,11 +11,12 @@ export const MODE: Record<string, string> = {
   cash: 'Cash', cheque: 'Cheque', demand_draft: 'Demand draft', upi: 'UPI', bank_transfer: 'Bank transfer', card: 'Card', online: 'Online',
 };
 
-export function InvoiceBadge({ status, balance, dueDate }: { status: string; balance: number; dueDate: string }) {
+/** `overdue` comes from the server when known, which counts instalments; otherwise the invoice's due date decides. */
+export function InvoiceBadge({ status, balance, dueDate, overdue }: { status: string; balance: number; dueDate: string; overdue?: boolean }) {
   if (status === 'cancelled') return <Badge>Cancelled</Badge>;
   if (balance < 0) return <Badge tone="warn">Credit {rupees(-balance)}</Badge>;
   if (balance === 0) return <Badge tone="good">Paid</Badge>;
-  if (dueDate < new Date().toISOString().slice(0, 10)) return <Badge tone="bad">Overdue</Badge>;
+  if (overdue ?? dueDate < new Date().toISOString().slice(0, 10)) return <Badge tone="bad">Overdue</Badge>;
   return <Badge tone="warn">Due</Badge>;
 }
 

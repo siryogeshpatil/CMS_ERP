@@ -10,6 +10,7 @@ import { type Page, query } from '@/lib/api';
 
 interface InvoiceRow {
   id: string;
+  overdue: boolean;
   number: string;
   enrolmentNo: string;
   studentName: string;
@@ -120,7 +121,7 @@ function Invoices() {
                   <td className="px-3 py-2 text-right">{rupees(r.paid - r.refunded)}</td>
                   <td className="px-3 py-2 text-right font-medium">{rupees(r.balance)}</td>
                   <td className="px-3 py-2">
-                    <InvoiceBadge status={r.status} balance={r.balance} dueDate={r.dueDate} />
+                    <InvoiceBadge status={r.status} balance={r.balance} dueDate={r.dueDate} overdue={r.overdue} />
                   </td>
                 </tr>
               ))}

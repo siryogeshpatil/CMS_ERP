@@ -103,6 +103,11 @@ export class FeeStructuresController {
     return withEtag(res, await this.s.setLines(a, parseId(id), parseIfMatch(m), parse(S.linesPost, b).lines));
   }
 
+  @Put(':id/instalments') @RequirePermission(CONFIG)
+  async instalments(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.setInstalments(a, parseId(id), parseIfMatch(m), parse(S.instalmentsPut, b).instalments));
+  }
+
   @Post(':id/publish') @HttpCode(200) @RequirePermission(CONFIG)
   async publish(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Res({ passthrough: true }) res: Response) {
     return withEtag(res, await this.s.setStructureStatus(a, parseId(id), parseIfMatch(m), 'published'));
@@ -138,6 +143,12 @@ export class FeeInvoicesController {
     return withEtag(res, await this.s.updateInvoice(a, parseId(id), parseIfMatch(m), parse(S.invoiceUpdate, b).dueDate));
   }
 
+  @Put(':id/instalments/:seq') @RequirePermission('fin.invoice.manage')
+  async moveInstalment(@Access() a: AccessContext, @Param('id') id: string, @Param('seq') seq: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    const n = parse(z.object({ seq: z.coerce.number().int().min(1).max(24) }), { seq }).seq;
+    return withEtag(res, await this.s.moveInstalment(a, parseId(id), n, parse(S.instalmentDatePut, b).dueDate));
+  }
+
   @Post(':id/cancel') @HttpCode(200) @RequirePermission('fin.invoice.manage')
   async cancel(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
     return withEtag(res, await this.s.cancelInvoice(a, parseId(id), parseIfMatch(m), parse(S.reasonPost, b).reason));
@@ -161,6 +172,16 @@ export class FeeInvoicesController {
   @Post(':id/refunds') @RequirePermission('fin.refund.request')
   async refund(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
     return withEtag(res, await this.s.requestRefund(a, parseId(id), parse(S.refundPost, b)));
+  }
+}
+
+@Controller('fee-late-fees')
+export class FeeLateFeesController {
+  constructor(private readonly s: FeesService) {}
+
+  @Post(':id/waive') @HttpCode(200) @RequirePermission('fin.concession.approve')
+  async waive(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.waiveLateFee(a, parseId(id), parse(S.reasonPost, b).reason));
   }
 }
 
@@ -219,7 +240,7 @@ export class FeesReportController {
   }
 }
 
-/** A student's own invoices and receipts. Paying online is not offered yet; fees are paid at the accounts office. */
+/** A student's own invoices, with their instalments and late fees, and receipts. */
 @Controller('me/enrolments/:id/fees')
 export class MyFeesController {
   constructor(private readonly s: FeesService) {}
