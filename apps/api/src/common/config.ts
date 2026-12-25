@@ -40,6 +40,16 @@ const schema = z.object({
   SMS_SENDER_ID: z.string().regex(/^[A-Za-z0-9]{3,11}$/).optional(),
   // How often queued email and SMS are sent; 0 turns the background sender off (tests).
   NOTIFY_DISPATCH_SECONDS: z.coerce.number().int().min(0).max(3600).default(30),
+  // Online fee payments. 'off' hides them; 'razorpay' uses Razorpay payment links with the keys
+  // below (server-side only, never sent to the browser); 'dev' is a pretend gateway page for a
+  // local machine, refused in production.
+  PAYMENT_GATEWAY: z.enum(['off', 'dev', 'razorpay']).default('off'),
+  RAZORPAY_KEY_ID: z.string().min(5).optional(),
+  RAZORPAY_KEY_SECRET: z.string().min(5).optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().min(5).optional(),
+  RAZORPAY_API_URL: z.string().url().default('https://api.razorpay.com'),
+  // How long a payment link stays open, in minutes (Razorpay needs at least 15).
+  PAYMENT_LINK_MINUTES: z.coerce.number().int().min(15).max(10080).default(60),
   ENABLE_API_DOCS: z
     .enum(['true', 'false'])
     .default('false')
@@ -62,6 +72,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   if (parsed.data.SMS_TRANSPORT === 'http' && (!parsed.data.SMS_HTTP_URL || !parsed.data.SMS_SENDER_ID)) {
     throw new Error('Invalid configuration: SMS_TRANSPORT=http needs SMS_HTTP_URL and SMS_SENDER_ID');
+  }
+  if (parsed.data.PAYMENT_GATEWAY === 'razorpay' && (!parsed.data.RAZORPAY_KEY_ID || !parsed.data.RAZORPAY_KEY_SECRET || !parsed.data.RAZORPAY_WEBHOOK_SECRET)) {
+    throw new Error('Invalid configuration: PAYMENT_GATEWAY=razorpay needs RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET');
+  }
+  if (parsed.data.PAYMENT_GATEWAY === 'dev' && env.NODE_ENV === 'production') {
+    throw new Error('Invalid configuration: PAYMENT_GATEWAY=dev is for development and cannot be used with NODE_ENV=production');
   }
   if (env.NODE_ENV === 'production' && !env.FILE_STORAGE_DIR) {
     throw new Error('Invalid configuration: FILE_STORAGE_DIR must be set in production');

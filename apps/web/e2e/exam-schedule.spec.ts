@@ -25,8 +25,7 @@ test('the office schedules a paper, makes hall tickets, seats the class and puts
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Exam sessions' }).click();
   await expect(page.getByRole('heading', { name: 'Exam sessions' })).toBeVisible();
-  const inst = page.getByLabel('Institution');
-  if (await inst.count()) await inst.selectOption({ label: COLLEGE });
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
   await page.getByRole('button', { name: 'New exam session' }).click();
   let d = page.getByRole('dialog');
   await d.getByRole('textbox', { name: 'Name *', exact: true }).fill(SESSION);

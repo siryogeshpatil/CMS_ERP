@@ -1,10 +1,12 @@
 'use client';
 
 import Link from 'next/link';
+import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { InvoiceBadge, KIND, MODE, rupees } from '@/components/fees';
 import { useEnrolment } from '@/components/portal';
-import { Alert } from '@/components/ui';
+import { Alert, Button, Input } from '@/components/ui';
+import { post } from '@/lib/api';
 
 interface MyInvoice {
   id: string;
@@ -28,6 +30,10 @@ interface MyInvoice {
 export default function PortalFees() {
   const e = useEnrolment()!;
   const r = useResource<{ data: MyInvoice[] }>(`/me/enrolments/${e.enrolmentId}/fees`);
+  const online = useResource<{ enabled: boolean; data: { id: string; invoiceId: string; status: string; amount: number; payUrl: string | null }[] }>(
+    `/me/enrolments/${e.enrolmentId}/online-payments`,
+  );
+  const canPay = !!online.data?.enabled;
   if (r.error) return <Alert>{errorText(r.error)}</Alert>;
   if (!r.data) return <p className="text-sm text-muted">Loading…</p>;
   const due = r.data.data.reduce((t, i) => t + Math.max(i.balance, 0), 0);
@@ -40,7 +46,8 @@ export default function PortalFees() {
         <p className="text-sm">
           {due > 0 ? (
             <>
-              You have <span className="font-semibold">{rupees(due)}</span> to pay. Pay at the college accounts office; your receipt appears here.
+              You have <span className="font-semibold">{rupees(due)}</span> to pay.{' '}
+              {canPay ? 'Pay online below, or at the college accounts office.' : 'Pay at the college accounts office.'} Your receipt appears here.
             </>
           ) : (
             'Nothing is due.'
@@ -99,8 +106,41 @@ export default function PortalFees() {
               </tr>
             </tbody>
           </table>
+          {canPay && i.status !== 'cancelled' && i.balance > 0 ? <PayOnline enrolmentId={e.enrolmentId} invoice={i} /> : null}
         </section>
       ))}
     </div>
+  );
+}
+
+/** Pays on the payment gateway's own page; the card or UPI details never reach the college's system. */
+function PayOnline({ enrolmentId, invoice }: { enrolmentId: string; invoice: MyInvoice }) {
+  const [amount, setAmount] = useState(String(invoice.balance));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const go = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await post<{ payUrl: string }>(`/me/enrolments/${enrolmentId}/invoices/${invoice.id}/pay`, { amount: Number(amount) });
+      window.location.assign(r.payUrl);
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={go} aria-label={`Pay ${invoice.number} online`} className="mt-3 flex flex-wrap items-end gap-2 border-t border-line pt-3">
+      {error ? <Alert>{error}</Alert> : null}
+      <label className="text-sm">
+        <span className="mb-1 block font-medium">Amount to pay (₹)</span>
+        <Input type="number" min={1} step="0.01" max={invoice.balance} required value={amount} onChange={(e) => setAmount(e.target.value)} className="w-36" />
+      </label>
+      <Button type="submit" busy={busy}>
+        Pay online
+      </Button>
+      <p className="w-full text-xs text-muted">You pay on the payment gateway&apos;s secure page and come back here for your receipt.</p>
+    </form>
   );
 }
