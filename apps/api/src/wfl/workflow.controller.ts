@@ -5,7 +5,7 @@ import type { AccessContext } from '../auth/access';
 import { Access, RequirePermission } from '../auth/decorators';
 import { withEtag } from '../common/http';
 import { parse, parseId, parseIfMatch, uuid } from '../common/validation';
-import { actFields, requestFields, requestQuery, typeFields, typeUpdate, WorkflowService, workflowFields, workflowUpdate } from './workflow.service';
+import { actFields, delegationFields, requestFields, requestQuery, typeFields, typeUpdate, WorkflowService, workflowFields, workflowUpdate } from './workflow.service';
 
 const M = 'wfl.workflow.manage';
 const inst = z.object({ institutionId: uuid });
@@ -98,5 +98,31 @@ export class RequestsController {
     const input = parse(actFields, b);
     const version = input.action === 'comment' ? undefined : parseIfMatch(m);
     return withEtag(res, await this.s.act(a, parseId(id), version, input));
+  }
+}
+
+/** Handing approval steps to a stand-in for a while. */
+@Controller('delegations')
+export class DelegationsController {
+  constructor(private readonly s: WorkflowService) {}
+
+  @Get()
+  list(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.listDelegations(a, parse(inst, q).institutionId);
+  }
+
+  @Get('staff')
+  staff(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.staff(a, parse(inst, q).institutionId);
+  }
+
+  @Post()
+  create(@Access() a: AccessContext, @Body() b: unknown) {
+    return this.s.createDelegation(a, parse(delegationFields, b));
+  }
+
+  @Post(':id/end') @HttpCode(200)
+  end(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.revokeDelegation(a, parseId(id));
   }
 }
