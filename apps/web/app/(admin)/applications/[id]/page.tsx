@@ -4,11 +4,12 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ConfirmAction, errorText, useResource } from '@/components/academics';
+import { type AdmissionDocument, DocumentList } from '@/components/admission-documents';
 import { type AdmissionRules, ApplicationBadge, applicationStatusLabels } from '@/components/admissions';
 import { FormDialog, orNull } from '@/components/form-dialog';
 import { fullName, genderOptions } from '@/components/students';
 import { Alert, Button, PageHeader } from '@/components/ui';
-import { api, get, type Page } from '@/lib/api';
+import { api, get, type Page, upload } from '@/lib/api';
 import { useSession } from '@/lib/session';
 
 interface Application {
@@ -56,12 +57,15 @@ const actions: Record<string, { action: string; label: string; danger?: boolean;
     { action: 'decline', label: 'Record decline', danger: true, message: 'Frees the seat for the next applicant on the waitlist when seats are allotted again.' },
   ],
 };
+/** While these, documents can still be added or replaced. */
+const uploadable = new Set(['submitted', 'verified', 'eligible', 'waitlisted', 'offered']);
 const withdrawable = new Set(['submitted', 'verified', 'eligible', 'waitlisted', 'offered', 'accepted']);
 
 export default function ApplicationPage() {
   const { id } = useParams<{ id: string }>();
   const { can } = useSession();
   const a = useResource<Application>(`/applications/${id}`);
+  const docs = useResource<{ data: AdmissionDocument[]; versions: Record<string, number> }>(`/applications/${id}/documents`);
   const [categories, setCategories] = useState<Option[]>([]);
   const [batches, setBatches] = useState<Option[]>([]);
   const [divisions, setDivisions] = useState<Option[]>([]);
@@ -191,6 +195,30 @@ export default function ApplicationPage() {
             </div>
           ))}
         </dl>
+      </section>
+
+      <section aria-label="Documents" className="mb-6 rounded-lg border border-line bg-white p-4">
+        <h2 className="mb-2 font-semibold text-navy">Documents</h2>
+        {docs.data ? (
+          <DocumentList
+            docs={docs.data.data}
+            canUpload={manage && uploadable.has(ap.status)}
+            upload={(code, file) => upload(`/applications/${id}/documents?code=${encodeURIComponent(code)}`, file).then(docs.reload)}
+            href={(fid) => `/api/v1/applications/${id}/documents/${fid}/file`}
+            review={
+              manage
+                ? {
+                    accept: (fid) => api('POST', `/applications/${id}/documents/${fid}/accept`, { ifMatch: docs.data!.versions[fid] }).then(docs.reload),
+                    reject: (fid, note) => api('POST', `/applications/${id}/documents/${fid}/reject`, { ifMatch: docs.data!.versions[fid], body: { note } }).then(docs.reload),
+                  }
+                : undefined
+            }
+          />
+        ) : docs.error ? (
+          <Alert>{errorText(docs.error)}</Alert>
+        ) : (
+          <p className="text-sm text-muted">Loading…</p>
+        )}
       </section>
 
       <section aria-label="History" className="mb-6">

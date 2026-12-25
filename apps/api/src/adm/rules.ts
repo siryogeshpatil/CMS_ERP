@@ -46,6 +46,19 @@ export const admissionRulesV1 = z
         .max(5)
         .default(['date_of_birth_older_first']),
     }),
+    /** Documents the applicant uploads; the office accepts each before verifying the application. */
+    documents: z
+      .array(
+        z.strictObject({
+          code: inputKey,
+          label: z.string().trim().min(2).max(100),
+          required: z.boolean().default(true),
+          /** Asked only of applicants in these category codes (a caste certificate, say); empty asks everyone. */
+          categories: z.array(categoryCode).max(20).default([]),
+        }),
+      )
+      .max(20)
+      .default([]),
   })
   .superRefine((r, ctx) => {
     const keys = new Map(r.inputs.map((i) => [i.key, i]));
@@ -67,6 +80,9 @@ export const admissionRulesV1 = z
     r.merit.tieBreakers.forEach((t, i) => typeof t === 'object' && known(['merit', 'tieBreakers', i, 'input'], t.input));
     const total = r.merit.components.reduce((s, c) => s + c.weight, 0);
     if (Math.abs(total - 100) > 1e-9) ctx.addIssue({ code: 'custom', path: ['merit', 'components'], message: `weights must add up to 100 (now ${total})` });
+    if (new Set(r.documents.map((d) => d.code)).size !== r.documents.length) {
+      ctx.addIssue({ code: 'custom', path: ['documents'], message: 'each document code may appear once' });
+    }
     if (r.eligibility.minAge !== undefined && r.eligibility.maxAge !== undefined && r.eligibility.minAge > r.eligibility.maxAge) {
       ctx.addIssue({ code: 'custom', path: ['eligibility', 'maxAge'], message: 'must not be below the minimum age' });
     }
@@ -80,6 +96,7 @@ export const ADMISSION_RULES_TEMPLATE: AdmissionRules = {
   inputs: [{ key: 'qualifying_percentage', label: 'Qualifying examination percentage', max: 100, required: true }],
   eligibility: { minimums: [{ input: 'qualifying_percentage', min: 45, relaxed: {} }] },
   merit: { components: [{ input: 'qualifying_percentage', weight: 100 }], tieBreakers: ['date_of_birth_older_first'] },
+  documents: [],
 };
 
 /** Checks an applicant's input values against the rules; returns field errors. */

@@ -8,12 +8,14 @@ export interface TableDef {
   /** Output and writable fields. `id`, `version`, timestamps are always returned. */
   fields: Record<string, string>;
   jsonFields?: string[];
+  /** Money and other numeric columns, returned as numbers rather than strings. */
+  numberFields?: string[];
 }
 
 const systemColumns = `id, version, created_at as "createdAt", updated_at as "updatedAt"`;
 
 export function selectList(def: TableDef): string {
-  const cols = Object.entries(def.fields).map(([api, col]) => `${col} as "${api}"`);
+  const cols = Object.entries(def.fields).map(([api, col]) => `${col}${def.numberFields?.includes(api) ? '::float8' : ''} as "${api}"`);
   return `${systemColumns}, ${cols.join(', ')}`;
 }
 

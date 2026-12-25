@@ -1,0 +1,186 @@
+import supertest from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
+
+let t: TestApp;
+let w: World;
+let groupAdmin: Client;
+let instA: Client;
+let instB: Client;
+const ids: Record<string, string> = {};
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+
+const rules = {
+  version: 1,
+  inputs: [{ key: 'hsc', label: 'HSC percentage', max: 100 }],
+  eligibility: { minimums: [] },
+  merit: { components: [{ input: 'hsc', weight: 100 }], tieBreakers: ['date_of_birth_older_first'] },
+  documents: [
+    { code: 'marksheet', label: 'HSC marksheet' },
+    { code: 'caste', label: 'Caste certificate', categories: ['SC'] },
+    { code: 'photo', label: 'Photograph', required: false },
+  ],
+};
+const pub = () => supertest(t.app.getHttpServer());
+const upload = (no: string, token: string, code: string, body: Buffer, name: string) =>
+  pub().post(`/api/v1/public/application-documents?no=${no}&token=${token}&code=${code}`).set('Content-Type', 'application/octet-stream').set('X-File-Name', name).send(body);
+const officeUpload = (c: Client, app: string, code: string, body: Buffer, name: string) =>
+  c.agent.post(`/api/v1/applications/${app}/documents?code=${code}`).set('X-CSRF-Token', c.csrf).set('Content-Type', 'application/octet-stream').set('X-File-Name', name).send(body);
+const status = (no: string, token: string) => pub().get(`/api/v1/public/application-documents?no=${no}&token=${token}`);
+type Doc = { code: string; label: string; required: boolean; file: { id: string; status: string; note: string | null; uploadedVia: string } | null };
+
+beforeAll(async () => {
+  t = await startApp();
+  w = await seedWorld();
+  groupAdmin = await Client.signIn(t, w.users.groupAdmin);
+  instA = await Client.signIn(t, w.users.instAdminA);
+  instB = await Client.signIn(t, w.users.instAdminB);
+  const authorityId = await owner(async (c) =>
+    (await c.query(`insert into org.awarding_authorities (authority_type, code, name) values ('university', $1, 'University A') returning id`, [`UD${w.suffix}`])).rows[0].id,
+  );
+  const reg = await groupAdmin.post('/regulations', { groupId: w.groups.g1, authorityId, code: 'R1', name: 'Regulation one' });
+  const rv = await groupAdmin.post('/regulation-versions', { regulationId: reg.body.id, effectiveFrom: '2026-06-01' });
+  await groupAdmin.postIf(`/regulation-versions/${rv.body.id}/publish`, rv.body.version);
+  const cat = await groupAdmin.post('/programme-categories', { groupId: w.groups.g1, code: 'UG', name: 'Undergraduate' });
+  const p = await instA.post('/programmes', { institutionId: w.institutions.a, departmentId: w.departments.a, categoryId: cat.body.id, code: 'BCOM', name: 'BCom' });
+  const pv = await instA.post('/programme-versions', {
+    programmeId: p.body.id, versionLabel: '2026', regulationVersionId: rv.body.id, structureType: 'semester',
+    periodCount: 2, durationValue: 1, durationUnit: 'years', appliesFromBatch: 2026, periodLabel: 'Semester',
+  });
+  await instA.postIf(`/programme-versions/${pv.body.id}/publish`, pv.body.version);
+  ids.pv = pv.body.id;
+  ids.batch = (await instA.post('/batches', { programmeVersionId: ids.pv, code: 'BCOM-26', name: 'BCom 2026', admissionYear: 2026 })).body.id;
+  ids.open = (await groupAdmin.post('/reservation-categories', { groupId: w.groups.g1, code: 'OPEN', name: 'Open' })).body.id;
+  ids.sc = (await groupAdmin.post('/reservation-categories', { groupId: w.groups.g1, code: 'SC', name: 'Scheduled Caste' })).body.id;
+  ids.head = (await instA.post('/fee-heads', { institutionId: w.institutions.a, code: 'ADMFEE', name: 'Admission fee', refundable: false })).body.id;
+  ids.headB = (await instB.post('/fee-heads', { institutionId: w.institutions.b, code: 'ADMFEE', name: 'Admission fee', refundable: false })).body.id;
+});
+afterAll(() => t.close());
+
+describe('cycle settings', () => {
+  it('takes a list of documents and an admission fee charged to a fee head of the same college', async () => {
+    const base = {
+      programmeVersionId: ids.pv, batchId: ids.batch, code: 'BCOM-26', name: 'BCom admissions 2026',
+      opensOn: day(-1), closesOn: day(30), acceptsPublic: true, noticeVersion: 'ADM-N1', rules,
+    };
+    const dup = await instA.post('/admission-cycles', { ...base, rules: { ...rules, documents: [rules.documents[0], rules.documents[0]] } });
+    expect(dup.status).toBe(422);
+    const badCat = await instA.post('/admission-cycles', { ...base, rules: { ...rules, documents: [{ code: 'x1', label: 'X', categories: ['nope'] }] } });
+    expect(badCat.status).toBe(422);
+    expect((await instA.post('/admission-cycles', { ...base, admissionFee: 2500 })).status).toBe(422); // a fee needs a head
+    const other = await instA.post('/admission-cycles', { ...base, admissionFee: 2500, feeHeadId: ids.headB });
+    expect(other.status).toBe(422);
+    const c = await instA.post('/admission-cycles', { ...base, admissionFee: 2500, feeHeadId: ids.head, feeDueDays: 10 });
+    expect(c.status).toBe(201);
+    expect(c.body).toMatchObject({ admissionFee: 2500, feeHeadId: ids.head, feeDueDays: 10 });
+    ids.cycle = c.body.id;
+    await instA.put(`/admission-cycles/${ids.cycle}/seats`, { seats: [{ categoryId: null, seats: 5 }] });
+    expect((await instA.postIf(`/admission-cycles/${ids.cycle}/status`, c.body.version, { status: 'open' })).status).toBe(200);
+
+    const listed = (await pub().get('/api/v1/public/admission-cycles')).body.data.find((x: { id: string }) => x.id === ids.cycle);
+    expect(listed.documents.map((d: { code: string }) => d.code)).toEqual(['marksheet', 'caste', 'photo']);
+  });
+});
+
+describe('applicant uploads', () => {
+  it('asks each applicant only for the documents of their category and takes PDF, PNG or JPEG files', async () => {
+    const apply = async (firstName: string, categoryId: string) => {
+      const r = await pub().post(`/api/v1/public/admission-cycles/${ids.cycle}/applications`)
+        .send({ firstName, gender: 'female', dateOfBirth: '2006-05-01', consentGivenBy: 'self', categoryId, inputs: { hsc: 80 } });
+      expect(r.status).toBe(201);
+      return r.body as { applicationNo: string; trackingToken: string };
+    };
+    const sc = await apply('Sana', ids.sc);
+    const open = await apply('Om', ids.open);
+    ids.scNo = sc.applicationNo; ids.scToken = sc.trackingToken; ids.openNo = open.applicationNo; ids.openToken = open.trackingToken;
+
+    const s = (await status(sc.applicationNo, sc.trackingToken)).body;
+    expect(s).toMatchObject({ canUpload: true, fee: null, admissionFee: 2500 });
+    expect(s.documents.map((d: Doc) => [d.code, d.required, d.file])).toEqual([['caste', true, null], ['marksheet', true, null], ['photo', false, null]]);
+    expect((await status(open.applicationNo, open.trackingToken)).body.documents.map((d: Doc) => d.code)).toEqual(['marksheet', 'photo']);
+    expect((await status(sc.applicationNo, 'wrong-token-value')).status).toBe(404);
+
+    expect((await upload(open.applicationNo, open.trackingToken, 'caste', PDF, 'caste.pdf')).status).toBe(422); // not asked of OPEN
+    expect((await upload(sc.applicationNo, sc.trackingToken, 'marksheet', Buffer.from('hello'), 'm.txt')).status).toBe(422);
+    expect((await upload(sc.applicationNo, 'wrong-token-value', 'marksheet', PDF, 'm.pdf')).status).toBe(404);
+    const up = await upload(sc.applicationNo, sc.trackingToken, 'marksheet', PDF, 'HSC marksheet.pdf');
+    expect(up.status).toBe(200);
+    const m = up.body.documents.find((d: Doc) => d.code === 'marksheet');
+    expect(m.file).toMatchObject({ status: 'uploaded', uploadedVia: 'applicant', name: 'HSC marksheet.pdf' });
+    const back = await pub().get(`/api/v1/public/application-documents/${m.file.id}/file?no=${sc.applicationNo}&token=${sc.trackingToken}`).buffer(true);
+    expect(back.status).toBe(200);
+    expect(Buffer.from(back.body).equals(PDF)).toBe(true);
+    expect((await pub().get(`/api/v1/public/application-documents/${m.file.id}/file?no=${open.applicationNo}&token=${open.trackingToken}`)).status).toBe(404);
+  });
+});
+
+describe('office review', () => {
+  it('turns a document down with a reason, takes the replacement and verifies only once required documents are accepted', async () => {
+    const app = (await instA.get(`/applications?cycleId=${ids.cycle}&q=Sana`)).body.data[0];
+    ids.app = app.id;
+    expect((await instB.get(`/applications/${app.id}/documents`)).status).toBe(404);
+    expect((await officeUpload(instB, app.id, 'caste', PDF, 'c.pdf')).status).toBe(404);
+
+    let docs = await instA.get(`/applications/${app.id}/documents`);
+    const mark = (docs.body.data as Doc[]).find((d) => d.code === 'marksheet')!.file!;
+    expect((await instA.postIf(`/applications/${app.id}/documents/${mark.id}/reject`, docs.body.versions[mark.id], {})).status).toBe(422);
+    const rej = await instA.postIf(`/applications/${app.id}/documents/${mark.id}/reject`, docs.body.versions[mark.id], { note: 'The scan is unreadable' });
+    expect(rej.status).toBe(200);
+    expect((await status(ids.scNo, ids.scToken)).body.documents.find((d: Doc) => d.code === 'marksheet').file).toMatchObject({ status: 'rejected', note: 'The scan is unreadable' });
+
+    const verify = await instA.postIf(`/applications/${app.id}/actions`, app.version, { action: 'verify' });
+    expect(verify.status).toBe(409);
+    expect(verify.body.detail).toMatch(/Caste certificate.*HSC marksheet|HSC marksheet.*Caste certificate/);
+
+    expect((await upload(ids.scNo, ids.scToken, 'marksheet', PNG, 'marksheet.png')).status).toBe(200);
+    expect((await officeUpload(instA, app.id, 'caste', PDF, 'caste certificate.pdf')).status).toBe(200);
+    docs = await instA.get(`/applications/${app.id}/documents`);
+    const files = Object.fromEntries((docs.body.data as Doc[]).map((d) => [d.code, d.file!]));
+    expect(files.marksheet).toMatchObject({ status: 'uploaded', uploadedVia: 'applicant' });
+    expect(files.caste).toMatchObject({ status: 'uploaded', uploadedVia: 'office' });
+    for (const code of ['marksheet', 'caste']) {
+      const r = await instA.postIf(`/applications/${app.id}/documents/${files[code].id}/accept`, docs.body.versions[files[code].id]);
+      expect(r.status, code).toBe(200);
+    }
+    expect((await instA.postIf(`/applications/${app.id}/documents/${files.caste.id}/accept`, docs.body.versions[files.caste.id] + 1)).status).toBe(409);
+    expect((await upload(ids.scNo, ids.scToken, 'caste', PDF, 'again.pdf')).status).toBe(409); // already accepted
+    const file = await instA.agent.get(`/api/v1/applications/${app.id}/documents/${files.marksheet.id}/file`).buffer(true);
+    expect(Buffer.from(file.body).equals(PNG)).toBe(true);
+
+    const ok = await instA.postIf(`/applications/${app.id}/actions`, app.version, { action: 'verify' });
+    expect(ok.status).toBe(200);
+    ids.appVersion = String(ok.body.version);
+
+    const audit = await owner(async (c) =>
+      (await c.query(`select action from ops.audit_logs where entity_type = 'adm.application_documents' and entity_id = $1 order by at`, [files.caste.id])).rows,
+    );
+    expect(audit.map((r) => r.action)).toEqual(['insert', 'update']);
+  });
+});
+
+describe('admission fee', () => {
+  it('raises the admission fee when the applicant is enrolled and shows it on the tracking page', async () => {
+    const cyc = (await instA.get(`/admission-cycles/${ids.cycle}`)).body;
+    expect((await instA.postIf(`/admission-cycles/${ids.cycle}/status`, cyc.version, { status: 'closed' })).status).toBe(200);
+    expect((await instA.post(`/admission-cycles/${ids.cycle}/merit-list`)).status).toBe(200);
+    expect((await instA.post(`/admission-cycles/${ids.cycle}/allot`)).body.offered).toBe(1);
+    const app = (await instA.get(`/applications/${ids.app}`)).body;
+    expect(app.status).toBe('offered');
+    const acc = await instA.postIf(`/applications/${ids.app}/actions`, app.version, { action: 'accept' });
+    const e = await instA.postIf(`/applications/${ids.app}/enrol`, acc.body.version, { admittedOn: day(0) });
+    expect(e.status).toBe(200);
+
+    const s = (await status(ids.scNo, ids.scToken)).body;
+    expect(s.canUpload).toBe(false);
+    expect(s.fee).toMatchObject({ title: 'Admission fee: BCom admissions 2026', dueDate: day(10) });
+    expect(Number(s.fee.amount)).toBe(2500);
+    expect(Number(s.fee.balance)).toBe(2500);
+    expect((await upload(ids.scNo, ids.scToken, 'photo', PNG, 'me.png')).status).toBe(409);
+
+    const inv = (await instA.get(`/fee-invoices?institutionId=${w.institutions.a}`)).body.data.find((i: { title: string }) => i.title === 'Admission fee: BCom admissions 2026');
+    expect(inv).toBeTruthy();
+    expect(inv.enrolmentId).toBe(e.body.enrolmentId);
+  });
+});
