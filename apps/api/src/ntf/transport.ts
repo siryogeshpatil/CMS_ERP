@@ -4,7 +4,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { APP_CONFIG, type AppConfig } from '../common/config';
 
-export type Channel = 'email' | 'sms';
+export type Channel = 'email' | 'sms' | 'whatsapp';
 
 export interface ChannelMessage {
   channel: Channel;
@@ -14,6 +14,10 @@ export interface ChannelMessage {
   body: string;
   /** SMS only: the template registered on the operator's DLT platform. */
   dltTemplateId?: string;
+  /** WhatsApp only: the approved template, its language and its parameters in order. */
+  waTemplateName?: string;
+  language?: string;
+  parameters?: string[];
   /** Email only. */
   attachments?: { filename: string; content: Buffer; contentType: string }[];
 }
@@ -37,7 +41,10 @@ export class Transport {
 
   /** The channels that can send at all on this server. */
   channels(): Channel[] {
-    return this.config.SMS_TRANSPORT === 'off' ? ['email'] : ['email', 'sms'];
+    const out: Channel[] = ['email'];
+    if (this.config.SMS_TRANSPORT !== 'off') out.push('sms');
+    if (this.config.WHATSAPP_TRANSPORT !== 'off') out.push('whatsapp');
+    return out;
   }
 
   /** Sends one message; resolves with the provider's reference, or throws. */
@@ -52,6 +59,8 @@ export class Transport {
     }
     if (m.channel === 'sms' && this.config.SMS_TRANSPORT === 'http') return this.postSms(m);
     if (m.channel === 'sms' && this.config.SMS_TRANSPORT === 'off') throw new Error('SMS is not set up on this server');
+    if (m.channel === 'whatsapp' && this.config.WHATSAPP_TRANSPORT === 'http') return this.postWhatsapp(m);
+    if (m.channel === 'whatsapp' && this.config.WHATSAPP_TRANSPORT === 'off') throw new Error('WhatsApp is not set up on this server');
     return this.keep(m);
   }
 
@@ -74,6 +83,25 @@ export class Transport {
     }
   }
 
+  private async postWhatsapp(m: ChannelMessage): Promise<string> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.config.WHATSAPP_HTTP_TOKEN) headers.Authorization = `Bearer ${this.config.WHATSAPP_HTTP_TOKEN}`;
+    const res = await fetch(this.config.WHATSAPP_HTTP_URL as string, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ to: m.to, template: m.waTemplateName, language: m.language, parameters: m.parameters ?? [] }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const text = (await res.text()).slice(0, 500);
+    if (!res.ok) throw new Error(`WhatsApp provider answered ${res.status}: ${text}`);
+    try {
+      const j = JSON.parse(text) as Record<string, unknown>;
+      return String(j.id ?? j.messageId ?? (Array.isArray(j.messages) ? (j.messages[0] as { id?: string })?.id : '') ?? '');
+    } catch {
+      return '';
+    }
+  }
+
   /** Development: keeps the message, and writes it to MAIL_OUTBOX_DIR when that is set. */
   private async keep(m: ChannelMessage): Promise<string> {
     this.outbox.push(m);
@@ -83,7 +111,12 @@ export class Transport {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       const safeTo = m.to.replace(/[^a-zA-Z0-9@._+-]/g, '_');
       const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${m.channel}-${safeTo}.txt`);
-      const head = m.channel === 'email' ? `To: ${m.to}\nSubject: ${m.subject}\n` : `SMS to: ${m.to}\nDLT template: ${m.dltTemplateId}\n`;
+      const head =
+        m.channel === 'email'
+          ? `To: ${m.to}\nSubject: ${m.subject}\n`
+          : m.channel === 'whatsapp'
+            ? `WhatsApp to: ${m.to}\nTemplate: ${m.waTemplateName} (${m.language})\nParameters: ${JSON.stringify(m.parameters ?? [])}\n`
+            : `SMS to: ${m.to}\nDLT template: ${m.dltTemplateId}\n`;
       await writeFile(file, `${head}\n${m.body}`, { mode: 0o600 });
       for (const a of m.attachments ?? []) await writeFile(`${file}.${a.filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`, a.content, { mode: 0o600 });
     }
@@ -98,4 +131,9 @@ export function renderTemplate(template: string, values: Record<string, string>)
     const k = key.trim();
     return k in values ? values[k] : all;
   });
+}
+
+/** The placeholders of a template in the order they appear, which is the order WhatsApp parameters go in. */
+export function placeholderOrder(template: string): string[] {
+  return [...template.matchAll(/\{\{([^}]*)\}\}/g)].map((m) => m[1].trim());
 }

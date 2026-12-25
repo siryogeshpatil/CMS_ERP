@@ -38,6 +38,12 @@ const schema = z.object({
   SMS_HTTP_TOKEN: z.string().optional(),
   // The 6-character sender ID (header) registered on DLT.
   SMS_SENDER_ID: z.string().regex(/^[A-Za-z0-9]{3,11}$/).optional(),
+  // WhatsApp Business: 'off' skips it, 'dev' keeps messages in memory, 'http' posts JSON
+  // {to, template, language, parameters} to WHATSAPP_HTTP_URL with WHATSAPP_HTTP_TOKEN as a bearer
+  // token, which fits most WhatsApp Business solution providers directly or through a small relay.
+  WHATSAPP_TRANSPORT: z.enum(['off', 'dev', 'http']).default('dev'),
+  WHATSAPP_HTTP_URL: z.string().url().optional(),
+  WHATSAPP_HTTP_TOKEN: z.string().optional(),
   // How often queued email and SMS are sent; 0 turns the background sender off (tests).
   NOTIFY_DISPATCH_SECONDS: z.coerce.number().int().min(0).max(3600).default(30),
   /** How often to look for scheduled reports that are due; 0 turns the scheduler off. */
@@ -71,6 +77,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   if (parsed.data.EMAIL_TRANSPORT === 'smtp' && (!parsed.data.SMTP_URL || !parsed.data.EMAIL_FROM)) {
     throw new Error('Invalid configuration: EMAIL_TRANSPORT=smtp needs SMTP_URL and EMAIL_FROM');
+  }
+  if (parsed.data.WHATSAPP_TRANSPORT === 'http' && !parsed.data.WHATSAPP_HTTP_URL) {
+    throw new Error('Invalid configuration: WHATSAPP_TRANSPORT=http needs WHATSAPP_HTTP_URL');
   }
   if (parsed.data.SMS_TRANSPORT === 'http' && (!parsed.data.SMS_HTTP_URL || !parsed.data.SMS_SENDER_ID)) {
     throw new Error('Invalid configuration: SMS_TRANSPORT=http needs SMS_HTTP_URL and SMS_SENDER_ID');

@@ -215,7 +215,7 @@ describe('transport set-up', () => {
     } finally {
       globalThis.fetch = real;
     }
-    const off = new Transport(loadConfig({ ...base, SMS_TRANSPORT: 'off' }));
+    const off = new Transport(loadConfig({ ...base, SMS_TRANSPORT: 'off', WHATSAPP_TRANSPORT: 'off' }));
     expect(off.channels()).toEqual(['email']);
   });
 });

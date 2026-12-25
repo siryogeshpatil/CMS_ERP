@@ -6,7 +6,8 @@ import { DbService, type Tx } from '../common/db.service';
 import { toPage } from '../common/pagination';
 import { notFound, Problem, unprocessable } from '../common/problem';
 import { uuid } from '../common/validation';
-import { type Channel, renderTemplate, Transport } from './transport';
+import { LANGUAGE_CODES, LANGUAGES } from './languages';
+import { type Channel, placeholderOrder, renderTemplate, Transport } from './transport';
 
 export const PLACEHOLDERS = ['name', 'title', 'body', 'link', 'institution'] as const;
 const unknownPlaceholder = (s: string | null | undefined) =>
@@ -21,6 +22,13 @@ const templateBase = z.object({
     .regex(/^[0-9]{12,25}$/, 'the DLT template ID is 12 to 25 digits')
     .nullable()
     .default(null),
+  /** WhatsApp only: the name of the template as approved by WhatsApp. */
+  waTemplateName: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9_]{1,512}$/, 'the approved template name: lower-case letters, digits and _')
+    .nullable()
+    .default(null),
   active: z.boolean().default(true),
 });
 type TemplateBase = z.infer<typeof templateBase>;
@@ -30,9 +38,12 @@ function templateIssues(t: TemplateBase, channel: Channel): { path: string; mess
   const out: { path: string; message: string }[] = [];
   const bad = (path: string, message: string) => out.push({ path, message });
   if (channel === 'email' && !t.subject) bad('subject', 'An email needs a subject');
-  if (channel === 'sms' && t.subject) bad('subject', 'An SMS has no subject');
+  if (channel !== 'email' && t.subject) bad('subject', channel === 'sms' ? 'An SMS has no subject' : 'A WhatsApp message has no subject');
   if (channel === 'sms' && !t.dltTemplateId) bad('dltTemplateId', 'An SMS needs the template ID registered on DLT');
-  if (channel === 'email' && t.dltTemplateId) bad('dltTemplateId', 'Only SMS templates have a DLT template ID');
+  if (channel !== 'sms' && t.dltTemplateId) bad('dltTemplateId', 'Only SMS templates have a DLT template ID');
+  if (channel === 'whatsapp' && !t.waTemplateName) bad('waTemplateName', 'A WhatsApp message needs the name of its approved template');
+  if (channel !== 'whatsapp' && t.waTemplateName) bad('waTemplateName', 'Only WhatsApp templates have an approved template name');
+  if (channel === 'whatsapp' && t.body.length > 1024) bad('body', 'A WhatsApp template can be at most 1,024 characters');
   if (channel === 'sms' && t.body.length > 500) bad('body', 'An SMS can be at most 500 characters');
   for (const f of ['subject', 'body'] as const) {
     const k = unknownPlaceholder(t[f]);
@@ -42,30 +53,31 @@ function templateIssues(t: TemplateBase, channel: Channel): { path: string; mess
 }
 
 export const templateFields = templateBase
-  .extend({ institutionId: uuid, kind: z.string().regex(/^[a-z_.]{2,40}$/), channel: z.enum(['email', 'sms']) })
+  .extend({ institutionId: uuid, kind: z.string().regex(/^[a-z_.]{2,40}$/), channel: z.enum(['email', 'sms', 'whatsapp']), language: z.enum(LANGUAGE_CODES).default('en') })
   .strict()
   .superRefine((t, ctx) => {
     for (const i of templateIssues(t, t.channel)) ctx.addIssue({ code: 'custom', path: [i.path], message: i.message });
   });
 export const templateUpdate = templateBase.strict();
 export const previewFields = z.strictObject({
-  channel: z.enum(['email', 'sms']),
+  channel: z.enum(['email', 'sms', 'whatsapp']),
   subject: z.string().max(200).nullable().default(null),
   body: z.string().max(5000),
 });
-export const preferenceFields = z.strictObject({ kind: z.string().regex(/^[a-z_.]{2,40}$/), channel: z.enum(['email', 'sms']), enabled: z.boolean() });
+export const preferenceFields = z.strictObject({ kind: z.string().regex(/^[a-z_.]{2,40}$/), channel: z.enum(['email', 'sms', 'whatsapp']), enabled: z.boolean() });
+export const languageFields = z.strictObject({ language: z.enum(LANGUAGE_CODES).nullable() });
 export const deliveryQuery = z.object({
   institutionId: uuid,
   status: z.enum(['queued', 'sent', 'failed', 'skipped']).optional(),
-  channel: z.enum(['email', 'sms']).optional(),
+  channel: z.enum(['email', 'sms', 'whatsapp']).optional(),
   kind: z.string().regex(/^[a-z_.]{2,40}$/).optional(),
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
 });
 
 const TEMPLATE = `
-  select t.id, t.version, t.institution_id as "institutionId", t.kind, e.label as "kindLabel", t.channel, t.subject, t.body,
-         t.dlt_template_id as "dltTemplateId", t.active, t.updated_at as "updatedAt", u.display_name as "updatedBy"
+  select t.id, t.version, t.institution_id as "institutionId", t.kind, e.label as "kindLabel", t.channel, t.language, t.subject, t.body,
+         t.dlt_template_id as "dltTemplateId", t.wa_template_name as "waTemplateName", t.active, t.updated_at as "updatedAt", u.display_name as "updatedBy"
     from ntf.templates t join ntf.event_types e on e.kind = t.kind left join iam.users u on u.id = coalesce(t.updated_by, t.created_by)`;
 
 /** Sample values for previews. */
@@ -131,6 +143,9 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
               subject: d.subject ? renderTemplate(d.subject, vals).replace(/[\r\n]+/g, ' ') : undefined,
               body: renderTemplate(d.body, vals),
               dltTemplateId: d.dlt_template_id ?? undefined,
+              waTemplateName: d.wa_template_name ?? undefined,
+              language: d.language ?? undefined,
+              parameters: d.channel === 'whatsapp' ? placeholderOrder(d.body).map((k) => vals[k] ?? '') : undefined,
             });
           } catch (e) {
             ok = false;
@@ -155,6 +170,7 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
       data: (await tx.query('select kind, label, recipients, can_opt_out as "canOptOut" from ntf.event_types order by label')).rows,
       placeholders: PLACEHOLDERS,
       channels: this.transport.channels(),
+      languages: LANGUAGES,
     }));
   }
 
@@ -172,9 +188,9 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
         throw new Problem(422, 'validation', 'Validation failed', 'Unknown kind of notification');
       }
       const { rows } = await tx.query(
-        `insert into ntf.templates (group_id, institution_id, kind, channel, subject, body, dlt_template_id, active, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) returning id`,
-        [t.groupId, input.institutionId, input.kind, input.channel, input.subject, input.body, input.dltTemplateId, input.active, access.user.id],
+        `insert into ntf.templates (group_id, institution_id, kind, channel, language, subject, body, dlt_template_id, wa_template_name, active, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11) returning id`,
+        [t.groupId, input.institutionId, input.kind, input.channel, input.language, input.subject, input.body, input.dltTemplateId, input.waTemplateName, input.active, access.user.id],
       );
       return this.template(tx, rows[0].id);
     });
@@ -187,8 +203,8 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
       const issues = templateIssues(input, cur.channel);
       if (issues.length) throw unprocessable(issues.map((i) => i.message).join('. '), issues);
       const u = await tx.query(
-        `update ntf.templates set subject = $3, body = $4, dlt_template_id = $5, active = $6, updated_by = $7 where id = $1 and version = $2`,
-        [id, version, input.subject, input.body, input.dltTemplateId, input.active, access.user.id],
+        `update ntf.templates set subject = $3, body = $4, dlt_template_id = $5, wa_template_name = $6, active = $7, updated_by = $8 where id = $1 and version = $2`,
+        [id, version, input.subject, input.body, input.dltTemplateId, input.waTemplateName, input.active, access.user.id],
       );
       if (!u.rowCount) throw new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
       return this.template(tx, id);
@@ -209,6 +225,8 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
       length: body.length,
       // GSM-7 messages split at 153 characters, others (such as Hindi) at 67.
       smsParts: input.channel === 'sms' ? Math.max(1, Math.ceil(body.length / (/^[\x20-\x7E\n\r]*$/.test(body) ? 153 : 67))) : null,
+      // WhatsApp: the values sent for the approved template's {{1}}, {{2}}, ...
+      parameters: input.channel === 'whatsapp' ? placeholderOrder(input.body).map((k) => (vals as Record<string, string>)[k] ?? '') : null,
       issues,
     };
   }
@@ -220,12 +238,13 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
       const { rows } = await tx.query(
         `select e.kind, e.label, e.can_opt_out as "canOptOut",
                 coalesce((select p.enabled from ntf.preferences p where p.user_id = $1 and p.kind = e.kind and p.channel = 'email'), true) as email,
-                coalesce((select p.enabled from ntf.preferences p where p.user_id = $1 and p.kind = e.kind and p.channel = 'sms'), true) as sms
+                coalesce((select p.enabled from ntf.preferences p where p.user_id = $1 and p.kind = e.kind and p.channel = 'sms'), true) as sms,
+                coalesce((select p.enabled from ntf.preferences p where p.user_id = $1 and p.kind = e.kind and p.channel = 'whatsapp'), false) as whatsapp
            from ntf.event_types e order by e.label`,
         [access.user.id],
       );
-      const me = (await tx.query('select email::text as email, mobile from iam.users where id = $1', [access.user.id])).rows[0];
-      return { data: rows, hasEmail: !!me?.email, hasMobile: !!me?.mobile, channels: this.transport.channels() };
+      const me = (await tx.query('select email::text as email, mobile, preferred_language as language from iam.users where id = $1', [access.user.id])).rows[0];
+      return { data: rows, hasEmail: !!me?.email, hasMobile: !!me?.mobile, channels: this.transport.channels(), language: me?.language ?? null, languages: LANGUAGES };
     });
   }
 
@@ -241,13 +260,21 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /** The language a person's messages go out in; null for the institution's default. */
+  setLanguage(access: AccessContext, language: string | null) {
+    return this.run(access, async (tx) => {
+      await tx.query('update iam.users set preferred_language = $2 where id = $1', [access.user.id, language]);
+      await tx.query(`select ops.log_event('ntf.language_set', 'iam.users', $1, $2::jsonb)`, [access.user.id, JSON.stringify({ language })]);
+    });
+  }
+
   // ------------------------------------------------------------ delivery log
 
   deliveries(access: AccessContext, q: z.infer<typeof deliveryQuery> & { cursor?: string; limit: number }) {
     return this.db.tx(access, async (tx) => {
       const t = await this.institution(tx, access, q.institutionId, ['ntf.delivery.view', 'ntf.delivery.manage']);
       const { rows } = await tx.query(
-        `select d.id, d.kind, e.label as "kindLabel", d.channel, d.status, d.skip_reason as "skipReason", d.to_masked as "to",
+        `select d.id, d.kind, e.label as "kindLabel", d.channel, d.language, d.status, d.skip_reason as "skipReason", d.to_masked as "to",
                 u.display_name as "recipient", d.attempts, d.last_error as "lastError", d.provider_ref as "providerRef",
                 d.created_at as "createdAt", d.sent_at as "sentAt", d.next_attempt_at as "nextAttemptAt"
            from ntf.deliveries d join iam.users u on u.id = d.user_id left join ntf.event_types e on e.kind = d.kind
@@ -302,7 +329,7 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
         const code = (e as { code?: string }).code;
         const msg = (e as Error).message ?? '';
         if (code === 'P0002') throw notFound('Delivery');
-        if (code === '23505') throw new Problem(409, 'conflict', 'Conflict', 'This institution already has a template for that kind and channel');
+        if (code === '23505') throw new Problem(409, 'conflict', 'Conflict', 'This institution already has a template for that kind, channel and language');
         if (code === '55000') throw new Problem(409, 'conflict', 'Conflict', msg.charAt(0).toUpperCase() + msg.slice(1));
         throw e;
       }
