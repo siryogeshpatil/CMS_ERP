@@ -23,6 +23,8 @@ const sessionBase = z.strictObject({
   withholdForAttendance: z.boolean().default(true),
   /** Withhold the hall ticket while fees are overdue. */
   withholdForDues: z.boolean().default(false),
+  /** A session for a re-exam round: only students registered in the round write its papers. */
+  reexamRoundId: uuid.nullable().default(null),
 });
 export const sessionFields = sessionBase.extend({ institutionId: uuid });
 export const sessionUpdate = sessionBase;
@@ -44,7 +46,8 @@ export const dutyFields = z.strictObject({ examDate: date, startsAt: time, roomI
 const SESSION = `
   select s.id, s.version, s.institution_id as "institutionId", s.group_id as "groupId", s.term_id as "termId", t.label as "termLabel",
          s.code::text as code, s.name, s.instructions, s.withhold_for_attendance as "withholdForAttendance", s.withhold_for_dues as "withholdForDues",
-         s.status, s.published_at as "publishedAt",
+         s.status, s.published_at as "publishedAt", s.reexam_round_id as "reexamRoundId",
+         (select r.name from exm.reexam_rounds r where r.id = s.reexam_round_id) as "reexamRoundName",
          (select count(*)::int from exm.exam_papers p where p.session_id = s.id) as "paperCount",
          (select count(*)::int from exm.hall_tickets h where h.session_id = s.id and h.status = 'issued') as "issued",
          (select count(*)::int from exm.hall_tickets h where h.session_id = s.id and h.status = 'withheld') as "withheld"
@@ -61,7 +64,7 @@ const TICKET = `
     left join iam.users du on du.id = h.decided_by`;
 
 type Session = { id: string; version: number; institutionId: string; groupId: string; termId: string; code: string; name: string; instructions: string;
-  withholdForAttendance: boolean; withholdForDues: boolean; status: 'draft' | 'published' };
+  withholdForAttendance: boolean; withholdForDues: boolean; status: 'draft' | 'published'; reexamRoundId: string | null };
 type Sitting = { examDate: string; startsAt: string; endsAt: string; paperIds: string[] };
 
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -90,9 +93,10 @@ export class ScheduleService {
     return this.run(access, async (tx) => {
       const t = await this.institution(tx, access, input.institutionId);
       const { rows } = await tx.query(
-        `insert into exm.exam_sessions (group_id, institution_id, term_id, code, name, instructions, withhold_for_attendance, withhold_for_dues, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) returning id`,
-        [t.groupId, input.institutionId, input.termId, input.code, input.name, input.instructions, input.withholdForAttendance, input.withholdForDues, access.user.id],
+        `insert into exm.exam_sessions (group_id, institution_id, term_id, code, name, instructions, withhold_for_attendance, withhold_for_dues, reexam_round_id, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $10, $9, $9) returning id`,
+        [t.groupId, input.institutionId, input.termId, input.code, input.name, input.instructions, input.withholdForAttendance, input.withholdForDues, access.user.id,
+          input.reexamRoundId],
       );
       return this.detail(tx, rows[0].id);
     });
@@ -109,9 +113,11 @@ export class ScheduleService {
     return this.run(access, async (tx) => {
       await this.session(tx, access, id);
       const u = await tx.query(
-        `update exm.exam_sessions set term_id = $3, code = $4, name = $5, instructions = $6, withhold_for_attendance = $7, withhold_for_dues = $8, updated_by = $9
+        `update exm.exam_sessions set term_id = $3, code = $4, name = $5, instructions = $6, withhold_for_attendance = $7, withhold_for_dues = $8, updated_by = $9,
+                reexam_round_id = $10
           where id = $1 and version = $2`,
-        [id, version, input.termId, input.code, input.name, input.instructions, input.withholdForAttendance, input.withholdForDues, access.user.id],
+        [id, version, input.termId, input.code, input.name, input.instructions, input.withholdForAttendance, input.withholdForDues, access.user.id,
+          input.reexamRoundId],
       );
       if (!u.rowCount) throw precondition();
       return this.detail(tx, id);
@@ -224,18 +230,34 @@ export class ScheduleService {
       const s = await this.session(tx, access, sessionId);
       const candidates = (
         await tx.query(
+          // A re-exam session's candidates are the students registered in its round, on the roll or not.
           `select distinct e.id, e.batch_id as "batchId", e.enrolment_no::text as "enrolmentNo"
              from exm.paper_batches b join exm.exam_papers p on p.id = b.paper_id join stu.enrolments e on e.batch_id = b.batch_id
-            where p.session_id = $1 and e.status = any ($2::stu.enrolment_status[])
+            where p.session_id = $1
+              and (case when $3::uuid is null then e.status = any ($2::stu.enrolment_status[]) else exm.is_candidate(p.id, e.id) end)
             order by 3`,
-          [sessionId, LIVE],
+          [sessionId, LIVE, s.reexamRoundId],
         )
       ).rows as { id: string; batchId: string; enrolmentNo: string }[];
-      if (!candidates.length) throw conflict('No students are due to write: add papers with their batches first');
+      if (!candidates.length) {
+        throw conflict(s.reexamRoundId ? 'No students registered in the round write these papers' : 'No students are due to write: add papers with their batches first');
+      }
 
       const reasons = new Map<string, string[]>();
       const add = (id: string, why: string) => reasons.set(id, [...(reasons.get(id) ?? []), why]);
-      if (s.withholdForAttendance) {
+      if (s.reexamRoundId) {
+        // Fees for the round's papers must be paid; attendance does not apply.
+        const unpaid = (
+          await tx.query(
+            `select a.enrolment_id as id, string_agg(i.number, ', ' order by i.number) as numbers
+               from exm.reattempts a join fin.invoices i on i.id = a.invoice_id
+              where a.round_id = $1 and a.status <> 'withdrawn' and not exm.fee_settled(a.invoice_id) and a.enrolment_id = any ($2::uuid[])
+              group by 1`,
+            [s.reexamRoundId, candidates.map((c) => c.id)],
+          )
+        ).rows;
+        for (const u of unpaid) add(u.id, `Re-exam fees not paid (${u.numbers})`);
+      } else if (s.withholdForAttendance) {
         for (const batchId of new Set(candidates.map((c) => c.batchId))) {
           const st = await this.attendance.standings(tx, access, s.termId, batchId, M);
           for (const x of st.students) {
@@ -383,7 +405,7 @@ export class ScheduleService {
           const tickets = (
             await tx.query(
               `select h.id from exm.hall_tickets h join stu.enrolments e on e.id = h.enrolment_id
-                where h.session_id = $1 and h.status = 'issued' and e.batch_id in (select batch_id from exm.paper_batches where paper_id = $2)
+                where h.session_id = $1 and h.status = 'issued' and exm.is_candidate($2, e.id)
                 order by e.enrolment_no`,
               [sessionId, paperId],
             )
@@ -589,9 +611,9 @@ export class ScheduleService {
                     concat_ws(' ', st.first_name, st.middle_name, st.last_name) as name, e.enrolment_no::text as "enrolmentNo", p.name as programme, b.code::text as batch,
                     (select coalesce(jsonb_agg(jsonb_build_object('date', q.exam_date, 'startsAt', to_char(q.starts_at, 'HH24:MI'), 'endsAt', to_char(q.ends_at, 'HH24:MI'),
                               'subjectCode', sub.code, 'subjectName', sub.name, 'room', r.code, 'seat', x.seat_no) order by q.exam_date, q.starts_at), '[]')
-                       from exm.exam_papers q join exm.paper_batches pb on pb.paper_id = q.id and pb.batch_id = e.batch_id join acad.subjects sub on sub.id = q.subject_id
+                       from exm.exam_papers q join acad.subjects sub on sub.id = q.subject_id
                        left join exm.seats x on x.paper_id = q.id and x.ticket_id = h.id left join tt.rooms r on r.id = x.room_id
-                      where q.session_id = h.session_id) as papers
+                      where q.session_id = h.session_id and exm.is_candidate(q.id, e.id)) as papers
                from exm.hall_tickets h join exm.exam_sessions s on s.id = h.session_id join org.institutions i on i.id = s.institution_id
                join stu.enrolments e on e.id = h.enrolment_id join stu.students st on st.id = e.student_id join acad.batches b on b.id = e.batch_id
                join acad.programme_versions pv on pv.id = e.programme_version_id join acad.programmes p on p.id = pv.programme_id
@@ -633,7 +655,7 @@ export class ScheduleService {
                 to_char(p.starts_at, 'HH24:MI') as "startsAt", to_char(p.ends_at, 'HH24:MI') as "endsAt",
                 coalesce(jsonb_agg(jsonb_build_object('id', b.id, 'code', b.code) order by b.code) filter (where b.id is not null), '[]') as batches,
                 (select count(*)::int from exm.hall_tickets h join stu.enrolments e on e.id = h.enrolment_id
-                  where h.session_id = p.session_id and h.status = 'issued' and e.batch_id in (select batch_id from exm.paper_batches where paper_id = p.id)) as candidates,
+                  where h.session_id = p.session_id and h.status = 'issued' and exm.is_candidate(p.id, e.id)) as candidates,
                 (select count(*)::int from exm.seats x where x.paper_id = p.id) as seated
            from exm.exam_papers p join acad.subjects sub on sub.id = p.subject_id
            left join exm.paper_batches pb on pb.paper_id = p.id left join acad.batches b on b.id = pb.batch_id
@@ -664,7 +686,7 @@ export class ScheduleService {
     const s = (
       await tx.query(
         `select id, version, institution_id as "institutionId", group_id as "groupId", term_id as "termId", code::text as code, name, instructions,
-                withhold_for_attendance as "withholdForAttendance", withhold_for_dues as "withholdForDues", status
+                withhold_for_attendance as "withholdForAttendance", withhold_for_dues as "withholdForDues", status, reexam_round_id as "reexamRoundId"
            from exm.exam_sessions where id = $1`,
         [id],
       )

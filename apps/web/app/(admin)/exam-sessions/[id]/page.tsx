@@ -8,7 +8,7 @@ import { FormDialog } from '@/components/form-dialog';
 import { Alert, Badge, Button, Dialog, Field, Input, Select } from '@/components/ui';
 import { api, type Page, post } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { SessionFields, sessionBody, type ExamSession, type Term } from '../shared';
+import { SessionFields, sessionBody, type ExamSession, type Round, type Term } from '../shared';
 
 interface Paper {
   id: string;
@@ -63,6 +63,7 @@ export default function ExamSessionPage() {
   const [error, setError] = useState<string | null>(null);
   const d = s.data;
   const terms = useResource<{ data: Term[] }>(d ? '/academic-terms?limit=200' : null);
+  const rounds = useResource<{ data: Round[] }>(d ? `/reexam-rounds?institutionId=${d.institutionId}` : null);
   const reload = () => {
     s.reload();
     tickets.reload();
@@ -91,8 +92,13 @@ export default function ExamSessionPage() {
           </Link>
           <h1 className="text-xl font-semibold text-navy">{d.name}</h1>
           <p className="text-sm text-muted">
-            {d.code} · {d.termLabel} · {d.withholdForAttendance ? 'withholds for short attendance' : 'ignores attendance'} ·{' '}
-            {d.withholdForDues ? 'withholds for overdue fees' : 'ignores fees'}
+            {d.code} · {d.termLabel} ·{' '}
+            {d.reexamRoundName
+              ? `re-exams: ${d.reexamRoundName}, for registered students; withholds while their fees are unpaid`
+              : d.withholdForAttendance
+                ? 'withholds for short attendance'
+                : 'ignores attendance'}{' '}
+            · {d.withholdForDues ? 'withholds for overdue fees' : 'ignores other fees'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -231,8 +237,12 @@ export default function ExamSessionPage() {
           instructions: d.instructions,
           withholdForAttendance: String(d.withholdForAttendance),
           withholdForDues: String(d.withholdForDues),
+          reexamRoundId: d.reexamRoundId ?? '',
         }}
-        fields={SessionFields((terms.data?.data ?? []).filter((t) => t.institutionId === d.institutionId))}
+        fields={SessionFields(
+          (terms.data?.data ?? []).filter((t) => t.institutionId === d.institutionId),
+          d.reexamRoundId ? [{ id: d.reexamRoundId, name: d.reexamRoundName ?? '' }, ...(rounds.data?.data ?? []).filter((r) => r.id !== d.reexamRoundId)] : (rounds.data?.data ?? []),
+        )}
         submit={(x) => api('PATCH', `/exam-sessions/${id}`, { body: sessionBody(x), ifMatch: d.version })}
         onClose={() => setEditing(false)}
         onDone={() => {
