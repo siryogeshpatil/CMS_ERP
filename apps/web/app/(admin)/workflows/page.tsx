@@ -17,8 +17,8 @@ interface Workflow {
   requestTypes: number;
   openRequests: number;
 }
-type Draft = { name: string; roleId: string; scope: 'department' | 'institution'; slaHours: string; minAmount: string };
-const blank = (): Draft => ({ name: '', roleId: '', scope: 'institution', slaHours: '48', minAmount: '' });
+type Draft = { name: string; roleId: string; scope: 'department' | 'institution'; slaHours: string; minAmount: string; escalateRoleId: string };
+const blank = (): Draft => ({ name: '', roleId: '', scope: 'institution', slaHours: '48', minAmount: '', escalateRoleId: '' });
 
 export default function WorkflowsPage() {
   const institutions = useResource<Page<{ id: string; name: string }>>('/institutions?limit=200');
@@ -74,6 +74,7 @@ export default function WorkflowsPage() {
                   <li key={s.seq}>
                     {s.name}: {s.roleName}, {s.scope === 'department' ? "requester's department" : 'whole institution'}, within {s.slaHours} hours
                     {s.minAmount ? `, only from ${rupees(s.minAmount)}` : ''}
+                    {s.escalateRoleName ? `; if overdue, also ${s.escalateRoleName}` : ''}
                   </li>
                 ))}
               </ol>
@@ -123,7 +124,7 @@ function WorkflowDialog({
     setLast(open);
     if (open) {
       setV({ name: current?.name ?? '', description: current?.description ?? '', active: current?.active ?? true });
-      setSteps(current ? current.steps.map((s) => ({ name: s.name, roleId: s.roleId, scope: s.scope, slaHours: String(s.slaHours), minAmount: s.minAmount ? String(s.minAmount) : '' })) : [blank()]);
+      setSteps(current ? current.steps.map((s) => ({ name: s.name, roleId: s.roleId, scope: s.scope, slaHours: String(s.slaHours), minAmount: s.minAmount ? String(s.minAmount) : '', escalateRoleId: s.escalateRoleId ?? '' })) : [blank()]);
       setError('');
     }
   }
@@ -136,7 +137,7 @@ function WorkflowDialog({
   const save = async () => {
     setBusy(true);
     setError('');
-    const body = { ...v, steps: steps.map((s) => ({ ...s, slaHours: Number(s.slaHours), minAmount: s.minAmount.trim() ? Number(s.minAmount) : null })) };
+    const body = { ...v, steps: steps.map((s) => ({ ...s, slaHours: Number(s.slaHours), minAmount: s.minAmount.trim() ? Number(s.minAmount) : null, escalateRoleId: s.escalateRoleId || null })) };
     try {
       if (current) await api('PATCH', `/workflows/${current.id}`, { body, ifMatch: current.version });
       else await post('/workflows', { ...body, institutionId });
@@ -215,6 +216,22 @@ function WorkflowDialog({
                 >
                   ✕
                 </button>
+              </div>
+              <div className="md:col-span-full md:max-w-sm">
+                <Field label="If overdue, also" hint="Once the deadline passes, holders of this role across the institution can decide the step too">
+                  {(id, desc) => (
+                    <Select id={id} aria-describedby={desc} value={s.escalateRoleId} onChange={(e) => setStep(i, { escalateRoleId: e.target.value })}>
+                      <option value="">No one else</option>
+                      {roles
+                        .filter((r) => r.id !== s.roleId)
+                        .map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name}
+                          </option>
+                        ))}
+                    </Select>
+                  )}
+                </Field>
               </div>
             </div>
           ))}

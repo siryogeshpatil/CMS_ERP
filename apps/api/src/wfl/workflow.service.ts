@@ -22,6 +22,8 @@ const step = z.strictObject({
     .refine((v) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6, 'at most two decimals')
     .nullable()
     .default(null),
+  /** Once the step is overdue, holders of this role across the institution can decide it too. */
+  escalateRoleId: uuid.nullable().default(null),
 });
 const workflowBase = z.strictObject({
   name: z.string().trim().min(3).max(120),
@@ -72,8 +74,9 @@ export const requestQuery = z.object({
 const WORKFLOW = `
   select w.id, w.version, w.institution_id as "institutionId", w.name, w.description, w.active,
          coalesce((select jsonb_agg(jsonb_build_object('seq', s.seq, 'name', s.name, 'roleId', s.role_id, 'roleName', r.name, 'scope', s.scope, 'slaHours', s.sla_hours,
-                                            'minAmount', s.min_amount::float8) order by s.seq)
-                     from wfl.steps s join iam.roles r on r.id = s.role_id where s.workflow_id = w.id), '[]') as steps,
+                                            'minAmount', s.min_amount::float8, 'escalateRoleId', s.escalate_role_id, 'escalateRoleName', er.name) order by s.seq)
+                     from wfl.steps s join iam.roles r on r.id = s.role_id left join iam.roles er on er.id = s.escalate_role_id
+                    where s.workflow_id = w.id), '[]') as steps,
          (select count(*)::int from wfl.request_types t where t.workflow_id = w.id) as "requestTypes",
          (select count(*)::int from wfl.requests q join wfl.request_types t on t.id = q.request_type_id where t.workflow_id = w.id and q.status = 'in_progress') as "openRequests"
     from wfl.workflows w`;
@@ -185,9 +188,9 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
   private async writeSteps(tx: Tx, workflowId: string, t: Target & { groupId: string }, steps: z.infer<typeof step>[]) {
     for (const [i, s] of steps.entries()) {
       await tx.query(
-        `insert into wfl.steps (group_id, institution_id, workflow_id, seq, name, role_id, scope, sla_hours, min_amount)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [t.groupId, t.institutionId, workflowId, i + 1, s.name, s.roleId, s.scope, s.slaHours, s.minAmount === null ? null : s.minAmount.toFixed(2)],
+        `insert into wfl.steps (group_id, institution_id, workflow_id, seq, name, role_id, scope, sla_hours, min_amount, escalate_role_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [t.groupId, t.institutionId, workflowId, i + 1, s.name, s.roleId, s.scope, s.slaHours, s.minAmount === null ? null : s.minAmount.toFixed(2), s.escalateRoleId],
       );
     }
   }
