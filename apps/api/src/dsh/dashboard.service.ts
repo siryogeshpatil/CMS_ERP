@@ -62,7 +62,7 @@ export class DashboardService {
       if (access.has('att.mark.own')) {
         const row = await q(
           `select count(*) filter (where l.status <> 'cancelled') as total, count(*) filter (where l.status = 'scheduled') as pending
-             from tt.lectures l where l.faculty_user_id = $1 and l.lecture_date = current_date`,
+             from tt.lectures l where l.faculty_user_id = $1 and l.lecture_date = app.today(l.institution_id)`,
           [access.user.id],
         );
         if (n(row.total)) {
@@ -75,7 +75,7 @@ export class DashboardService {
         const row = await q(
           `select count(*) filter (where l.status <> 'cancelled') as held, count(*) filter (where l.status = 'completed') as done,
                   count(*) filter (where l.status = 'cancelled') as cancelled
-             from tt.lectures l where l.lecture_date = current_date and ${this.where(r, 'l.group_id', 'l.institution_id', DEPT_OF_BATCH.replace('%s', 'l.batch_id'), 1)}`,
+             from tt.lectures l where l.lecture_date = app.today(l.institution_id) and ${this.where(r, 'l.group_id', 'l.institution_id', DEPT_OF_BATCH.replace('%s', 'l.batch_id'), 1)}`,
           this.params(r),
         );
         add({ key: 'lectures-today', section: 'Teaching', title: 'Lectures today', value: n(row.held), format: 'count',
@@ -140,12 +140,12 @@ export class DashboardService {
         const where = this.where(r, 'x.group_id', 'x.institution_id', null, 1);
         const paid = await q(
           `select coalesce(sum(x.amount), 0) as amount, count(*) as receipts from fin.payments x
-            where x.status = 'recorded' and x.paid_on >= date_trunc('month', current_date)::date and ${where}`,
+            where x.status = 'recorded' and x.paid_on >= date_trunc('month', app.today(x.institution_id))::date and ${where}`,
           this.params(r),
         );
         const due = await q(
           `select coalesce(sum(d.amount), 0) as amount, count(distinct x.enrolment_id) as students
-             from fin.invoices x cross join lateral fin.overdue(x.id, current_date) d
+             from fin.invoices x cross join lateral fin.overdue(x.id, app.today(x.institution_id)) d
             where x.status = 'issued' and d.amount > 0 and ${where}`,
           this.params(r),
         );
@@ -169,7 +169,7 @@ export class DashboardService {
       r = this.reach(access, ['lib.circulation.manage', 'lib.report.view']);
       if (r) {
         const row = await q(
-          `select count(*) filter (where x.status = 'on_loan') as out, count(*) filter (where x.status = 'on_loan' and x.due_on < current_date) as late
+          `select count(*) filter (where x.status = 'on_loan') as out, count(*) filter (where x.status = 'on_loan' and x.due_on < app.today(x.institution_id)) as late
              from lib.loans x where ${this.where(r, 'x.group_id', 'x.institution_id', null, 1)}`,
           this.params(r),
         );

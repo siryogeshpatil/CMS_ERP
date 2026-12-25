@@ -363,7 +363,8 @@ export class HrService {
         [groupId],
       )
     ).rows as { id: string; code: string; name: string }[];
-    return { target, institution, departments, roles };
+    const today = (await tx.query('select app.today($1)::text as d', [institutionId])).rows[0].d as string;
+    return { target, institution, departments, roles, today };
   }
 
   /** Accounts by email, with whether each is a student's only and whether it has a staff profile here already. */
@@ -653,7 +654,7 @@ export class HrService {
                     and l.lecture_date between $2 and $3 and l.status = 'completed')::int as substitutions,
                 (select count(*) from tt.lectures l where l.scheduled_faculty_user_id = st.user_id and l.institution_id = $1 and l.lecture_date between $2 and $3
                     and l.status = 'cancelled')::int as cancelled,
-                (select count(*) from tt.lectures l where l.faculty_user_id = st.user_id and l.institution_id = $1 and l.lecture_date between $2 and least($3, current_date)
+                (select count(*) from tt.lectures l where l.faculty_user_id = st.user_id and l.institution_id = $1 and l.lecture_date between $2 and least($3, app.today($1))
                     and l.status = 'scheduled')::int as "notMarked",
                 coalesce((select sum(hrm.leave_days($1, greatest(r.from_date, $2), least(r.to_date, $3), r.half)) from hrm.leave_requests r
                            where r.staff_id = st.id and r.status = 'approved' and r.from_date <= $3 and r.to_date >= $2), 0)::float8 as "leaveDays"
@@ -776,7 +777,7 @@ export class HrService {
                   count(*) filter (where exists (select 1 from hrm.qualifications x where x.staff_id = s.id and x.level = 'doctorate'))::int as doctorates,
                   count(*) filter (where exists (select 1 from hrm.qualifications x where x.staff_id = s.id and x.level = 'eligibility_test'))::int as "eligibilityTests",
                   count(*) filter (where s.employment = 'permanent')::int as permanent,
-                  coalesce(round(avg((current_date - s.joined_on) / 365.25 + s.prior_experience_months / 12.0), 1), 0)::float8 as "averageExperienceYears"
+                  coalesce(round(avg((app.today(s.institution_id) - s.joined_on) / 365.25 + s.prior_experience_months / 12.0), 1), 0)::float8 as "averageExperienceYears"
              from hrm.staff s where s.institution_id = $1 and s.status = 'active' and s.category = 'teaching'`,
           p,
         )

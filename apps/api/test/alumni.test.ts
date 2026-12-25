@@ -300,7 +300,7 @@ describe('contributions', () => {
     expect((await instA.post('/alumni-contributions', { ...base, amount: null })).status).toBe(422);
     expect((await accounts.post('/alumni-contributions', { ...base, received: { receivedOn: '2999-01-01' } })).status).toBe(409);
 
-    const c = await accounts.post('/alumni-contributions', { ...base, received: { receivedOn: new Date().toISOString().slice(0, 10), paymentMode: 'UPI', paymentRef: 'UTR123' } });
+    const c = await accounts.post('/alumni-contributions', { ...base, received: { receivedOn: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }), paymentMode: 'UPI', paymentRef: 'UTR123' } });
     expect(c.status, JSON.stringify(c.body)).toBe(201);
     expect(c.body).toMatchObject({ status: 'received', amount: 25000, paymentMode: 'UPI' });
     expect(c.body.receiptNo).toMatch(new RegExp(`-ALU-${YEAR}-00001$`));
@@ -331,7 +331,7 @@ describe('contributions', () => {
 
     const row = (await accounts.get(`/alumni-contributions?alumniId=${ids.alu_s1}&status=pledged`)).body.data[0];
     expect(row).toMatchObject({ id: p2.id, alumniName: 'Asha Rao' });
-    const got = await accounts.postIf(`/alumni-contributions/${p2.id}/receive`, row.version, { receivedOn: new Date().toISOString().slice(0, 10) });
+    const got = await accounts.postIf(`/alumni-contributions/${p2.id}/receive`, row.version, { receivedOn: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) });
     expect(got.status, JSON.stringify(got.body)).toBe(201);
     expect(got.body.receiptNo).toMatch(new RegExp(`-ALU-${YEAR}-00002$`));
   });

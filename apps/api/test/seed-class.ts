@@ -1,6 +1,6 @@
 import { Client, owner, type TestApp, type World } from './helpers';
 
-export const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+export const day = (n: number) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 /**
  * BCom 2026 at college A (department a) with three active students. Over the last week Bala

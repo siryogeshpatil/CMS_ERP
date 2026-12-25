@@ -185,7 +185,7 @@ export const REPORTS: ReportDef[] = [
       { key: 'by-age', title: 'Outstanding by days overdue', by: 'daysOverdue', bands: [0, 1, 31, 61, 91], bandUnit: 'days', measure: 'sum', of: 'balance', unit: 'rupees outstanding' },
     ],
     sql: `select i.number as "invoiceNo", e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name, b.code::text as batch, i.due_date as "dueDate",
-                 greatest(current_date - coalesce((select d.since from fin.overdue(i.id, current_date) d), current_date), 0) as "daysOverdue", i.total - i.concession as total, i.paid - i.refunded as paid,
+                 greatest(app.today(i.institution_id) - coalesce((select d.since from fin.overdue(i.id, app.today(i.institution_id)) d), app.today(i.institution_id)), 0) as "daysOverdue", i.total - i.concession as total, i.paid - i.refunded as paid,
                  i.total - i.concession - i.paid + i.refunded as balance,
                  ${HIDDEN}, coalesce(fs.academic_year_id, i.academic_year_id) as _year, null::int as _period, i.due_date as _date
             from fin.invoices i left join fin.fee_structures fs on fs.id = i.structure_id
@@ -314,13 +314,13 @@ export const REPORTS: ReportDef[] = [
       { key: 'by-borrower', title: 'Overdue books by borrower type', by: 'borrowerKind', measure: 'count', unit: 'books' },
     ],
     sql: `select c.accession_no as "accessionNo", t.title, coalesce(${STUDENT}, u.display_name) as borrower, l.borrower_kind::text as "borrowerKind",
-                 l.issued_at::date as "issuedOn", l.due_on as "dueOn", current_date - l.due_on as "daysOverdue",
+                 l.issued_at::date as "issuedOn", l.due_on as "dueOn", app.today(l.institution_id) - l.due_on as "daysOverdue",
                  l.group_id as _group, l.institution_id as _inst, null::uuid as _dept, null::uuid as _campus, null::uuid as _programme,
                  null::uuid as _batch, null::uuid as _year, null::int as _period, l.due_on as _date
             from lib.loans l join lib.copies c on c.id = l.copy_id join lib.titles t on t.id = l.title_id
             left join stu.enrolments e on e.id = l.enrolment_id left join stu.students s on s.id = e.student_id
             left join iam.users u on u.id = l.user_id
-           where l.status = 'on_loan' and l.due_on < current_date`,
+           where l.status = 'on_loan' and l.due_on < app.today(l.institution_id)`,
   },
 ];
 

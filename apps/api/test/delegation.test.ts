@@ -10,7 +10,7 @@ let hod: Client;
 let deputy: Client;
 const ids: Record<string, string> = {};
 
-const day = (n: number) => new Date(Date.now() + 5.5 * 3_600_000 + n * 86_400_000).toISOString().slice(0, 10); // the college's day (IST)
+const day = (n: number) => new Date(Date.now() + 5.5 * 3_600_000 + n * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); // the college's day (IST)
 const act = (c: Client, r: { id: string; version: number }, action: string, comment?: string) =>
   c.agent
     .post(`/api/v1/requests/${r.id}/actions`)

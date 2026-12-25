@@ -510,7 +510,8 @@ export class StudentsService {
     const categories = (
       await tx.query(`select id, code, name from stu.reservation_categories where group_id = $1 and status = 'active' order by code`, [t.groupId])
     ).rows as { id: string; code: string; name: string }[];
-    return { batch, target: t, programme: pv[0]?.label as string, divisions, categories };
+    const today = (await tx.query('select app.today($1)::text as d', [t.institutionId])).rows[0].d as string;
+    return { batch, target: t, programme: pv[0]?.label as string, divisions, categories, today };
   }
 
   /** The student number of a record in the group with this Aadhaar number, if there is one. */

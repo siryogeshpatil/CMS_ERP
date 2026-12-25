@@ -15,7 +15,7 @@ let hod: Client;
 const ids: Record<string, string> = {};
 const sheets: Record<string, { id: string; version: number }> = {};
 
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const consent = { noticeVersion: 'N-2026-1', givenBy: 'self' as const };
 /** The SRS example rules, except a student may carry only one backlog. */
 const RULES: RulesV1 = { ...RULES_TEMPLATE, progression: { atkt: { maxBacklogs: 1, mustClearBeforePeriod: null } } };

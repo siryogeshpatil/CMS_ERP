@@ -14,7 +14,7 @@ const students: Record<string, Client> = {};
 const ids: Record<string, string> = {};
 const PASSWORD = 'Student-passphrase-2026';
 
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const consent = { noticeVersion: 'N-2026-1', givenBy: 'self' as const };
 const emailOf = (k: string) => `${k}.grv.${w.suffix}@example.test`.toLowerCase();
 const inbox = async (c: Client) => (await c.get('/me/notifications?limit=200')).body.data as { kind: string; title: string; link: string }[];

@@ -554,7 +554,7 @@ export const STUDENTS: TemplateDef = {
       const err = (column: string, message: string) => errors.push({ row, column, message });
       const dob = isoDate(r['Date of Birth']);
       if (!dob) err('Date of Birth', 'A date such as 2007-08-15 or 15-08-2007');
-      else if (dob > new Date().toISOString().slice(0, 10)) err('Date of Birth', 'Cannot be in the future');
+      else if (dob > c.today) err('Date of Birth', 'Cannot be in the future');
       const admittedOn = isoDate(r['Admission Date']);
       if (!admittedOn) err('Admission Date', 'A date such as 2026-07-01 or 01-07-2026');
       const gender = GENDERS[str(r.Gender).toUpperCase()];
@@ -592,7 +592,7 @@ export const STUDENTS: TemplateDef = {
       const givenBy = givenByText === 'self' || givenByText === 'guardian' ? givenByText : null;
       if (!givenBy) err('Consent Given By', 'Self or Guardian');
       else if (givenBy === 'self' && dob) {
-        const today = new Date().toISOString().slice(0, 10);
+        const today = c.today;
         const adult = `${Number(dob.slice(0, 4)) + 18}${dob.slice(4)}`;
         if (adult > today) err('Consent Given By', 'Under 18: consent must come from a guardian (DPDP Act)');
       }
@@ -779,7 +779,7 @@ export const STAFF: TemplateDef = {
     };
     const seenCode = new Map<string, number>();
     const seenEmail = new Map<string, number>();
-    const today = new Date().toISOString().slice(0, 10);
+    const today = c.today;
     for (const { row, cells: r } of rows) {
       const before = errors.length;
       const err = (column: string, message: string) => errors.push({ row, column, message });
@@ -1927,7 +1927,7 @@ export const ALUMNI: TemplateDef = {
       deps.alumni.enrolmentNosElsewhere(tx, c.target.institutionId, c.batch.id, rows.map((r) => str(r.cells['Enrolment No'])).filter(Boolean)),
     );
     const thisYear = new Date().getFullYear();
-    const today = new Date().toISOString().slice(0, 10);
+    const today = c.today;
     const errors: RowError[] = [];
     const warnings: RowError[] = [];
     const payload: ImportedAlumnus[] = [];

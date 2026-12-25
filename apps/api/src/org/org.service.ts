@@ -259,7 +259,7 @@ export class OrgService {
       f.add((p) => `institution_id = ${p}`, q.institutionId);
       f.add((p) => `authority_id = ${p}`, q.authorityId);
       f.add((p) => `status = ${p}::org.affiliation_status`, q.status);
-      f.add((p) => `valid_to is not null and valid_to <= current_date + ${p}::int and status = 'active'`, q.expiringWithinDays);
+      f.add((p) => `valid_to is not null and valid_to <= app.today(institution_id) + ${p}::int and status = 'active'`, q.expiringWithinDays);
       return listRows<Row>(tx, AFFILIATIONS, f, q);
     });
   }

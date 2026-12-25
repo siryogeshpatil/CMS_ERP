@@ -108,7 +108,7 @@ const subjectOf = (run: { results: { enrolmentId: string; status: string; backlo
 
 let roundId: string;
 let headId: string;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 type Fee = { invoiceId: string; number: string; amount: number; balance: number; status: string; settled: boolean } | null;
 const revals = async (k: 'Asha' | 'Bala' | 'Chitra') => (await students[k].get(`/me/enrolments/${ids[k]}/revaluations`)).body.data as { markId: string; subjectCode: string; request: null | { id: string; status: string; fee: Fee } }[];
 const reval = async (k: 'Asha' | 'Bala' | 'Chitra') => (await revals(k)).find((x) => x.subjectCode === 'ECO101')!;
