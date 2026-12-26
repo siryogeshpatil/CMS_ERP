@@ -104,6 +104,44 @@ export function computePayslip(lines: { component: Component; amount: number | n
   return { lines: out, gross, deductions, net: gross - deductions };
 }
 
+/** Arrears settled for one earlier month: extra earnings, and extra deductions by component code. */
+export interface Arrear {
+  month: string;
+  structureId: string;
+  earnings: number;
+  deductions: Record<string, { name: string; amount: number }>;
+}
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthName = (m: string) => `${MONTH_NAMES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+
+/** Adds an arrears earning line and the arrears of each deduction to a month's payslip. */
+export function withArrears(r: ReturnType<typeof computePayslip>, arrears: Arrear[]) {
+  const lines = r.lines.map((l) => ({ ...l }));
+  lines.push({
+    code: 'ARREARS',
+    name: 'Arrears',
+    kind: 'earning',
+    amount: arrears.reduce((x, a) => x + a.earnings, 0),
+    basis: `Revised pay for ${arrears.map((a) => `${monthName(a.month)} (${inr(a.earnings)})`).join(', ')}`,
+  });
+  const extra = new Map<string, { name: string; amount: number }>();
+  for (const a of arrears) {
+    for (const [code, d] of Object.entries(a.deductions)) extra.set(code, { name: d.name, amount: (extra.get(code)?.amount ?? 0) + d.amount });
+  }
+  for (const [code, d] of extra) {
+    const at = lines.find((l) => l.kind === 'deduction' && l.code.toUpperCase() === code.toUpperCase());
+    const note = `${inr(d.amount)} on arrears`;
+    if (at) {
+      at.amount += d.amount;
+      at.basis = at.basis ? `${at.basis}; ${note}` : note;
+    } else lines.push({ code, name: d.name, kind: 'deduction', amount: d.amount, basis: note });
+  }
+  const gross = lines.filter((l) => l.kind === 'earning').reduce((x, l) => x + l.amount, 0);
+  const deductions = lines.filter((l) => l.kind === 'deduction').reduce((x, l) => x + l.amount, 0);
+  return { lines, gross, deductions, net: gross - deductions };
+}
+
 /** Payroll: salary components, staff salary structures, monthly runs and payslips. */
 @Injectable()
 export class PayrollService {
@@ -370,21 +408,69 @@ export class PayrollService {
       const to = s.relievedOn && s.relievedOn < end ? s.relievedOn : end;
       const serviceDays = Number(to.slice(8)) - Number(from.slice(8)) + 1;
       const payable = Math.max(0, serviceDays - s.lop);
-      const lines = (
-        await tx.query(
-          `select l.amount::float8 as amount, row_to_json(c) as component from pay.structure_lines l
-             join (${COMPONENT}) c on c.id = l.component_id where l.structure_id = $1`,
-          [s.structureId],
-        )
-      ).rows as { amount: number | null; component: Component }[];
+      const lines = await this.structureLines(tx, s.structureId);
       let r = computePayslip(lines, daysInMonth, payable);
+      const arrears = await this.arrears(tx, s.id, start, tax?.component.code ?? null);
+      if (arrears.length) r = withArrears(r, arrears);
       if (tax) r = await this.withTax(tx, tax, s.id, start, r, computePayslip(lines, daysInMonth, daysInMonth).gross);
       await tx.query(
-        `insert into pay.payslips (group_id, institution_id, run_id, staff_id, structure_id, days_in_month, service_days, lop_days, payable_days, gross, deductions, net, lines)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-        [s.groupId, run.institutionId, runId, s.id, s.structureId, daysInMonth, serviceDays, s.lop, payable, r.gross, r.deductions, r.net, JSON.stringify(r.lines)],
+        `insert into pay.payslips (group_id, institution_id, run_id, staff_id, structure_id, days_in_month, service_days, lop_days, payable_days, gross, deductions, net, lines, arrears)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+        [s.groupId, run.institutionId, runId, s.id, s.structureId, daysInMonth, serviceDays, s.lop, payable, r.gross, r.deductions, r.net, JSON.stringify(r.lines), JSON.stringify(arrears)],
       );
     }
+  }
+
+  private async structureLines(tx: Tx, structureId: string) {
+    return (
+      await tx.query(
+        `select l.amount::float8 as amount, row_to_json(c) as component from pay.structure_lines l
+           join (${COMPONENT}) c on c.id = l.component_id where l.structure_id = $1`,
+        [structureId],
+      )
+    ).rows as { amount: number | null; component: Component }[];
+  }
+
+  /**
+   * Arrears for months already paid whose structure has since been revised from an earlier date:
+   * per month, what the revised structure gives (same payable days) less what was paid and any
+   * arrears already settled for it. Income tax is left to the month's own working.
+   */
+  private async arrears(tx: Tx, staffId: string, month: string, taxCode: string | null): Promise<Arrear[]> {
+    const paid = (
+      await tx.query(
+        `select to_char(x.month, 'YYYY-MM') as month, p.structure_id as "paidStructure", p.days_in_month as "daysInMonth", p.payable_days::float8 as "payableDays",
+                p.gross::float8 as gross, p.lines, p.arrears as own, now.id as "structureId",
+                coalesce((select jsonb_agg(a) from pay.payslips q join pay.runs z on z.id = q.run_id and z.status = 'finalised', jsonb_array_elements(q.arrears) a
+                           where q.staff_id = p.staff_id and a ->> 'month' = to_char(x.month, 'YYYY-MM')), '[]') as settled
+           from pay.payslips p join pay.runs x on x.id = p.run_id and x.status = 'finalised'
+           join lateral (select y.id from pay.structures y where y.staff_id = p.staff_id and y.effective_from <= (x.month + interval '1 month - 1 day')::date
+                          order by y.effective_from desc limit 1) now on true
+          where p.staff_id = $1 and x.month < $2::date and now.id <> p.structure_id
+          order by x.month`,
+        [staffId, month],
+      )
+    ).rows as { month: string; daysInMonth: number; payableDays: number; gross: number; lines: PayLine[]; own: Arrear[]; structureId: string; settled: Arrear[] }[];
+    const out: Arrear[] = [];
+    const tax = taxCode?.toUpperCase();
+    for (const m of paid) {
+      const revised = computePayslip(await this.structureLines(tx, m.structureId), m.daysInMonth, m.payableDays);
+      // What the month's own payslip paid for that month, leaving out arrears it paid for earlier ones.
+      const ownEarnings = m.gross - m.own.reduce((x, a) => x + a.earnings, 0);
+      const earnings = revised.gross - ownEarnings - m.settled.reduce((x, a) => x + a.earnings, 0);
+      if (earnings <= 0) continue;
+      const deductions: Record<string, { name: string; amount: number }> = {};
+      for (const l of revised.lines) {
+        if (l.kind !== 'deduction' || l.code.toUpperCase() === tax) continue;
+        const before =
+          m.lines.filter((x) => x.kind === 'deduction' && x.code.toUpperCase() === l.code.toUpperCase()).reduce((x, y) => x + y.amount, 0) -
+          m.own.reduce((x, a) => x + (a.deductions[l.code]?.amount ?? 0), 0) +
+          m.settled.reduce((x, a) => x + (a.deductions[l.code]?.amount ?? 0), 0);
+        if (l.amount - before > 0) deductions[l.code] = { name: l.name, amount: l.amount - before };
+      }
+      out.push({ month: m.month, structureId: m.structureId, earnings, deductions });
+    }
+    return out;
   }
 
   /** The year's tax rules and the income tax component, when the college has set both for this month. */
