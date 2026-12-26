@@ -179,3 +179,70 @@ describe('announcements', () => {
     expect(rows.sort()).toEqual(['delete', 'insert', 'update']);
   });
 });
+
+describe('files with an announcement', () => {
+  const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+  const send = (c: Client, id: string, body: Buffer, name: string) =>
+    c.agent
+      .post(`/api/v1/announcements/${id}/files`)
+      .set('X-CSRF-Token', c.csrf)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', encodeURIComponent(name))
+      .send(body);
+  const bytes = (c: Client, url: string) =>
+    c.agent.get(`/api/v1${url}`).buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (x: Buffer) => chunks.push(x));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+
+  it('attaches files to a draft, shows them to those it reached, and to nobody else', async () => {
+    const d = await instA.post('/announcements', { institutionId: w.institutions.a, title: 'Exam form', body: 'Fill in the attached form by Friday.', audience: 'students', batchId: ids.batch });
+    expect((await send(faculty, d.body.id, PDF, 'form.pdf')).status).toBe(403);
+    expect((await send(instB, d.body.id, PDF, 'form.pdf')).status).toBe(404);
+    expect((await send(instA, d.body.id, Buffer.from('MZ\x90\x00 not a document'), 'tool.exe')).status).toBe(422);
+    const one = await send(instA, d.body.id, PDF, 'Exam form 2026.pdf');
+    expect(one.status, JSON.stringify(one.body)).toBe(200);
+    expect(one.body.files).toEqual([expect.objectContaining({ name: 'Exam form 2026.pdf', kind: 'pdf' })]);
+    const extra = await send(instA, d.body.id, PDF, 'Old form.pdf');
+    const extraId = extra.body.files.find((f: { name: string }) => f.name === 'Old form.pdf').id;
+    const removed = await instA.del(`/announcements/${d.body.id}/files/${extraId}`);
+    expect(removed.status).toBe(200);
+    expect(removed.body.files.map((f: { name: string }) => f.name)).toEqual(['Exam form 2026.pdf']);
+    for (let i = 0; i < 4; i++) expect((await send(instA, d.body.id, PDF, `Page ${i}.pdf`)).status).toBe(200);
+    const sixth = await send(instA, d.body.id, PDF, 'Too many.pdf');
+    expect(sixth.status).toBe(409);
+    expect(sixth.body.detail).toContain('at most 5 files');
+    const cur = await instA.get(`/announcements/${d.body.id}`);
+    for (const f of cur.body.files.filter((x: { name: string }) => x.name.startsWith('Page'))) await instA.del(`/announcements/${d.body.id}/files/${f.id}`);
+    const fileId = cur.body.files[0].id;
+    expect((await bytes(instA, `/announcements/${d.body.id}/files/${fileId}`)).body.toString('latin1').startsWith('%PDF')).toBe(true);
+
+    const pub = await instA.postIf(`/announcements/${d.body.id}/publish`, (await instA.get(`/announcements/${d.body.id}`)).body.version);
+    expect(pub.status, JSON.stringify(pub.body)).toBe(200);
+    expect((await send(instA, d.body.id, PDF, 'Late.pdf')).status).toBe(409);
+    expect((await instA.del(`/announcements/${d.body.id}/files/${fileId}`)).status).toBe(409);
+
+    const n = (await students.s1.get('/me/notifications')).body.data.find((x: { title: string }) => x.title === 'Exam form');
+    expect(n.files).toEqual([expect.objectContaining({ id: fileId, name: 'Exam form 2026.pdf' })]);
+    expect(n.body).toContain('1 file is attached');
+    const got = await bytes(students.s1, `/me/notifications/${n.id}/files/${fileId}`);
+    expect(got.status).toBe(200);
+    expect(got.headers['content-disposition']).toContain('Exam%20form%202026.pdf');
+    // Another student's notice, or a staff member who was not sent it, cannot reach the file.
+    expect((await students.s2.get(`/me/notifications/${n.id}/files/${fileId}`)).status).toBe(404);
+    expect((await faculty.get(`/me/notifications/${n.id}/files/${fileId}`)).status).toBe(404);
+    // Other notices never carry files.
+    expect((await students.s1.get('/me/notifications')).body.data.filter((x: { kind: string; files?: unknown }) => x.kind !== 'announcement' && x.files)).toEqual([]);
+
+    await instA.postIf(`/announcements/${d.body.id}/withdraw`, pub.body.version);
+    expect((await students.s1.get(`/me/notifications/${n.id}/files/${fileId}`)).status).toBe(404);
+  });
+
+  it('deletes the files with a draft', async () => {
+    const d = await instA.post('/announcements', { institutionId: w.institutions.a, title: 'Draft with a file', body: 'x', audience: 'staff' });
+    await send(instA, d.body.id, PDF, 'note.pdf');
+    expect((await instA.del(`/announcements/${d.body.id}`, d.body.version)).status).toBe(204);
+    expect((await owner((c) => c.query('select count(*)::int as n from ntf.announcement_files where announcement_id = $1', [d.body.id]))).rows[0].n).toBe(0);
+  });
+});

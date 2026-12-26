@@ -16,6 +16,8 @@ export interface Notice {
   link: string | null;
   createdAt: string;
   readAt: string | null;
+  /** Files that came with an announcement. */
+  files?: { id: string; name: string }[];
 }
 
 /** Unread count, refreshed every minute and when the tab comes back into view. */
@@ -128,6 +130,17 @@ export function Inbox() {
                   <span className="block text-xs text-muted">{ago(n.createdAt)}</span>
                 </span>
               </button>
+              {n.files?.length ? (
+                <ul aria-label={`Files with ${n.title}`} className="flex flex-wrap gap-x-4 px-9 pb-3 text-sm">
+                  {n.files.map((f) => (
+                    <li key={f.id}>
+                      <a className="text-brand underline" href={`/api/v1/me/notifications/${n.id}/files/${f.id}`} download>
+                        {f.name}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </li>
           ))}
         </ul>

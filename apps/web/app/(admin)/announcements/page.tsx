@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { when } from '@/components/exams';
 import { Alert, Badge, Button, Dialog, EmptyState, Field, Input, PageHeader, Select, Textarea } from '@/components/ui';
-import { api, type Page, post } from '@/lib/api';
+import { api, type Page, post, upload } from '@/lib/api';
 
 interface Announcement {
   id: string;
@@ -25,6 +25,7 @@ interface Announcement {
   /** A draft set to go out at this time. */
   publishAt: string | null;
   scheduledBy: string | null;
+  files: { id: string; name: string; sizeBytes: number }[];
 }
 
 const AUDIENCE: Record<string, string> = { students: 'Students', staff: 'Staff', everyone: 'Students and staff' };
@@ -97,6 +98,7 @@ export default function AnnouncementsPage() {
                 {a.status === 'draft' && a.publishAt ? <Badge tone="neutral">Scheduled</Badge> : <Badge tone={STATUS[a.status][1]}>{STATUS[a.status][0]}</Badge>}
               </div>
               <p className="whitespace-pre-line">{a.body}</p>
+              <Files a={a} onChange={list.reload} />
               {a.status === 'draft' && a.publishAt ? (
                 <p className="mt-2 text-muted">
                   Goes out {when(a.publishAt)}
@@ -325,5 +327,71 @@ function ScheduleDialog({ a, onClose, onDone }: { a: Announcement | null; onClos
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/** Files that go out with the announcement: added and removed while it is a draft. */
+function Files({ a, onChange }: { a: Announcement; onChange: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const draft = a.status === 'draft';
+  if (!draft && !a.files.length) return null;
+  const add = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await upload(`/announcements/${a.id}/files`, file);
+      onChange();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (id: string) => {
+    setError(null);
+    try {
+      await api('DELETE', `/announcements/${a.id}/files/${id}`);
+      onChange();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+  return (
+    <section aria-label={`Files with ${a.title}`} className="mt-2 space-y-1">
+      {error ? <Alert>{error}</Alert> : null}
+      {a.files.length ? (
+        <ul className="flex flex-wrap gap-x-4 gap-y-1">
+          {a.files.map((f) => (
+            <li key={f.id} className="flex items-center gap-2">
+              <a className="text-brand underline" href={`/api/v1/announcements/${a.id}/files/${f.id}`} download>
+                {f.name}
+              </a>
+              {draft ? (
+                <button type="button" aria-label={`Remove ${f.name}`} className="text-danger" onClick={() => void remove(f.id)}>
+                  ✕
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {draft && a.files.length < 5 ? (
+        <label className="inline-flex items-center gap-2 text-muted">
+          {busy ? 'Attaching…' : 'Attach a file'}
+          <input
+            type="file"
+            aria-label={`Attach a file to ${a.title}`}
+            className="text-xs"
+            disabled={busy}
+            onChange={(e) => {
+              void add(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+        </label>
+      ) : null}
+    </section>
   );
 }
