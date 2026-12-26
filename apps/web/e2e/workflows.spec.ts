@@ -125,9 +125,31 @@ const leaveDay = (() => {
 
 test('the office sends leave through the workflow, and the vice principal approves Faculty One’s leave', async ({ page }) => {
   await asAdmin(page);
-  await nav(page).getByRole('link', { name: 'Leave types and rules' }).click();
+  // Leave of three days or more also goes to the office; a single day does not.
+  await nav(page).getByRole('link', { name: 'Approval workflows' }).click();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('listitem', { name: 'Staff letters' }).getByRole('button', { name: 'Edit' }).click();
+  const wd = page.getByRole('dialog');
+  await wd.getByRole('button', { name: 'Add a step' }).click();
+  const step = wd.getByRole('group', { name: 'Step 2' });
+  await step.getByRole('textbox', { name: 'Step name *' }).fill('Office for long leave');
+  await step.getByRole('combobox', { name: 'Decided by *' }).selectOption({ label: 'Institution Administrator' });
+  await step.getByLabel('Only for leave from (days)').fill('3');
+  await step.getByRole('checkbox', { name: 'Casual leave', exact: true }).check();
+  await wd.getByRole('button', { name: 'Save' }).click();
+  await expect(wd).toBeHidden();
+  await expect(page.getByRole('listitem', { name: 'Staff letters' })).toContainText(
+    'Office for long leave: Institution Administrator, whole institution, within 48 hours, only for leave of 3 days or more, only for Casual leave',
+  );
+
+  await nav(page).getByRole('link', { name: 'Leave types and rules' }).click();
+  await expect(page.getByRole('heading', { name: 'Leave types and rules' })).toBeVisible();
   const rules = page.getByRole('form', { name: 'Leave year and weekly off' });
+  // Coming straight from another page, the first choice can land before the page is ready.
+  await expect(async () => {
+    await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+    await expect(rules).toBeVisible({ timeout: 2000 });
+  }).toPass();
   await rules.getByLabel('Approval workflow for leave').selectOption({ label: 'Staff letters' });
   await rules.getByRole('button', { name: 'Save' }).click();
   await expect(rules).toContainText('Saved');

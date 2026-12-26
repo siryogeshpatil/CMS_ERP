@@ -21,6 +21,11 @@ export interface Step {
   /** Once overdue, holders of this role can decide the step too. */
   escalateRoleId?: string | null;
   escalateRoleName?: string | null;
+  /** The step applies only to leave of at least this many days. */
+  minDays?: number | null;
+  /** The step applies only to these leave types. */
+  leaveTypeIds?: string[] | null;
+  leaveTypeNames?: string[] | null;
 }
 export interface RequestRow {
   id: string;
@@ -205,6 +210,8 @@ export function RequestDetail({ id }: { id: string }) {
               <li key={s.seq} aria-current={current ? 'step' : undefined} className={current ? 'font-medium' : done ? 'text-muted' : ''}>
                 {done ? '✓' : current ? '→' : '○'} {s.seq}. {s.name} ({s.roleName}, {s.scope === 'department' ? 'department' : 'institution'}, {s.slaHours} h
                 {s.minAmount ? `, from ${rupees(s.minAmount)}` : ''}
+                {s.minDays ? `, for leave of ${s.minDays} day${s.minDays === 1 ? '' : 's'} or more` : ''}
+                {s.leaveTypeNames?.length ? `, for ${s.leaveTypeNames.join(', ')}` : ''}
                 {s.escalateRoleName ? `, then ${s.escalateRoleName} if overdue` : ''})
                 {current ? (
                   <span className="block pl-5 text-xs text-muted">

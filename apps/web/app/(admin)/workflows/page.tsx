@@ -17,8 +17,18 @@ interface Workflow {
   requestTypes: number;
   openRequests: number;
 }
-type Draft = { name: string; roleId: string; scope: 'department' | 'institution'; slaHours: string; minAmount: string; escalateRoleId: string };
-const blank = (): Draft => ({ name: '', roleId: '', scope: 'institution', slaHours: '48', minAmount: '', escalateRoleId: '' });
+type Draft = {
+  name: string;
+  roleId: string;
+  scope: 'department' | 'institution';
+  slaHours: string;
+  minAmount: string;
+  escalateRoleId: string;
+  minDays: string;
+  leaveTypeIds: string[];
+};
+const blank = (): Draft => ({ name: '', roleId: '', scope: 'institution', slaHours: '48', minAmount: '', escalateRoleId: '', minDays: '', leaveTypeIds: [] });
+const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
 
 export default function WorkflowsPage() {
   const institutions = useResource<Page<{ id: string; name: string }>>('/institutions?limit=200');
@@ -28,6 +38,7 @@ export default function WorkflowsPage() {
   const list = useResource<{ data: Workflow[] }>(institutionId ? `/workflows?institutionId=${institutionId}` : null);
   const roles = useResource<{ data: { id: string; name: string }[] }>(institutionId ? `/workflows/roles?institutionId=${institutionId}` : null);
   const [edit, setEdit] = useState<Workflow | 'new' | null>(null);
+  const leaveTypes = useResource<{ data: { id: string; name: string; active: boolean }[] }>(institutionId ? `/leave-types?institutionId=${institutionId}` : null);
 
   return (
     <div className="max-w-4xl">
@@ -74,6 +85,8 @@ export default function WorkflowsPage() {
                   <li key={s.seq}>
                     {s.name}: {s.roleName}, {s.scope === 'department' ? "requester's department" : 'whole institution'}, within {s.slaHours} hours
                     {s.minAmount ? `, only from ${rupees(s.minAmount)}` : ''}
+                    {s.minDays ? `, only for leave of ${days(s.minDays)} or more` : ''}
+                    {s.leaveTypeNames?.length ? `, only for ${s.leaveTypeNames.join(', ')}` : ''}
                     {s.escalateRoleName ? `; if overdue, also ${s.escalateRoleName}` : ''}
                   </li>
                 ))}
@@ -90,6 +103,7 @@ export default function WorkflowsPage() {
         institutionId={institutionId}
         current={edit === 'new' ? null : edit}
         roles={roles.data?.data ?? []}
+        leaveTypes={leaveTypes.data?.data ?? []}
         onClose={() => setEdit(null)}
         onDone={() => {
           setEdit(null);
@@ -105,6 +119,7 @@ function WorkflowDialog({
   institutionId,
   current,
   roles,
+  leaveTypes,
   onClose,
   onDone,
 }: {
@@ -112,6 +127,7 @@ function WorkflowDialog({
   institutionId: string;
   current: Workflow | null;
   roles: { id: string; name: string }[];
+  leaveTypes: { id: string; name: string; active: boolean }[];
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -124,7 +140,7 @@ function WorkflowDialog({
     setLast(open);
     if (open) {
       setV({ name: current?.name ?? '', description: current?.description ?? '', active: current?.active ?? true });
-      setSteps(current ? current.steps.map((s) => ({ name: s.name, roleId: s.roleId, scope: s.scope, slaHours: String(s.slaHours), minAmount: s.minAmount ? String(s.minAmount) : '', escalateRoleId: s.escalateRoleId ?? '' })) : [blank()]);
+      setSteps(current ? current.steps.map((s) => ({ name: s.name, roleId: s.roleId, scope: s.scope, slaHours: String(s.slaHours), minAmount: s.minAmount ? String(s.minAmount) : '', escalateRoleId: s.escalateRoleId ?? '', minDays: s.minDays ? String(s.minDays) : '', leaveTypeIds: s.leaveTypeIds ?? [] })) : [blank()]);
       setError('');
     }
   }
@@ -137,7 +153,7 @@ function WorkflowDialog({
   const save = async () => {
     setBusy(true);
     setError('');
-    const body = { ...v, steps: steps.map((s) => ({ ...s, slaHours: Number(s.slaHours), minAmount: s.minAmount.trim() ? Number(s.minAmount) : null, escalateRoleId: s.escalateRoleId || null })) };
+    const body = { ...v, steps: steps.map((s) => ({ ...s, slaHours: Number(s.slaHours), minAmount: s.minAmount.trim() ? Number(s.minAmount) : null, escalateRoleId: s.escalateRoleId || null, minDays: s.minDays.trim() ? Number(s.minDays) : null, leaveTypeIds: s.leaveTypeIds.length ? s.leaveTypeIds : null })) };
     try {
       if (current) await api('PATCH', `/workflows/${current.id}`, { body, ifMatch: current.version });
       else await post('/workflows', { ...body, institutionId });
@@ -232,6 +248,35 @@ function WorkflowDialog({
                     </Select>
                   )}
                 </Field>
+              </div>
+              <div className="grid gap-2 md:col-span-full md:grid-cols-[12rem_1fr]">
+                <Field label="Only for leave from (days)" hint="Leave of at least this many days; empty for every request">
+                  {(id, desc) => (
+                    <Input id={id} aria-describedby={desc} type="number" min={0.5} max={365} step="0.5" value={s.minDays} onChange={(e) => setStep(i, { minDays: e.target.value })} />
+                  )}
+                </Field>
+                {leaveTypes.length ? (
+                  <fieldset>
+                    <legend className="mb-1 text-sm font-medium">Only for these leave types</legend>
+                    <p className="mb-1 text-xs text-muted">None ticked: every request</p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                      {leaveTypes
+                        .filter((t) => t.active || s.leaveTypeIds.includes(t.id))
+                        .map((t) => (
+                          <label key={t.id} className="flex items-center gap-1">
+                            <input
+                              type="checkbox"
+                              checked={s.leaveTypeIds.includes(t.id)}
+                              onChange={(e) =>
+                                setStep(i, { leaveTypeIds: e.target.checked ? [...s.leaveTypeIds, t.id] : s.leaveTypeIds.filter((x) => x !== t.id) })
+                              }
+                            />
+                            {t.name}
+                          </label>
+                        ))}
+                    </div>
+                  </fieldset>
+                ) : null}
               </div>
             </div>
           ))}
