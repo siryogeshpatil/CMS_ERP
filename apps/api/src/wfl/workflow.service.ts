@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccessContext, Target } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
-import { notFound, Problem } from '../common/problem';
+import { notFound, Problem, unprocessable } from '../common/problem';
+import { cleanName, detect } from '../files/detect';
+import { FileStore } from '../files/file-store';
 import { uuid } from '../common/validation';
 import { letterPdf } from './letter-pdf';
 
@@ -136,7 +139,10 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Workflows');
   private timer?: NodeJS.Timeout;
 
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly store: FileStore,
+  ) {}
 
   onModuleInit() {
     this.timer = setInterval(() => void this.sweep().catch((e) => this.log.error(`Deadline check failed: ${(e as Error).message}`)), SWEEP_EVERY_MS);
@@ -337,6 +343,38 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /** The requester attaches a file (a passport copy, a receipt) while the request is moving. */
+  async addFile(access: AccessContext, id: string, content: unknown, rawName: string | undefined) {
+    if (!Buffer.isBuffer(content) || content.length === 0) throw unprocessable('No file', [{ path: 'file', message: 'send the file contents as the request body' }]);
+    const found = detect(content);
+    if (!found) throw unprocessable('Unknown file type', [{ path: 'file', message: 'this is not a PDF, Word, Excel, PowerPoint, OpenDocument text, PNG, JPEG, plain text or zip file' }]);
+    const name = cleanName(rawName, found.kind);
+    const sha = createHash('sha256').update(content).digest('hex');
+    const key = await this.store.put(content);
+    try {
+      return await this.run(access, async (tx) => {
+        await tx.query('select wfl.add_file($1, $2, $3, $4, $5, $6, $7)', [id, name, found.kind, found.mediaType, content.length, sha, key]);
+        return this.detail(tx, access, id);
+      });
+    } catch (e) {
+      await this.store.discard(key);
+      throw e;
+    }
+  }
+
+  /** A file of a request, for whoever can see the request. */
+  file(access: AccessContext, id: string, fileId: string) {
+    return this.db.tx(access, async (tx) => {
+      await this.detail(tx, access, id);
+      const { rows } = await tx.query(
+        `select storage_key as "key", media_type as "mediaType", original_name as "name" from wfl.request_files where request_id = $1 and id = $2`,
+        [id, fileId],
+      );
+      if (!rows[0]) throw notFound('File');
+      return { ...rows[0], content: await this.store.read(rows[0].key) };
+    });
+  }
+
   act(access: AccessContext, id: string, version: number | undefined, input: z.infer<typeof actFields>) {
     return this.run(access, async (tx) => {
       const r = await this.detail(tx, access, id);
@@ -367,9 +405,14 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
         ? (await tx.query('select wfl.assignee_names($1) as names', [id])).rows[0].names
         : [];
     const letter = (await tx.query('select number, title, issued_on::text as "issuedOn" from wfl.letters where request_id = $1', [id])).rows[0] ?? null;
+    const files = (
+      await tx.query(`select id, original_name as name, kind, size_bytes::int as "sizeBytes", created_at as at from wfl.request_files where request_id = $1 order by created_at`, [id])
+    ).rows;
     return {
       ...r,
       letter,
+      files,
+      canAttach: isRequester && r.status === 'in_progress' && !r.subject && files.length < 5,
       history,
       assignees,
       canAct,

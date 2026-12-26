@@ -380,7 +380,7 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
       )
     ).rows;
     g.files = (
-      await tx.query(`select id, original_name as name, kind, size_bytes as "sizeBytes", created_at as at from grv.files where grievance_id = $1 order by created_at`, [id])
+      await tx.query(`select id, original_name as name, kind, size_bytes::int as "sizeBytes", created_at as at from grv.files where grievance_id = $1 order by created_at`, [id])
     ).rows;
     g.canHandle = access.has('grv.grievance.handle', target(g));
     g.canReveal = g.confidential === true && access.has('grv.identity.view', target(g));

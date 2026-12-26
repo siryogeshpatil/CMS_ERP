@@ -152,6 +152,47 @@ describe('requests (WFL-01)', () => {
     expect((await act(asha, wd.body, 'withdraw')).status).toBe(409);
   });
 
+  it('lets the requester attach files that those who can see the request download', async () => {
+    const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+    const send = (c: Client, id: string, body: Buffer, name: string) =>
+      c.agent.post(`/api/v1/requests/${id}/files`).set('X-CSRF-Token', c.csrf).set('Content-Type', 'application/octet-stream')
+        .set('X-File-Name', encodeURIComponent(name)).send(body);
+    const bytes = (c: Client, url: string) =>
+      c.agent.get(`/api/v1${url}`).buffer(true).parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (x: Buffer) => chunks.push(x));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+    const r = await raise(asha, ids.bonafide, 'Bonafide for a passport');
+    expect(r).toMatchObject({ files: [], canAttach: true });
+    expect((await send(asha, r.id, Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0xff, 0xfe]), 'x.exe')).status).toBe(422);
+    expect((await send(hod, r.id, PDF, 'not mine.pdf')).status).toBe(404);
+    const up = await send(asha, r.id, PDF, 'Fee receipt.pdf');
+    expect(up.status, JSON.stringify(up.body)).toBe(201);
+    expect(up.body.files).toEqual([expect.objectContaining({ name: 'Fee receipt.pdf', kind: 'pdf', sizeBytes: PDF.length })]);
+    expect(up.body.history.at(-1)).toMatchObject({ action: 'commented', comment: 'Attached a file: Fee receipt.pdf' });
+    const fid = up.body.files[0].id as string;
+
+    // The approver and the requester download it; others cannot.
+    const dl = await bytes(hod, `/requests/${r.id}/files/${fid}`);
+    expect(dl.status).toBe(200);
+    expect(dl.headers['content-disposition']).toMatch(/^attachment/);
+    expect(Buffer.compare(dl.body as Buffer, PDF)).toBe(0);
+    expect((await bytes(asha, `/requests/${r.id}/files/${fid}`)).status).toBe(200);
+    expect((await faculty.get(`/requests/${r.id}/files/${fid}`)).status).toBe(404);
+    expect((await instB.get(`/requests/${r.id}/files/${fid}`)).status).toBe(404);
+
+    // Five at most, and none once decided.
+    for (let i = 0; i < 4; i++) expect((await send(asha, r.id, PDF, `page ${i}.pdf`)).status).toBe(201);
+    const full = await send(asha, r.id, PDF, 'sixth.pdf');
+    expect(full.body.detail).toMatch(/at most 5/);
+    const cur = (await asha.get(`/requests/${r.id}`)).body;
+    expect(cur.canAttach).toBe(false);
+    const wd = await act(asha, cur, 'withdraw');
+    expect(wd.body.status).toBe('withdrawn');
+    expect((await send(asha, r.id, PDF, 'late.pdf')).status).toBe(409);
+  });
+
   it('keeps the steps a request started with when the workflow changes', async () => {
     const r = await raise(asha, ids.bonafide, 'Bonafide for bus pass');
     const cur = (await instA.get(`/workflows?institutionId=${w.institutions.a}`)).body.data.find((x: { id: string }) => x.id === ids.wf);
@@ -188,6 +229,6 @@ describe('requests (WFL-01)', () => {
     const rows = await owner(
       async (c) => (await c.query(`select distinct entity_type from ops.audit_logs where group_id = $1 and entity_type like 'wfl.%'`, [w.groups.g1])).rows.map((r) => r.entity_type),
     );
-    expect(rows.sort()).toEqual(['wfl.request_types', 'wfl.requests', 'wfl.steps', 'wfl.workflows']);
+    expect(rows.sort()).toEqual(['wfl.request_files', 'wfl.request_types', 'wfl.requests', 'wfl.steps', 'wfl.workflows']);
   });
 });

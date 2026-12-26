@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Res, StreamableFile } from '@nestjs/common';
-import type { Response } from 'express';
+import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Req, Res, StreamableFile } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { Access, RequirePermission } from '../auth/decorators';
@@ -93,6 +93,21 @@ export class RequestsController {
     const f = await this.s.letter(a, parseId(id));
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${f.filename}"`);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    return new StreamableFile(f.content);
+  }
+
+  /** The request body is the file itself; X-File-Name carries its URL-encoded name. */
+  @Post(':id/files')
+  async addFile(@Access() a: AccessContext, @Param('id') id: string, @Req() req: Request, @Headers('x-file-name') name: string | undefined, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.addFile(a, parseId(id), req.body, name));
+  }
+
+  @Get(':id/files/:fid')
+  async file(@Access() a: AccessContext, @Param('id') id: string, @Param('fid') fid: string, @Res({ passthrough: true }) res: Response) {
+    const f = await this.s.file(a, parseId(id), parseId(fid));
+    res.setHeader('Content-Type', f.mediaType);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`);
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     return new StreamableFile(f.content);
   }

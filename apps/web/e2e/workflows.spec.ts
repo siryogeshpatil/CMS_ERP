@@ -14,6 +14,7 @@ const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026
 const vp = { name: 'Meera Kulkarni', email: 'vp.meera@demo.test', password: 'Approve-Carefully-2026!' };
 const COLLEGE = 'Demo Arts and Commerce College';
 const TITLE = 'Experience letter for visa';
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
 
 test('the office appoints a vice principal and sets up a workflow for staff letters', async ({ page }) => {
   await asAdmin(page);
@@ -79,6 +80,10 @@ test('Faculty One asks for an experience letter', async ({ page }) => {
   await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Steps' })).toContainText(`can be decided by ${vp.name}`);
   await expect(page.getByText('In progress')).toBeVisible();
+  // The embassy wants a passport copy with it.
+  await page.getByLabel('Add a file').setInputFiles({ name: 'Passport copy.pdf', mimeType: 'application/pdf', buffer: PDF });
+  await expect(page.getByRole('list', { name: 'Files' }).getByRole('link', { name: 'Passport copy.pdf' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'History' })).toContainText('Attached a file: Passport copy.pdf');
 });
 
 test('the vice principal approves it with a comment, and Faculty One sees the outcome', async ({ page }) => {
@@ -86,6 +91,11 @@ test('the vice principal approves it with a comment, and Faculty One sees the ou
   await nav(page).getByRole('link', { name: 'Approvals', exact: true }).click();
   await page.getByRole('listitem', { name: TITLE }).getByRole('link', { name: TITLE }).click();
   await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+  // The approver opens the passport copy before deciding.
+  const dl = page.waitForEvent('download');
+  await page.getByRole('list', { name: 'Files' }).getByRole('link', { name: 'Passport copy.pdf' }).click();
+  expect(readFileSync(await (await dl).path()).equals(PDF)).toBe(true);
+  await expect(page.getByLabel('Add a file')).toHaveCount(0);
   await page.getByLabel('Comment or reason').fill('Signed copy is ready at the office.');
   await page.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByText('Approved', { exact: true })).toBeVisible();
