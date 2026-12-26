@@ -1,4 +1,5 @@
 import { assemble, fit, pdfString, widthOf, winAnsi } from '../rpt/export';
+import { qrOps, verifyUrl } from '../wfl/letter-pdf';
 
 /** One student's published result for a period, as exm.grade_cards returns it. */
 export interface GradeCard {
@@ -19,6 +20,8 @@ export interface GradeCard {
   creditsAttempted: number;
   creditsEarned: number;
   backlogs: number;
+  /** Printed with a QR code so anyone holding the card can check it online. */
+  verifyCode?: string;
   subjects: {
     code: string;
     name: string;
@@ -39,7 +42,7 @@ const num = (v: number | null | undefined, digits = 2) => (v === null || v === u
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
 
 /** Draws one A4 portrait page for a grade card. */
-function page(c: GradeCard): string {
+function page(c: GradeCard, verifyBase?: string): string {
   const W = 595;
   const H = 842;
   const M = 48;
@@ -63,6 +66,10 @@ function page(c: GradeCard): string {
   rule(1);
   y -= 10;
 
+  const verify = verifyBase && c.verifyCode ? verifyUrl(verifyBase, c.resultId, c.verifyCode) : null;
+  const QR = 64;
+  if (verify) ops.push(qrOps(verify, W - M - QR, y - QR + 4, QR));
+  const valueWidth = usable - 90 - (verify ? QR + 12 : 0);
   const pairs: [string, string][] = [
     ['Name', c.name],
     ['Enrolment no.', c.enrolmentNo],
@@ -71,7 +78,7 @@ function page(c: GradeCard): string {
   ];
   for (const [k, v] of pairs) {
     textAt(M, winAnsi(k), 9, true);
-    textAt(M + 90, fit(winAnsi(v), usable - 90, 10), 10);
+    textAt(M + 90, fit(winAnsi(v), valueWidth, 10), 10);
     y -= 15;
   }
   y -= 6;
@@ -139,11 +146,27 @@ function page(c: GradeCard): string {
   y -= 8;
   textAt(M, fit(winAnsi(`Printed from the published result. Reference ${c.resultId}.`), usable, 7.5), 7.5);
   y -= 11;
-  textAt(M, winAnsi("The college's records prevail; ask the examination office to verify this grade card."), 7.5);
+  textAt(
+    M,
+    fit(
+      winAnsi(
+        verify
+          ? `Check it is genuine: scan the code, or open ${verify.split('?')[0]} and enter the reference above with check code ${c.verifyCode}.`
+          : "The college's records prevail; ask the examination office to verify this grade card.",
+      ),
+      usable,
+      7.5,
+    ),
+    7.5,
+  );
   return ops.join('\n');
 }
 
 /** A PDF with one grade card per page. */
-export function gradeCardsPdf(cards: GradeCard[]): Buffer {
-  return assemble(cards.map(page), 595, 842);
+export function gradeCardsPdf(cards: GradeCard[], verifyBase?: string): Buffer {
+  return assemble(
+    cards.map((c) => page(c, verifyBase)),
+    595,
+    842,
+  );
 }

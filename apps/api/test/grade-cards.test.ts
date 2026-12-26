@@ -107,4 +107,35 @@ describe('grade cards', () => {
     expect((await asha.get(`/me/enrolments/${ids.Chitra}/grade-cards/1`)).status).toBe(404);
     expect((await asha.get(`/result-runs/${ids.run}/grade-cards`)).status).toBe(403);
   });
+
+  it('prints a check code and QR code that anyone can check online', async () => {
+    const r = (await owner((c) => c.query('select id, verify_code as code from exm.results where run_id = $1 and enrolment_id = $2', [ids.run, ids.Asha]))).rows[0];
+    expect(r.code).toMatch(/^[0-9A-F]{12}$/);
+    const text = Buffer.from((await pdf(asha, `/me/enrolments/${ids.Asha}/grade-cards/1`)).body).toString('latin1');
+    expect(text).toContain(`check code ${r.code}`);
+    expect(text).toContain(' re\n');
+    const check = (number: string, code: string) => request(t.http).get('/api/v1/public/verify').query({ number, code });
+    const ok = await check(r.id.toUpperCase(), r.code);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toMatchObject({
+      kind: 'grade card', number: r.id, issuedTo: expect.stringContaining('Asha'), superseded: false, cancelled: false,
+      details: { Result: expect.any(String), SGPA: expect.any(String), CGPA: expect.any(String) },
+    });
+    expect(ok.body.title).toMatch(/^Grade card, /);
+    expect((await check(r.id, 'ABCDEF123456')).status).toBe(404);
+
+    // A card from a revision since replaced says so.
+    const later = await owner(async (c) => {
+      await c.query('begin');
+      await c.query('alter table exm.result_runs disable trigger check_run');
+      await c.query('alter table exm.result_runs disable trigger notify');
+      await c.query(`update exm.result_runs set status = 'superseded' where id = $1`, [ids.run]);
+      await c.query('alter table exm.result_runs enable trigger check_run');
+      await c.query('alter table exm.result_runs enable trigger notify');
+      const v = (await c.query('select ops.verify_document($1, $2) as v', [r.id, r.code])).rows[0].v;
+      await c.query('rollback');
+      return v;
+    });
+    expect(later).toMatchObject({ kind: 'grade card', superseded: true });
+  });
 });
