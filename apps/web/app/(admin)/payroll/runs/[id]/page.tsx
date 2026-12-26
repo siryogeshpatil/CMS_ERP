@@ -117,7 +117,7 @@ function FilingsSection({ id }: { id: string }) {
   );
 }
 
-const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const inr = (n: number) => `${n < 0 ? '−' : ''}₹${Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 export default function PayrollRunPage() {
   const { id } = useParams<{ id: string }>();

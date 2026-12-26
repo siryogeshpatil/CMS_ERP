@@ -115,31 +115,80 @@ export interface Arrear {
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const monthName = (m: string) => `${MONTH_NAMES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
-/** Adds an arrears earning line and the arrears of each deduction to a month's payslip. */
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Adds the arrears of earlier months to a month's payslip as one earnings line: positive for a
+ * revision that raised pay, negative (a recovery of salary overpaid) for one that lowered it. The
+ * arrears of each deduction go onto that deduction's line; a deduction taken too much before is
+ * given back by lowering this month's line, or, when this month has no such line, on the arrears line.
+ */
 export function withArrears(r: ReturnType<typeof computePayslip>, arrears: Arrear[]) {
   const lines = r.lines.map((l) => ({ ...l }));
-  lines.push({
-    code: 'ARREARS',
-    name: 'Arrears',
-    kind: 'earning',
-    amount: arrears.reduce((x, a) => x + a.earnings, 0),
-    basis: `Revised pay for ${arrears.map((a) => `${monthName(a.month)} (${inr(a.earnings)})`).join(', ')}`,
-  });
+  let earnings = arrears.reduce((x, a) => x + a.earnings, 0);
+  const notes = arrears.map((a) => `${monthName(a.month)} (${a.earnings < 0 ? '−' : ''}${inr(Math.abs(a.earnings))})`);
   const extra = new Map<string, { name: string; amount: number }>();
   for (const a of arrears) {
     for (const [code, d] of Object.entries(a.deductions)) extra.set(code, { name: d.name, amount: (extra.get(code)?.amount ?? 0) + d.amount });
   }
   for (const [code, d] of extra) {
     const at = lines.find((l) => l.kind === 'deduction' && l.code.toUpperCase() === code.toUpperCase());
-    const note = `${inr(d.amount)} on arrears`;
-    if (at) {
-      at.amount += d.amount;
+    if (d.amount >= 0) {
+      const note = `${inr(d.amount)} on arrears`;
+      if (at) {
+        at.amount += d.amount;
+        at.basis = at.basis ? `${at.basis}; ${note}` : note;
+      } else lines.push({ code, name: d.name, kind: 'deduction', amount: d.amount, basis: note });
+      continue;
+    }
+    // Deducted too much in the overpaid months: give it back.
+    const back = Math.min(-d.amount, at?.amount ?? 0);
+    if (at && back > 0) {
+      at.amount = round2(at.amount - back);
+      const note = `${inr(back)} less for the months recovered`;
       at.basis = at.basis ? `${at.basis}; ${note}` : note;
-    } else lines.push({ code, name: d.name, kind: 'deduction', amount: d.amount, basis: note });
+    }
+    const rest = round2(-d.amount - back);
+    if (rest > 0) {
+      earnings += rest;
+      notes.push(`${d.name} deducted ${inr(rest)} too much`);
+    }
   }
-  const gross = lines.filter((l) => l.kind === 'earning').reduce((x, l) => x + l.amount, 0);
-  const deductions = lines.filter((l) => l.kind === 'deduction').reduce((x, l) => x + l.amount, 0);
-  return { lines, gross, deductions, net: gross - deductions };
+  earnings = round2(earnings);
+  if (earnings !== 0) {
+    lines.push({
+      code: 'ARREARS',
+      name: earnings > 0 ? 'Arrears' : 'Salary recovery',
+      kind: 'earning',
+      amount: earnings,
+      basis: `${earnings > 0 ? 'Revised pay for' : 'Pay revised down for'} ${notes.join(', ')}`,
+    });
+  }
+  const gross = round2(lines.filter((l) => l.kind === 'earning').reduce((x, l) => x + l.amount, 0));
+  const deductions = round2(lines.filter((l) => l.kind === 'deduction').reduce((x, l) => x + l.amount, 0));
+  return { lines, gross, deductions, net: round2(gross - deductions) };
+}
+
+/**
+ * Adds arrears, but never recovers more in one month than leaves the net pay at zero: the latest
+ * months recovered are recovered in part, and what is left is recovered in the next payroll.
+ * Returns the payslip and the arrears as settled.
+ */
+export function settleArrears(r: ReturnType<typeof computePayslip>, arrears: Arrear[]) {
+  let out = withArrears(r, arrears);
+  if (out.net >= 0) return { r: out, arrears };
+  let over = -out.net;
+  const settled = arrears.map((a) => ({ ...a }));
+  for (let i = settled.length - 1; i >= 0 && over > 0; i--) {
+    const a = settled[i];
+    if (a.earnings >= 0) continue;
+    const less = Math.min(over, -a.earnings);
+    a.earnings = round2(a.earnings + less);
+    over = round2(over - less);
+  }
+  const kept = settled.filter((a) => a.earnings !== 0 || Object.keys(a.deductions).length);
+  out = withArrears(r, kept);
+  return { r: out, arrears: kept };
 }
 
 /** Payroll: salary components, staff salary structures, monthly runs and payslips. */
@@ -410,8 +459,8 @@ export class PayrollService {
       const payable = Math.max(0, serviceDays - s.lop);
       const lines = await this.structureLines(tx, s.structureId);
       let r = computePayslip(lines, daysInMonth, payable);
-      const arrears = await this.arrears(tx, s.id, start, tax?.component.code ?? null);
-      if (arrears.length) r = withArrears(r, arrears);
+      let arrears = await this.arrears(tx, s.id, start, tax?.component.code ?? null);
+      if (arrears.length) ({ r, arrears } = settleArrears(r, arrears));
       if (tax) r = await this.withTax(tx, tax, s.id, start, r, computePayslip(lines, daysInMonth, daysInMonth).gross);
       await tx.query(
         `insert into pay.payslips (group_id, institution_id, run_id, staff_id, structure_id, days_in_month, service_days, lop_days, payable_days, gross, deductions, net, lines, arrears)
@@ -457,8 +506,8 @@ export class PayrollService {
       const revised = computePayslip(await this.structureLines(tx, m.structureId), m.daysInMonth, m.payableDays);
       // What the month's own payslip paid for that month, leaving out arrears it paid for earlier ones.
       const ownEarnings = m.gross - m.own.reduce((x, a) => x + a.earnings, 0);
-      const earnings = revised.gross - ownEarnings - m.settled.reduce((x, a) => x + a.earnings, 0);
-      if (earnings <= 0) continue;
+      const earnings = round2(revised.gross - ownEarnings - m.settled.reduce((x, a) => x + a.earnings, 0));
+      if (earnings === 0) continue;
       const deductions: Record<string, { name: string; amount: number }> = {};
       for (const l of revised.lines) {
         if (l.kind !== 'deduction' || l.code.toUpperCase() === tax) continue;
@@ -466,7 +515,9 @@ export class PayrollService {
           m.lines.filter((x) => x.kind === 'deduction' && x.code.toUpperCase() === l.code.toUpperCase()).reduce((x, y) => x + y.amount, 0) -
           m.own.reduce((x, a) => x + (a.deductions[l.code]?.amount ?? 0), 0) +
           m.settled.reduce((x, a) => x + (a.deductions[l.code]?.amount ?? 0), 0);
-        if (l.amount - before > 0) deductions[l.code] = { name: l.name, amount: l.amount - before };
+        const diff = round2(l.amount - before);
+        // A rise owes more of a deduction; a cut gives back what was deducted too much.
+        if (earnings > 0 ? diff > 0 : diff < 0) deductions[l.code] = { name: l.name, amount: diff };
       }
       out.push({ month: m.month, structureId: m.structureId, earnings, deductions });
     }

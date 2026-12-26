@@ -17,7 +17,7 @@ export interface PayslipData {
   lines: { name: string; kind: 'earning' | 'deduction'; amount: number; basis?: string }[];
 }
 
-const rupees = (n: number) => `Rs. ${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const rupees = (n: number) => `${n < 0 ? '-' : ''}Rs. ${Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** A portrait A4 payslip: who, days, earnings beside deductions, and net pay. */
 export function payslipPdf(p: PayslipData): Buffer {

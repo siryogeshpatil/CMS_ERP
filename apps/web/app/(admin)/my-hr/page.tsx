@@ -393,7 +393,7 @@ function MyAttendance() {
 
 function MyPayslips() {
   const r = useResource<{ data: { id: string; institutionName: string; month: string; gross: number; deductions: number; net: number }[] }>('/me/payslips');
-  const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const inr = (n: number) => `${n < 0 ? '−' : ''}₹${Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
   return (
     <section aria-label="My payslips" className="rounded-lg border border-line bg-white p-4 text-sm">
       <h2 className="mb-2 text-base font-semibold text-navy">My payslips</h2>
