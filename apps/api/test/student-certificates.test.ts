@@ -126,3 +126,33 @@ describe('certificates the college issues to students', () => {
     expect((again.body.data as Place[])[0].certificates[0].number).toMatch(/\/00002$/);
   });
 });
+
+describe('checking a certificate online', () => {
+  const check = (number: string, code: string) => request(t.http).get('/api/v1/public/verify').query({ number, code });
+
+  it('shows anyone with the number and check code whether it is genuine, and nothing more', async () => {
+    const [cancelled, current] = (
+      await owner((x) =>
+        x.query(`select c.number, c.verify_code as code from stu.certificates c where c.enrolment_id = $1 order by c.created_at`, [ids.Asha]),
+      )
+    ).rows as { number: string; code: string }[];
+    expect(current.code).toMatch(/^[0-9A-F]{12}$/);
+    const ok = await check(current.number, current.code.toLowerCase());
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toEqual({
+      kind: 'certificate', number: current.number, title: 'Character certificate', issuedTo: expect.stringContaining('Asha'),
+      institution: expect.any(String), issuedOn: expect.any(String), cancelled: false, cancelledOn: null,
+    });
+    expect((await check(cancelled.number, cancelled.code)).body).toMatchObject({ cancelled: true, cancelledOn: expect.any(String) });
+    // A wrong code, another certificate's code, or a number alone shows nothing.
+    expect((await check(current.number, 'ABCDEF123456')).status).toBe(404);
+    expect((await check(current.number, cancelled.code)).status).toBe(404);
+    expect((await check(current.number, '')).status).toBe(422);
+
+    // The PDF carries the check code and a link to the check page.
+    const file = await pdf(asha, `/me/enrolments/${ids.Asha}/certificates/${(await asha.get(`/me/enrolments/${ids.Asha}/certificates`)).body.data[0].id}/file`);
+    const text = (file.body as Buffer).toString('latin1');
+    expect(text).toContain(`check code ${current.code}`);
+    expect(text).toContain('/verify');
+  });
+});

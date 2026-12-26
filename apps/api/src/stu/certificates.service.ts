@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccessContext, Target } from '../auth/access';
+import { APP_CONFIG, type AppConfig } from '../common/config';
 import { DbService, type Tx } from '../common/db.service';
 import { conflict, notFound, Problem } from '../common/problem';
 import { uuid } from '../common/validation';
-import { letterPdf } from '../wfl/letter-pdf';
+import { letterPdf, verifyUrl } from '../wfl/letter-pdf';
 
 /** Placeholders a certificate template may use, filled from the student's record when it is issued. */
 export const CERTIFICATE_PLACEHOLDERS = [
@@ -52,7 +53,10 @@ const CERT_COLS = `c.id, c.number, c.title, c.body, c.remarks, c.issued_on::text
 /** Certificates the college issues to students: its templates, issuing and cancelling, and the student's own copies. */
 @Injectable()
 export class StudentCertificatesService {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   // ------------------------------------------------------------ templates
 
@@ -147,7 +151,7 @@ export class StudentCertificatesService {
       return this.pdf(
         (
           await tx.query(
-            `select number, title, body, signatory, institution_name as "institutionName", issued_on::text as "issuedOn" from stu.certificates where id = $1`,
+            `select number, title, body, signatory, institution_name as "institutionName", issued_on::text as "issuedOn", verify_code as "verifyCode" from stu.certificates where id = $1`,
             [id],
           )
         ).rows[0],
@@ -165,7 +169,7 @@ export class StudentCertificatesService {
     return this.portal(access, async (tx) => {
       const l = (
         await tx.query(
-          `select number, title, body, signatory, institution_name as "institutionName", issued_on as "issuedOn" from portal.certificate($1, $2)`,
+          `select number, title, body, signatory, institution_name as "institutionName", issued_on as "issuedOn", verify_code as "verifyCode" from portal.certificate($1, $2)`,
           [enrolmentId, id],
         )
       ).rows[0];
@@ -176,8 +180,9 @@ export class StudentCertificatesService {
 
   // ------------------------------------------------------------ helpers
 
-  private pdf(l: { number: string; title: string; body: string; signatory: string; institutionName: string; issuedOn: string }) {
-    return { filename: `${l.number.replace(/[^A-Za-z0-9-]+/g, '-')}.pdf`, content: letterPdf(l) };
+  private pdf({ verifyCode, ...l }: { number: string; title: string; body: string; signatory: string; institutionName: string; issuedOn: string; verifyCode: string }) {
+    const verify = { url: verifyUrl(this.config.WEB_BASE_URL, l.number, verifyCode), code: verifyCode };
+    return { filename: `${l.number.replace(/[^A-Za-z0-9-]+/g, '-')}.pdf`, content: letterPdf({ ...l, verify }) };
   }
 
   private async listIn(tx: Tx, access: AccessContext, studentId: string) {

@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import { assemble, pdfString, widthOf, winAnsi } from '../rpt/export';
 
 export interface Letter {
@@ -7,6 +8,24 @@ export interface Letter {
   signatory: string;
   institutionName: string;
   issuedOn: string;
+  /** Where anyone can check it is genuine, and its check code; printed with a QR code. */
+  verify?: { url: string; code: string };
+}
+
+/** The page where a certificate or letter is checked, with its number and code filled in. */
+export const verifyUrl = (base: string, number: string, code: string) =>
+  `${base.replace(/\/+$/, '')}/verify?number=${encodeURIComponent(number)}&code=${encodeURIComponent(code)}`;
+
+/** PDF drawing operators for a QR code of `text`, its bottom-left corner at (x, y), `size` points wide. */
+export function qrOps(text: string, x: number, y: number, size: number): string {
+  const m = QRCode.create(text, { errorCorrectionLevel: 'M' }).modules;
+  const cell = size / m.size;
+  const out: string[] = ['0 g'];
+  for (let r = 0; r < m.size; r++)
+    for (let c = 0; c < m.size; c++)
+      if (m.get(r, c)) out.push(`${(x + c * cell).toFixed(2)} ${(y + size - (r + 1) * cell).toFixed(2)} ${cell.toFixed(2)} ${cell.toFixed(2)} re`);
+  out.push('f');
+  return out.join('\n');
 }
 
 /** Breaks text into lines that fit a width, keeping the writer's own line breaks and blank lines. */
@@ -73,12 +92,19 @@ export function letterPdf(l: Letter): Buffer {
     if (line) text(line, M, 11);
     y -= 17;
   }
-  if (y < M + 100) newPage();
+  if (y < M + (l.verify ? 200 : 100)) newPage();
   y -= 40;
   const sigX = W - M - Math.max(widthOf(winAnsi(`For ${l.institutionName}`), 11, true), widthOf(winAnsi(l.signatory), 11));
   text(winAnsi(`For ${l.institutionName}`), sigX, 11, true);
   y -= 56;
   text(winAnsi(l.signatory), sigX, 11);
+  if (l.verify) {
+    ops.push(qrOps(l.verify.url, M, M - 10, 72));
+    const at = M + 84;
+    ops.push(`BT /F2 9 Tf ${at} ${(M + 46).toFixed(2)} Td ${pdfString('Check that this is genuine')} Tj ET`);
+    ops.push(`BT /F1 8 Tf ${at} ${(M + 32).toFixed(2)} Td ${pdfString(winAnsi(`Scan the code, or open ${l.verify.url.split('?')[0]}`))} Tj ET`);
+    ops.push(`BT /F1 8 Tf ${at} ${(M + 20).toFixed(2)} Td ${pdfString(winAnsi(`and enter the reference above with check code ${l.verify.code}.`))} Tj ET`);
+  }
   pages.push(ops.join('\n'));
   const footer = winAnsi(`Issued electronically on ${longDate(l.issuedOn)} under reference ${l.number}.`);
   return assemble(
