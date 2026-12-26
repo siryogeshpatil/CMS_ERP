@@ -21,6 +21,8 @@ interface Subject {
   waiting: number;
   /** Why the student was passed over when a seat came free, if they were. */
   waitlistNote: string | null;
+  /** Why the college is not running it this time, when it has been withdrawn. */
+  withdrawn: string | null;
 }
 interface Window {
   id: string;
@@ -101,11 +103,14 @@ export default function PortalElectives() {
                               {blocked ? ` · pass ${s.missingPrerequisites.join(', ')} first` : ''}
                               {s.waitlistId ? ` · you are number ${s.waitlistPosition} on the waitlist` : full && s.waiting ? ` · ${s.waiting} waiting` : ''}
                             </p>
-                            {s.waitlistNote && !s.waitlistId && !s.registrationId ? (
+                            {s.withdrawn ? <p className="text-amber-800">This subject will not run: {s.withdrawn}.</p> : null}
+                            {s.waitlistNote && !s.waitlistId && !s.registrationId && !s.withdrawn ? (
                               <p className="text-amber-800">A seat came free but you could not take it: {s.waitlistNote}.</p>
                             ) : null}
                           </div>
-                          {s.registrationId ? (
+                          {s.withdrawn ? (
+                            <Badge tone="bad">Not running</Badge>
+                          ) : s.registrationId ? (
                             <div className="flex items-center gap-2">
                               <Badge tone="good">Registered</Badge>
                               {w.open ? (

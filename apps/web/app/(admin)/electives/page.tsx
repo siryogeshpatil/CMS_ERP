@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { errorText, useResource } from '@/components/academics';
+import { ConfirmAction, errorText, useResource } from '@/components/academics';
 import { useInstitutionChoice } from '@/components/library';
 import { Alert, Badge, Button, Dialog, Field, Input, PageHeader, Select } from '@/components/ui';
 import { api, get, type Page, post } from '@/lib/api';
@@ -24,7 +24,8 @@ interface WindowDetail extends WindowRow {
   seats: Record<string, number>;
   groups: string[];
   incomplete: number;
-  subjects: { subjectId: string; code: string; name: string; group: string; credits: number; registered: number; waiting: number; seats: number | null; prerequisites: string[] }[];
+  subjects: { subjectId: string; code: string; name: string; group: string; credits: number; registered: number; waiting: number; seats: number | null; prerequisites: string[];
+    minimum: number | null; withdrawn: { reason: string; students: number; at: string; by: string | null } | null }[];
   students: {
     enrolmentId: string;
     enrolmentNo: string;
@@ -48,6 +49,7 @@ export default function ElectivesPage() {
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState({ batchId: '', periodSeq: '1', opensOn: '', closesOn: '', choicesPerGroup: '1' });
   const [seats, setSeats] = useState<Record<string, string>>({});
+  const [minimums, setMinimums] = useState<Record<string, string>>({});
   const [registering, setRegistering] = useState(false);
   const [reg, setReg] = useState({ enrolmentId: '', subjectId: '', waiverReason: '' });
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +65,7 @@ export default function ElectivesPage() {
   const w = detail.data;
   useEffect(() => {
     if (w) setSeats(Object.fromEntries(w.subjects.map((s) => [s.subjectId, s.seats === null ? '' : String(s.seats)])));
+    if (w) setMinimums(Object.fromEntries(w.subjects.map((s) => [s.subjectId, s.minimum === null ? '' : String(s.minimum)])));
   }, [w]);
 
   const run = async (fn: () => Promise<unknown>, done?: string) => {
@@ -155,13 +158,13 @@ export default function ElectivesPage() {
                   busy={busy}
                   onClick={() =>
                     run(async () => {
-                      const body = Object.fromEntries(Object.entries(seats).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)]));
-                      await api('PATCH', `/elective-windows/${w.id}`, { ifMatch: w.version, body: { seats: body } });
+                      const numbers = (m: Record<string, string>) => Object.fromEntries(Object.entries(m).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)]));
+                      await api('PATCH', `/elective-windows/${w.id}`, { ifMatch: w.version, body: { seats: numbers(seats), minimums: numbers(minimums) } });
                       reload();
                     }, 'Seats saved.')
                   }
                 >
-                  Save seats
+                  Save seats and minimums
                 </Button>
               ) : null}
             </div>
@@ -173,6 +176,7 @@ export default function ElectivesPage() {
                   <th className="py-1">Prerequisites</th>
                   <th className="py-1">Registered</th>
                   <th className="py-1">Seats (blank for no limit)</th>
+                  <th className="py-1">Fewest students to run</th>
                 </tr>
               </thead>
               <tbody>
@@ -197,6 +201,44 @@ export default function ElectivesPage() {
                         value={seats[s.subjectId] ?? ''}
                         onChange={(e) => setSeats({ ...seats, [s.subjectId]: e.target.value })}
                       />
+                    </td>
+                    <td className="py-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Input
+                          aria-label={`Minimum: ${s.code}`}
+                          type="number"
+                          min={1}
+                          className="w-24"
+                          disabled={!manage || !!s.withdrawn}
+                          value={minimums[s.subjectId] ?? ''}
+                          onChange={(e) => setMinimums({ ...minimums, [s.subjectId]: e.target.value })}
+                        />
+                        {s.withdrawn ? (
+                          <>
+                            <Badge tone="bad">Withdrawn</Badge>
+                            <span className="text-xs text-muted">{s.withdrawn.reason}</span>
+                            {manage ? (
+                              <Button variant="ghost" disabled={busy} onClick={() => run(async () => (await post(`/elective-windows/${w.id}/subjects/${s.subjectId}/reoffer`), reload()), `${s.code} is offered again.`)}>
+                                Offer again
+                              </Button>
+                            ) : null}
+                          </>
+                        ) : s.minimum !== null && s.registered < s.minimum ? (
+                          <>
+                            <Badge tone="warn">{s.minimum - s.registered} short</Badge>
+                            {manage ? (
+                              <ConfirmAction
+                                label={`Withdraw ${s.code}`}
+                                title={`Withdraw ${s.code} ${s.name}`}
+                                danger
+                                message={`${s.registered} of the ${s.minimum} students needed chose it. Their registrations are dropped and they are told to choose another elective.`}
+                                run={(reason) => post(`/elective-windows/${w.id}/withdraw-subject`, { subjectId: s.subjectId, reason })}
+                                onDone={reload}
+                              />
+                            ) : null}
+                          </>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ))}

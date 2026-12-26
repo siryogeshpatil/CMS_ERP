@@ -8,6 +8,7 @@ import { uuid } from '../common/validation';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'a date as YYYY-MM-DD');
 const seats = z.record(uuid, z.number().int().min(0).max(5000));
+const minimums = z.record(uuid, z.number().int().min(1).max(5000));
 export const prerequisitesPut = z.strictObject({ requires: z.array(uuid).max(20) });
 export const windowCreate = z
   .strictObject({
@@ -17,6 +18,7 @@ export const windowCreate = z
     closesOn: isoDate,
     choicesPerGroup: z.number().int().min(1).max(10).default(1),
     seats: seats.default({}),
+    minimums: minimums.default({}),
   })
   .refine((w) => w.closesOn >= w.opensOn, { path: ['closesOn'], message: 'must be on or after the opening date' });
 export const windowUpdate = z.strictObject({
@@ -24,13 +26,15 @@ export const windowUpdate = z.strictObject({
   closesOn: isoDate.optional(),
   choicesPerGroup: z.number().int().min(1).max(10).optional(),
   seats: seats.optional(),
+  minimums: minimums.optional(),
 });
+export const subjectWithdrawPost = z.strictObject({ subjectId: uuid, reason: z.string().trim().min(5).max(500) });
 export const windowListQuery = z.object({ batchId: uuid.optional(), institutionId: uuid.optional() });
 export const officeRegisterPost = z.strictObject({ enrolmentId: uuid, subjectId: uuid, waiverReason: z.string().trim().min(3).max(500).optional() });
 export const myRegisterPost = z.strictObject({ windowId: uuid, subjectId: uuid });
 
 const WINDOW = `w.id, w.version, w.batch_id as "batchId", b.code as "batchCode", b.name as "batchName", w.period_seq as "periodSeq", pp.label as "periodLabel",
-  w.opens_on as "opensOn", w.closes_on as "closesOn", w.choices_per_group as "choicesPerGroup", w.seats, w.institution_id as "institutionId"`;
+  w.opens_on as "opensOn", w.closes_on as "closesOn", w.choices_per_group as "choicesPerGroup", w.seats, w.minimums, w.institution_id as "institutionId"`;
 const WINDOW_FROM = `stu.elective_windows w join acad.batches b on b.id = w.batch_id
   join acad.programme_periods pp on pp.programme_version_id = b.programme_version_id and pp.seq_no = w.period_seq`;
 
@@ -90,9 +94,9 @@ export class ElectivesService {
       const t = await this.batchTarget(tx, input.batchId);
       access.assert('stu.enrolment.manage', t);
       const { rows } = await tx.query(
-        `insert into stu.elective_windows (group_id, institution_id, batch_id, period_seq, opens_on, closes_on, choices_per_group, seats, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) returning id`,
-        [t.groupId, t.institutionId, input.batchId, input.periodSeq, input.opensOn, input.closesOn, input.choicesPerGroup, JSON.stringify(input.seats), access.user.id],
+        `insert into stu.elective_windows (group_id, institution_id, batch_id, period_seq, opens_on, closes_on, choices_per_group, seats, minimums, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $10, $9, $9) returning id`,
+        [t.groupId, t.institutionId, input.batchId, input.periodSeq, input.opensOn, input.closesOn, input.choicesPerGroup, JSON.stringify(input.seats), access.user.id, JSON.stringify(input.minimums)],
       );
       return this.windowIn(tx, access, rows[0].id);
     });
@@ -106,8 +110,8 @@ export class ElectivesService {
       if (next.closesOn < next.opensOn) throw new Problem(422, 'validation', 'Validation failed', 'Check the dates', [{ path: 'closesOn', message: 'must be on or after the opening date' }]);
       const u = await tx.query(
         `update stu.elective_windows set opens_on = $3, closes_on = $4, choices_per_group = coalesce($5, choices_per_group), seats = coalesce($6::jsonb, seats),
-                updated_by = app.current_user_id() where id = $1 and version = $2`,
-        [id, version, next.opensOn, next.closesOn, input.choicesPerGroup ?? null, input.seats ? JSON.stringify(input.seats) : null],
+                minimums = coalesce($7::jsonb, minimums), updated_by = app.current_user_id() where id = $1 and version = $2`,
+        [id, version, next.opensOn, next.closesOn, input.choicesPerGroup ?? null, input.seats ? JSON.stringify(input.seats) : null, input.minimums ? JSON.stringify(input.minimums) : null],
       );
       if (!u.rowCount) throw new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
       return this.windowIn(tx, access, id);
@@ -127,6 +131,28 @@ export class ElectivesService {
          values ($1, $2, $3, $4, $5, '', 'office', $6, $7, $7)`,
         [w.target.groupId, w.target.institutionId, windowId, input.enrolmentId, input.subjectId, input.waiverReason ?? null, access.user.id],
       );
+      return this.windowIn(tx, access, windowId);
+    });
+  }
+
+  /** Withdraws a subject too few students chose; those who chose it are told to choose again. */
+  withdrawSubject(access: AccessContext, windowId: string, input: z.infer<typeof subjectWithdrawPost>) {
+    return this.db.tx(access, async (tx) => {
+      const w = await this.windowIn(tx, access, windowId);
+      access.assert('stu.enrolment.manage', w.target);
+      if (!w.subjects.some((x) => x.subjectId === input.subjectId)) throw notFound('Subject');
+      await tx.query('select stu.withdraw_elective($1, $2, $3)', [windowId, input.subjectId, input.reason]);
+      return this.windowIn(tx, access, windowId);
+    });
+  }
+
+  /** Offers a withdrawn subject again; students choose it afresh. */
+  reofferSubject(access: AccessContext, windowId: string, subjectId: string) {
+    return this.db.tx(access, async (tx) => {
+      const w = await this.windowIn(tx, access, windowId);
+      access.assert('stu.enrolment.manage', w.target);
+      const r = await tx.query('delete from stu.elective_withdrawals where window_id = $1 and subject_id = $2', [windowId, subjectId]);
+      if (!r.rowCount) throw notFound('Withdrawn subject');
       return this.windowIn(tx, access, windowId);
     });
   }
@@ -196,13 +222,19 @@ export class ElectivesService {
                 coalesce(cs.credits_override, sub.credits)::float8 as credits,
                 (select count(*)::int from stu.subject_registrations r where r.window_id = $1 and r.subject_id = sub.id and r.status = 'registered') as registered,
                 (select count(*)::int from stu.elective_waitlist q where q.window_id = $1 and q.subject_id = sub.id and q.status = 'waiting') as waiting,
+                (select jsonb_build_object('reason', x.reason, 'students', x.students, 'at', x.created_at, 'by', u.display_name)
+                   from stu.elective_withdrawals x left join iam.users u on u.id = x.created_by where x.window_id = $1 and x.subject_id = sub.id) as withdrawn,
                 coalesce((select array_agg(rs.code::text order by rs.code) from acad.subject_prerequisites x join acad.subjects rs on rs.id = x.requires_subject_id
                            where x.subject_id = sub.id), '{}') as prerequisites
            from acad.curriculum_subjects cs join acad.subjects sub on sub.id = cs.subject_id
           where cs.programme_period_id = $2 and cs.is_elective order by 4, 2`,
         [id, w.periodId],
       )
-    ).rows.map((s) => ({ ...s, seats: (w.seats as Record<string, number>)[s.subjectId] ?? null }));
+    ).rows.map((s) => ({
+      ...s,
+      seats: (w.seats as Record<string, number>)[s.subjectId] ?? null,
+      minimum: (w.minimums as Record<string, number>)[s.subjectId] ?? null,
+    }));
     const students = (
       await tx.query(
         `select e.id as "enrolmentId", e.enrolment_no::text as "enrolmentNo", concat_ws(' ', s.first_name, s.middle_name, s.last_name) as name,
