@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. The office attaches the exam form to an announcement for students, publishes it,
+// Runs after the category approval stories. The office attaches the exam form to an announcement for students, publishes it,
 // and Tanvi downloads the form from her notifications on her phone.
 test.describe.configure({ mode: 'serial' });
 

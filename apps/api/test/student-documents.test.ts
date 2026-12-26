@@ -153,3 +153,52 @@ describe('the student', () => {
     expect(r.body.data.find((x: { studentId: string }) => x.studentId === ids.ashaStudent)).toBeUndefined();
   });
 });
+
+describe('documents that expire', () => {
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  type Expiring = Doc & { expires: boolean; file: (Doc['file'] & { validUntil: string | null; expired: boolean; expiresSoon: boolean }) | null };
+  const mine = async () => ((await asha.get(`/me/enrolments/${ids.Asha}/documents`)).body.data as Expiring[]).find((d) => d.typeCode === 'domicile')!;
+
+  it('needs a valid-until date to verify one, and shows when it runs out', async () => {
+    const ty = await instA.post('/document-types', { institutionId: w.institutions.a, code: 'domicile', label: 'Domicile certificate', expires: true });
+    expect(ty.status, JSON.stringify(ty.body)).toBe(201);
+    expect(ty.body.expires).toBe(true);
+    types.domicile = ty.body;
+    const up = await send(asha, `/me/enrolments/${ids.Asha}/documents?typeId=${types.domicile.id}`, PDF, 'domicile.pdf');
+    expect(up.status, JSON.stringify(up.body)).toBe(200);
+    let f = (await mine()).file!;
+    expect((await instA.postIf(`/student-documents/${f.id}/accept`, f.version, {})).status).toBe(422);
+    expect((await instA.postIf(`/student-documents/${f.id}/accept`, f.version, { validUntil: day(-1) })).status).toBe(422);
+    const ok = await instA.postIf(`/student-documents/${f.id}/accept`, f.version, { validUntil: day(20) });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    f = (await mine()).file!;
+    expect(f).toMatchObject({ status: 'accepted', validUntil: day(20), expired: false, expiresSoon: true });
+    // Still valid: a new upload is refused, and the date cannot be changed afterwards.
+    expect((await send(asha, `/me/enrolments/${ids.Asha}/documents?typeId=${types.domicile.id}`, PDF, 'again.pdf')).status).toBe(409);
+    await expect(owner((c) => c.query(`update stu.student_documents set valid_until = $2 where id = $1`, [f.id, day(400)]))).rejects.toMatchObject({ code: '55000' });
+    // A type that does not expire keeps no date.
+    expect(doc((await docsOf(instA))[0], 'photo').file).toMatchObject({ status: 'accepted' });
+  });
+
+  it('counts an expired document as needing a new one, which takes its place', async () => {
+    const old = (await mine()).file!;
+    await owner(async (c) => {
+      await c.query('begin');
+      await c.query('alter table stu.student_documents disable trigger check_row');
+      await c.query('update stu.student_documents set valid_until = $2 where id = $1', [old.id, day(-3)]);
+      await c.query('alter table stu.student_documents enable trigger check_row');
+      await c.query('commit');
+    });
+    expect((await mine()).file).toMatchObject({ expired: true, expiresSoon: false });
+    const pending = (await instA.get(`/student-documents/pending?institutionId=${w.institutions.a}`)).body.data.find((x: { studentId: string }) => x.studentId === ids.ashaStudent);
+    expect(pending.documents).toContainEqual({ label: 'Domicile certificate', status: 'expired' });
+
+    const up = await send(asha, `/me/enrolments/${ids.Asha}/documents?typeId=${types.domicile.id}`, PDF, 'domicile 2027.pdf');
+    expect(up.status, JSON.stringify(up.body)).toBe(200);
+    const now = (await mine()).file!;
+    expect(now).toMatchObject({ name: 'domicile 2027.pdf', status: 'uploaded', validUntil: null, expired: false });
+    expect((await owner((c) => c.query('select status from stu.student_documents where id = $1', [old.id]))).rows[0].status).toBe('replaced');
+    expect((await instA.postIf(`/student-documents/${now.id}/accept`, now.version, { validUntil: day(365) })).status).toBe(200);
+    expect((await instA.get(`/student-documents/pending?institutionId=${w.institutions.a}`)).body.data.find((x: { studentId: string }) => x.studentId === ids.ashaStudent)).toBeUndefined();
+  });
+});

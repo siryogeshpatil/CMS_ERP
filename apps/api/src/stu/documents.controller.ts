@@ -64,8 +64,8 @@ export class StudentDocumentController {
   }
 
   @Post(':id/accept') @HttpCode(200) @RequirePermission('stu.document.manage')
-  accept(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string) {
-    return this.s.decide(a, parseId(id), parseIfMatch(m), 'accepted', null);
+  accept(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown) {
+    return this.s.decide(a, parseId(id), parseIfMatch(m), 'accepted', null, parse(S.acceptPost, b ?? {}).validUntil);
   }
 
   @Post(':id/reject') @HttpCode(200) @RequirePermission('stu.document.manage')

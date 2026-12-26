@@ -15,6 +15,7 @@ interface DocType {
   label: string;
   required: boolean;
   studentUpload: boolean;
+  expires: boolean;
   active: boolean;
 }
 interface Pending {
@@ -22,9 +23,9 @@ interface Pending {
   studentNo: string;
   name: string;
   enrolmentNo: string | null;
-  documents: { label: string; status: 'missing' | 'uploaded' | 'rejected' }[];
+  documents: { label: string; status: 'missing' | 'uploaded' | 'rejected' | 'expired' }[];
 }
-const PENDING = { missing: 'missing', uploaded: 'waiting for verification', rejected: 'turned down' } as const;
+const PENDING = { missing: 'missing', uploaded: 'waiting for verification', rejected: 'turned down', expired: 'expired' } as const;
 
 /** The documents a college keeps on student records, and the students whose documents need attention. */
 export default function DocumentTypesPage() {
@@ -40,6 +41,7 @@ export default function DocumentTypesPage() {
     { name: 'label', label: 'Name', required: true },
     { name: 'required', label: 'Required of every student', type: 'checkbox' as const },
     { name: 'studentUpload', label: 'Students may upload it on the portal', type: 'checkbox' as const },
+    { name: 'expires', label: 'Expires (the office gives a valid-until date when verifying)', type: 'checkbox' as const },
     ...(editing !== 'new' ? [{ name: 'active', label: 'In use', type: 'checkbox' as const }] : []),
   ];
 
@@ -61,6 +63,7 @@ export default function DocumentTypesPage() {
               </p>
               <p className="text-muted">
                 {t.required ? 'Required' : 'Optional'} · {t.studentUpload ? 'students may upload' : 'the office adds it'}
+                {t.expires ? ' · expires' : ''}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -102,10 +105,10 @@ export default function DocumentTypesPage() {
           initial={
             editing === 'new'
               ? { studentUpload: 'true' }
-              : { label: editing.label, required: String(editing.required), studentUpload: String(editing.studentUpload), active: String(editing.active) }
+              : { label: editing.label, required: String(editing.required), studentUpload: String(editing.studentUpload), expires: String(editing.expires), active: String(editing.active) }
           }
           submit={(v) => {
-            const body = { label: v.label.trim(), required: v.required === 'true', studentUpload: v.studentUpload === 'true' };
+            const body = { label: v.label.trim(), required: v.required === 'true', studentUpload: v.studentUpload === 'true', expires: v.expires === 'true' };
             return editing === 'new'
               ? post('/document-types', { ...body, institutionId, code: v.code.trim() })
               : api('PATCH', `/document-types/${editing.id}`, { body: { ...body, active: v.active === 'true' }, ifMatch: editing.version });
