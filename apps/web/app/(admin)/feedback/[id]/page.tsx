@@ -13,18 +13,34 @@ import { useSession } from '@/lib/session';
 export default function FeedbackInstancePage() {
   const { id } = useParams<{ id: string }>();
   const { can } = useSession();
-  const r = useResource<Instance & { summary: Summary | null }>(`/feedback/instances/${id}`);
+  const r = useResource<
+    Instance & { summary: Summary | null; canRemind: boolean; reminders: { sentAt: string; students: number; sentBy: string | null }[] }
+  >(`/feedback/instances/${id}`);
   const [pooled, setPooled] = useState(false);
   const x = r.data;
   const pool = useResource<Summary & { instances: number }>(
     pooled && x ? `/feedback/report?formId=${x.formId}${x.subjectId ? `&subjectId=${x.subjectId}` : ''}${x.facultyUserId ? `&facultyUserId=${x.facultyUserId}` : ''}` : null,
   );
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   if (r.error) return <Alert>{errorText(r.error)}</Alert>;
   if (!x) return <p className="text-sm text-muted">Loading…</p>;
   const open = Date.now() < Date.parse(x.closesAt);
+  const started = Date.now() >= Date.parse(x.opensAt);
+  const remind = async () => {
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api<{ students: number }>('POST', `/feedback/instances/${id}/remind`);
+      setNotice(`Reminded ${res.students} student${res.students === 1 ? '' : 's'} who had not answered.`);
+      r.reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
   const closeNow = async () => {
     setError(null);
+    setNotice(null);
     try {
       await api('PATCH', `/feedback/instances/${id}`, { body: { closesAt: new Date().toISOString() }, ifMatch: x.version });
       r.reload();
@@ -44,15 +60,27 @@ export default function FeedbackInstancePage() {
         description={`${x.formName} (version ${x.versionNo}) · ${x.batchCode}${x.divisionCode ? ` · ${x.divisionCode}` : ''}${x.subjectCode ? ` · ${x.subjectCode} ${x.subjectName}` : ''}${x.facultyName ? ` · ${x.facultyName}` : ''}`}
         actions={
           open && can('fbk.form.manage') ? (
-            <Button variant="secondary" onClick={closeNow}>
-              Close now
-            </Button>
+            <div className="flex gap-2">
+              {x.canRemind && started && x.received < x.eligible ? (
+                <Button variant="secondary" onClick={remind}>
+                  Remind students who have not answered
+                </Button>
+              ) : null}
+              <Button variant="secondary" onClick={closeNow}>
+                Close now
+              </Button>
+            </div>
           ) : null
         }
       />
       {error ? (
         <div className="mb-4">
           <Alert>{error}</Alert>
+        </div>
+      ) : null}
+      {notice ? (
+        <div className="mb-4">
+          <Alert tone="success">{notice}</Alert>
         </div>
       ) : null}
       <section aria-label="Details" className="mb-6 flex flex-wrap gap-6 rounded-lg border border-line bg-white p-4 text-sm">
@@ -75,6 +103,21 @@ export default function FeedbackInstancePage() {
         <div>
           <p className="text-muted">Privacy</p>
           <p>{x.confidential ? 'Confidential' : 'Not confidential'}</p>
+        </div>
+        <div>
+          <p className="text-muted">Reminders</p>
+          {x.reminders?.length ? (
+            <ul>
+              {x.reminders.map((m) => (
+                <li key={m.sentAt}>
+                  {when(m.sentAt)}: {m.students} student{m.students === 1 ? '' : 's'}
+                  {m.sentBy ? ` · by ${m.sentBy}` : ''}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>None sent</p>
+          )}
         </div>
       </section>
       <section aria-label="Results" className="mb-6">

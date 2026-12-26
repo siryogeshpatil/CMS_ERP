@@ -249,10 +249,37 @@ describe('sending a form by hand, and new versions', () => {
     expect((await students.s3.post(url, { answers: { S1: 3, S2: 'yes', S3: ['Notes', 'Films'] } })).status).toBe(422);
     expect((await students.s3.post(url, { answers: { S1: 3, S2: 'yes', S3: ['Notes', 'Lectures'] } })).status).toBe(200);
 
+    // The office reminds the two who have not answered, without learning who they are.
+    const remind = `/feedback/instances/${ids.sent}/remind`;
+    expect((await faculty.post(remind)).status).toBe(403);
+    expect((await instB.post(remind)).status).toBe(404);
+    const r1 = await instA.post(remind);
+    expect(r1.status, JSON.stringify(r1.body)).toBe(200);
+    expect(r1.body).toEqual({ students: 2, reminders: [expect.objectContaining({ students: 2, sentBy: 'instadmin-a' })] });
+    expect(JSON.stringify(r1.body)).not.toMatch(/Asha|Bala|Chitra|enrolment/i);
+    const told = await owner(async (c) =>
+      (await c.query(`select n.user_id from ntf.notifications n where n.kind = 'feedback.reminder' and n.link = $1`, [`/portal/feedback/${ids.sent}`])).rows,
+    );
+    expect(told).toHaveLength(2);
+    expect((await students.s1.get('/me/notifications')).body.data.find((n: { kind: string }) => n.kind === 'feedback.reminder')).toMatchObject({
+      title: 'Reminder: feedback COM101 end of term',
+    });
+    expect((await students.s3.get('/me/notifications')).body.data.some((n: { kind: string }) => n.kind === 'feedback.reminder')).toBe(false);
+    // Once a day at most.
+    expect((await instA.post(remind)).body.detail).toMatch(/less than a day ago/);
+    expect((await instA.get(`/feedback/instances/${ids.sent}`)).body).toMatchObject({ canRemind: true, reminders: [{ students: 2 }] });
+    expect((await faculty.get(`/feedback/instances/${ids.sent}`)).body.canRemind).toBe(false);
+    // A day later, the next reminder goes as its own notice.
+    await owner((c) => c.query(`update fbk.reminders set created_at = created_at - interval '25 hours' where instance_id = $1`, [ids.sent]));
+    expect((await instA.post(remind)).body.students).toBe(2);
+    expect((await owner((c) => c.query(`select count(*)::int as n from ntf.notifications where kind = 'feedback.reminder' and link = $1`, [`/portal/feedback/${ids.sent}`]))).rows[0].n).toBe(4);
+
     // Closing it early stops further answers.
     const cur = await instA.get(`/feedback/instances/${ids.sent}`);
     expect((await instA.patch(`/feedback/instances/${ids.sent}`, { closesAt: at(-0.5) }, cur.body.version)).status).toBe(200);
     expect((await students.s1.post(`/me/enrolments/${ids.s1}/feedback/${ids.sent}`, { answers: { S1: 1, S2: 'no' } })).body.detail).toMatch(/closed/);
+    await owner((c) => c.query(`delete from fbk.reminders where instance_id = $1`, [ids.sent]));
+    expect((await instA.post(`/feedback/instances/${ids.sent}/remind`)).body.detail).toMatch(/has closed/);
   });
 
   it('changes a published form only through a new version; sent feedback keeps its version', async () => {

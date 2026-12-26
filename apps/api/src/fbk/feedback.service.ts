@@ -292,7 +292,21 @@ export class FeedbackService {
       if (!this.canSeeInstance(access, r)) throw notFound('Feedback');
       const counts = (await this.counts(tx, [id])).get(id);
       const summary = this.canReport(access, r) ? (await tx.query('select fbk.summary($1::uuid[]) as s', [[id]])).rows[0].s : null;
-      return { ...r, ...counts, canReport: this.canReport(access, r), summary };
+      return { ...r, ...counts, canReport: this.canReport(access, r), canRemind: access.has('fbk.form.manage', targetOf(r)), summary, reminders: await this.reminders(tx, id) };
+    });
+  }
+
+  /**
+   * Reminds every eligible student who has not answered, at most once a day while the feedback is
+   * open. The database picks the students, so staff learn only how many were reminded.
+   */
+  remind(access: AccessContext, id: string) {
+    return this.db.tx(access, async (tx) => {
+      const r = await this.instanceRow(tx, id);
+      if (!this.canSeeInstance(access, r)) throw notFound('Feedback');
+      access.assert('fbk.form.manage', targetOf(r));
+      const students = (await tx.query('select fbk.remind($1) as n', [id])).rows[0].n as number;
+      return { students, reminders: await this.reminders(tx, id) };
     });
   }
 
@@ -432,6 +446,15 @@ export class FeedbackService {
 
   private canSeeInstance(access: AccessContext, r: Row) {
     return this.canSeeForms(access, r) || this.canReport(access, r);
+  }
+
+  private async reminders(tx: Tx, id: string) {
+    const { rows } = await tx.query(
+      `select r.created_at as "sentAt", r.students, u.display_name as "sentBy"
+         from fbk.reminders r left join iam.users u on u.id = r.created_by where r.instance_id = $1 order by r.created_at desc`,
+      [id],
+    );
+    return rows;
   }
 
   private async counts(tx: Tx, ids: string[]) {

@@ -63,6 +63,12 @@ test('the admin builds an end-of-term form, previews, publishes and sends it to 
   await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Details' })).toContainText('0 of 1');
   await expect(page.getByRole('region', { name: 'Results' })).toContainText('0 of 1 students have answered');
+  // A reminder goes to whoever has not answered; the office sees only how many.
+  await page.getByRole('button', { name: 'Remind students who have not answered' }).click();
+  await expect(page.getByRole('status')).toContainText('Reminded 1 student who had not answered.');
+  await expect(page.getByRole('region', { name: 'Details' })).toContainText('1 student · by');
+  await page.getByRole('button', { name: 'Remind students who have not answered' }).click();
+  await expect(page.getByText('A reminder was sent less than a day ago')).toBeVisible();
 });
 
 test('the student gives feedback once, in confidence, from a phone', async ({ page }) => {
@@ -71,6 +77,10 @@ test('the student gives feedback once, in confidence, from a phone', async ({ pa
   await page.getByLabel('Email').fill(rohan.email);
   await page.getByLabel('Password').fill(rohan.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('link', { name: 'Feedback to give: 1 form open' })).toBeVisible();
+  await page.goto('/portal/notifications');
+  await expect(page.getByText(`Reminder: feedback ${TITLE}`)).toBeVisible();
+  await page.goto('/portal');
   await page.getByRole('link', { name: 'Feedback to give: 1 form open' }).click();
   await page.getByRole('region', { name: 'To give' }).getByRole('link', { name: new RegExp(TITLE) }).click();
   await expect(page.getByText('Your teachers cannot see who answered')).toBeVisible();
