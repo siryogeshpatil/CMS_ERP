@@ -29,6 +29,7 @@ import { DocumentTypesController, MyDocumentsController, StudentDocumentControll
 import { StudentDocumentsService } from './stu/documents.service';
 import { CertificateController, CertificateTemplatesController, MyCertificatesController, StudentCertificatesController } from './stu/certificates.controller';
 import { StudentCertificatesService } from './stu/certificates.service';
+import { VerifyController, VerifyService } from './stu/verify.controller';
 import { LecturesController, RoomsController, TimetableController } from './tt/timetable.controller';
 import { TimetableService } from './tt/timetable.service';
 import { PlansController } from './tt/plans.controller';
@@ -196,6 +197,7 @@ export class AppModule {
         StudentCertificatesController,
         CertificateController,
         MyCertificatesController,
+        VerifyController,
         MyCreditsController,
         RoomsController,
         TimetableController,
@@ -336,6 +338,7 @@ export class AppModule {
         TransfersService,
         StudentDocumentsService,
         StudentCertificatesService,
+        VerifyService,
         TimetableService,
         PlansService,
         ClaimsService,

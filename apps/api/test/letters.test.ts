@@ -100,6 +100,13 @@ describe('certificates and letters from approved requests (WFL-01)', () => {
     expect((await pdf(instB, r.id)).status).toBe(404);
     expect((await pdf(faculty, r.id)).status).toBe(404);
     ids.first = r.id;
+
+    // Anyone holding the letter can check it online with the code printed on it.
+    const l = (await owner((c) => c.query('select number, verify_code as code from wfl.letters where request_id = $1', [r.id]))).rows[0];
+    expect(text).toContain(`check code ${l.code}`);
+    const v = await request(t.http).get('/api/v1/public/verify').query({ number: l.number, code: l.code });
+    expect(v.status, JSON.stringify(v.body)).toBe(200);
+    expect(v.body).toMatchObject({ kind: 'letter', number: l.number, title: 'Bonafide certificate', issuedTo: expect.stringContaining('Asha'), cancelled: false });
   });
 
   it('freezes an issued letter, numbers the next one in turn, and issues none for rejected requests or types without a letter', async () => {

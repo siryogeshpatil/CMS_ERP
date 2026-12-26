@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. The college writes a character certificate, issues one from Tanvi's record with a
+// Runs after the document reminder stories. The college writes a character certificate, issues one from Tanvi's record with a
 // remark on her conduct, and Tanvi downloads it from Certificates on her phone.
 test.describe.configure({ mode: 'serial' });
 

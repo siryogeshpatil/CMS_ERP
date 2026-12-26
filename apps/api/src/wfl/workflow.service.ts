@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { APP_CONFIG, type AppConfig } from '../common/config';
 import { z } from 'zod';
 import type { AccessContext, Target } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
@@ -7,7 +8,7 @@ import { notFound, Problem, unprocessable } from '../common/problem';
 import { cleanName, detect } from '../files/detect';
 import { FileStore } from '../files/file-store';
 import { uuid } from '../common/validation';
-import { letterPdf } from './letter-pdf';
+import { letterPdf, verifyUrl } from './letter-pdf';
 
 const M = 'wfl.workflow.manage';
 const V = 'wfl.request.view';
@@ -181,6 +182,7 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly db: DbService,
     private readonly store: FileStore,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   onModuleInit() {
@@ -377,12 +379,14 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
       await this.detail(tx, access, id);
       const l = (
         await tx.query(
-          `select number, title, body, signatory, institution_name as "institutionName", issued_on::text as "issuedOn" from wfl.letters where request_id = $1`,
+          `select number, title, body, signatory, institution_name as "institutionName", issued_on::text as "issuedOn", verify_code as "verifyCode" from wfl.letters where request_id = $1`,
           [id],
         )
       ).rows[0];
       if (!l) throw notFound('Letter');
-      return { filename: `${l.number.replace(/[^A-Za-z0-9-]+/g, '-')}.pdf`, content: letterPdf(l) };
+      const { verifyCode, ...rest } = l;
+      const verify = { url: verifyUrl(this.config.WEB_BASE_URL, l.number, verifyCode), code: verifyCode };
+      return { filename: `${l.number.replace(/[^A-Za-z0-9-]+/g, '-')}.pdf`, content: letterPdf({ ...rest, verify }) };
     });
   }
 
