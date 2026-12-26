@@ -22,12 +22,16 @@ export const ruleCreate = z.strictObject({
   params: z.record(z.string(), z.unknown()),
   severity: z.enum(['low', 'medium', 'high']),
   active: z.boolean().default(true),
+  /** Shown to the student with the flag, in the college's words; null keeps the rule's flags to staff. */
+  studentMessage: z.string().trim().min(10).max(1000).nullable().default(null),
 });
 export const ruleUpdate = z.strictObject({
   name: z.string().trim().min(3).max(120).optional(),
   params: z.record(z.string(), z.unknown()).optional(),
   severity: z.enum(['low', 'medium', 'high']).optional(),
   active: z.boolean().optional(),
+  /** Shown to the student with the flag, in the college's words; null keeps the rule's flags to staff. */
+  studentMessage: z.string().trim().min(10).max(1000).nullable().optional(),
 });
 export const institutionQuery = z.object({ institutionId: uuid });
 export const flagQuery = z.object({
@@ -48,7 +52,7 @@ export const mentorPut = z.strictObject({ enrolmentIds: z.array(uuid).min(1).max
 type Row = Record<string, unknown>;
 const VIEW = ['ews.flag.view', 'ews.flag.manage', 'ews.rule.manage'];
 
-const RULE = `select r.id, r.institution_id as "institutionId", r.name, r.kind, r.params, r.severity, r.active, r.last_run_at as "lastRunAt", r.version,
+const RULE = `select r.id, r.institution_id as "institutionId", r.name, r.kind, r.params, r.severity, r.active, r.student_message as "studentMessage", r.last_run_at as "lastRunAt", r.version,
                      (select count(*)::int from ews.flags f where f.rule_id = r.id and f.status in ('open', 'in_progress')) as "liveFlags"
                 from ews.rules r`;
 const FLAG = `select f.id, f.group_id as "groupId", f.institution_id as "institutionId", p.department_id as "departmentId",
@@ -103,9 +107,9 @@ export class EarlyWarningService implements OnModuleInit, OnModuleDestroy {
       access.assert('ews.rule.manage', t);
       const params = this.params(input.kind, input.params);
       const { rows } = await tx.query(
-        `insert into ews.rules (group_id, institution_id, name, kind, params, severity, active, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $8) returning id`,
-        [t.groupId, input.institutionId, input.name, input.kind, JSON.stringify(params), input.severity, input.active, access.user.id],
+        `insert into ews.rules (group_id, institution_id, name, kind, params, severity, active, student_message, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $9, $8, $8) returning id`,
+        [t.groupId, input.institutionId, input.name, input.kind, JSON.stringify(params), input.severity, input.active, access.user.id, input.studentMessage],
       );
       return (await tx.query(`${RULE} where r.id = $1`, [rows[0].id])).rows[0];
     });
@@ -119,9 +123,9 @@ export class EarlyWarningService implements OnModuleInit, OnModuleDestroy {
       const params = input.params ? JSON.stringify(this.params(r.kind, input.params)) : null;
       const u = await tx.query(
         `update ews.rules set name = coalesce($3, name), params = coalesce($4::jsonb, params), severity = coalesce($5::ews.severity, severity),
-                active = coalesce($6, active), updated_by = $7
+                active = coalesce($6, active), student_message = case when $8 then $9 else student_message end, updated_by = $7
           where id = $1 and version = $2`,
-        [id, version, input.name ?? null, params, input.severity ?? null, input.active ?? null, access.user.id],
+        [id, version, input.name ?? null, params, input.severity ?? null, input.active ?? null, access.user.id, input.studentMessage !== undefined, input.studentMessage ?? null],
       );
       if (!u.rowCount) throw precondition();
       return (await tx.query(`${RULE} where r.id = $1`, [id])).rows[0];
@@ -273,6 +277,11 @@ export class EarlyWarningService implements OnModuleInit, OnModuleDestroy {
   }
 
   // ------------------------------------------------------------ helpers
+
+  /** The student's own live flags, for rules the college shows to students. */
+  mine(access: AccessContext, enrolmentId: string) {
+    return this.run(access, 'Enrolment', async (tx) => ({ data: (await tx.query('select portal.my_flags($1) as x', [enrolmentId])).rows[0].x }));
+  }
 
   private params(kind: keyof typeof ruleParams, raw: unknown) {
     const r = ruleParams[kind].safeParse(raw);

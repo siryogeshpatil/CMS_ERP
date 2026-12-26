@@ -71,3 +71,13 @@ export class EarlyWarningController {
     await this.s.removeMentor(a, parseId(id));
   }
 }
+
+@Controller('me/enrolments/:id/flags')
+export class MyFlagsController {
+  constructor(private readonly s: EarlyWarningService) {}
+
+  @Get() @RequirePermission('portal.self.view')
+  list(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.mine(a, parseId(id));
+  }
+}

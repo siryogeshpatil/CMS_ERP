@@ -50,6 +50,7 @@ export default function WarningRulesPage() {
                   {x.name} <SeverityBadge s={x.severity} /> {x.active ? null : <Badge>Off</Badge>}
                 </p>
                 <p className="text-muted">{ruleText(x)}</p>
+                <p className="text-muted">{x.studentMessage ? `Students see their flag: “${x.studentMessage}”` : 'Flags are seen by staff only'}</p>
                 <p className="text-muted">
                   {x.liveFlags} live flag{x.liveFlags === 1 ? '' : 's'}
                   {x.lastRunAt ? ` · last checked ${new Date(x.lastRunAt).toLocaleString('en-IN')}` : ' · not checked yet'}
@@ -74,7 +75,7 @@ export default function WarningRulesPage() {
         title={editing === 'new' ? 'New early-warning rule' : 'Edit rule'}
         initial={
           editing && editing !== 'new'
-            ? { name: editing.name, kind: editing.kind, severity: editing.severity, ...Object.fromEntries(Object.entries(editing.params).map(([k, v]) => [k, String(v)])) }
+            ? { name: editing.name, kind: editing.kind, severity: editing.severity, studentMessage: editing.studentMessage ?? '', ...Object.fromEntries(Object.entries(editing.params).map(([k, v]) => [k, String(v)])) }
             : { severity: 'medium' }
         }
         fields={[
@@ -84,13 +85,20 @@ export default function WarningRulesPage() {
             k.params.map((p) => ({ name: p.name, label: p.label, type: 'number' as const, required: true, when: (v: Record<string, string>) => (kind ?? v.kind) === k.value })),
           ),
           { name: 'severity', label: 'Severity', type: 'select', required: true, options: severities },
+          {
+            name: 'studentMessage',
+            label: 'Message to the student',
+            type: 'textarea',
+            hint: 'Students see their own flag on the portal with this message, what was measured and who their mentor is. Leave it blank to keep this rule’s flags to staff.',
+          },
         ]}
         submit={(v) => {
           const k = kind ?? (v.kind as Rule['kind']);
           const params = Object.fromEntries((kinds.find((x) => x.value === k)?.params ?? []).map((p) => [p.name, Number(v[p.name])]));
+          const studentMessage = (v.studentMessage ?? '').trim() || null;
           return editing && editing !== 'new'
-            ? api('PATCH', `/early-warning/rules/${editing.id}`, { ifMatch: editing.version, body: { name: v.name.trim(), severity: v.severity, params } })
-            : api('POST', '/early-warning/rules', { body: { institutionId, name: v.name.trim(), kind: k, severity: v.severity, params } });
+            ? api('PATCH', `/early-warning/rules/${editing.id}`, { ifMatch: editing.version, body: { name: v.name.trim(), severity: v.severity, params, studentMessage } })
+            : api('POST', '/early-warning/rules', { body: { institutionId, name: v.name.trim(), kind: k, severity: v.severity, params, studentMessage } });
         }}
         onClose={() => setEditing(null)}
         onDone={() => {

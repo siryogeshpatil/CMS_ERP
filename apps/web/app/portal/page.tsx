@@ -23,6 +23,7 @@ export default function PortalHome() {
   const fees = useResource<{ data: { balance: number; dueDate: string }[] }>(`/me/enrolments/${e.enrolmentId}/fees`);
   const owed = fees.data?.data.filter((i) => i.balance > 0) ?? [];
   const owedTotal = owed.reduce((t, i) => t + i.balance, 0);
+  const flags = useResource<{ data: { id: string; message: string; detail: string; raisedAt: string; mentor: string | null }[] }>(`/me/enrolments/${e.enrolmentId}/flags`);
 
   return (
     <div className="space-y-4">
@@ -35,6 +36,22 @@ export default function PortalHome() {
         <Link href="/portal/fees" className="block rounded-lg border border-accent/50 bg-accent/10 p-4 text-sm font-medium text-ink">
           Fees due: {rupees(owedTotal)} by {owed.map((i) => i.dueDate).sort()[0]}
         </Link>
+      ) : null}
+      {flags.data?.data.length ? (
+        <section aria-label="Notes from your college" className="rounded-lg border border-accent/50 bg-accent/10 p-4 text-sm">
+          <h2 className="mb-2 font-semibold text-navy">Notes from your college</h2>
+          <ul className="space-y-2">
+            {flags.data.data.map((f) => (
+              <li key={f.id}>
+                <p>{f.message}</p>
+                <p className="text-muted">
+                  {f.detail} · {new Date(f.raisedAt).toLocaleDateString('en-IN', { dateStyle: 'medium' })}
+                  {f.mentor ? ` · your mentor is ${f.mentor}` : ''}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
       <section aria-label="My details" className="rounded-lg border border-line bg-white p-4">
         <h1 className="text-lg font-semibold text-navy">{name}</h1>

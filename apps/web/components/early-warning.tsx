@@ -36,6 +36,8 @@ export interface Rule {
   params: Record<string, number>;
   severity: 'low' | 'medium' | 'high';
   active: boolean;
+  /** Shown to the student with their flag; null keeps the flags to staff. */
+  studentMessage: string | null;
   lastRunAt: string | null;
   liveFlags: number;
   version: number;

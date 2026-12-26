@@ -78,6 +78,7 @@ export default defineConfig({
     { name: 'salary-recovery', testMatch: 'salary-recovery.spec.ts', dependencies: ['claim-recovery'] },
     { name: 'elective-minimums', testMatch: 'elective-minimums.spec.ts', dependencies: ['salary-recovery'] },
     { name: 'plan-copy', testMatch: 'plan-copy.spec.ts', dependencies: ['elective-minimums'] },
+    { name: 'student-flags', testMatch: 'student-flags.spec.ts', dependencies: ['plan-copy'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
