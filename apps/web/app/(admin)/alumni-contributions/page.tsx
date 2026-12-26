@@ -84,6 +84,9 @@ export default function AlumniContributionsPage() {
                   <td className="px-4 py-2">
                     <StatusBadge map={CONTRIBUTION_STATUS} status={c.status} />
                     {c.cancelReason ? <p className="text-muted">{c.cancelReason}</p> : null}
+                    {c.online?.status === 'paid' ? <p className="text-muted">Paid online</p> : null}
+                    {c.online?.status === 'created' ? <p className="text-muted">Payment started online</p> : null}
+                    {c.online?.status === 'review' ? <p className="text-danger">{c.online.note}</p> : null}
                   </td>
                   <td className="px-4 py-2 text-right">
                     {manage && c.status === 'pledged' ? (

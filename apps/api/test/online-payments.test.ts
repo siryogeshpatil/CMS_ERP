@@ -229,3 +229,58 @@ describe('online fee payments (FIN)', () => {
     });
   });
 });
+
+describe('alumni gifts paid online', () => {
+  it('lets an alumnus pay a pledged gift online, receives it once with the alumni receipt, and keeps a changed gift for review', async () => {
+    const year = new Date().getFullYear();
+    await owner((c) => c.query(`update stu.enrolments set status = 'completed' where id = $1`, [ids.Asha]));
+    const conv = await instA.post('/alumni/convert', { enrolmentIds: [ids.Asha], graduationYear: year });
+    expect(conv.status, JSON.stringify(conv.body)).toBe(201);
+    const me = (await asha.get('/me/alumni')).body.data[0];
+    const pledge = async (body: object) => (await asha.post(`/me/alumni/${me.id}/contributions`, body)).body.data[0].contributions[0].id as string;
+    const gift = await pledge({ kind: 'monetary', purpose: 'Library fund', amount: 2500 });
+    const books = await pledge({ kind: 'in_kind', purpose: 'Books', description: 'Twenty accounting textbooks' });
+    expect((await asha.get(`/me/alumni/${me.id}/online-payments`)).body).toEqual({ enabled: true, data: [] });
+
+    const payGift = (cid: string, who = asha, alumni = me.id) => who.post(`/me/alumni/${alumni}/contributions/${cid}/pay`, {});
+    expect((await payGift(books)).status).toBe(409);
+    expect((await payGift(gift, chitra)).status).toBe(403);
+    const before = created.length;
+    const started = await payGift(gift);
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    expect(started.body.payUrl).toMatch(/^https:\/\/rzp\.io\/i\/plink_\d+$/);
+    expect(created).toHaveLength(before + 1);
+    expect(created.at(-1)?.body).toMatchObject({ amount: 250000, description: 'Gift: Library fund', callback_url: `https://erp.college.test/portal/alumni/paid?payment=${started.body.id}` });
+    // Pressing Pay again reuses the open link.
+    expect((await payGift(gift)).body).toEqual(started.body);
+    expect(created).toHaveLength(before + 1);
+
+    const linkId = started.body.payUrl.split('/').at(-1) as string;
+    const l = pay(linkId);
+    expect((await hook(webhookOf(l), hmac(webhookOf(l), HOOK_SECRET))).body.outcome).toBe('paid');
+    expect((await hook(webhookOf(l), hmac(webhookOf(l), HOOK_SECRET))).body.outcome).toBe('paid');
+    const outcome = (await asha.get(`/me/online-payments/${started.body.id}`)).body;
+    expect(outcome).toMatchObject({ status: 'paid', amount: 2500, contributionId: gift, alumniId: me.id, purpose: 'Library fund', invoiceNumber: null });
+    expect(outcome.receiptNo).toMatch(/-ALU-\d{4}-\d{5}$/);
+    const office = (await instA.get(`/alumni-contributions?alumniId=${me.id}`)).body.data.find((c: { id: string }) => c.id === gift);
+    expect(office).toMatchObject({ status: 'received', paymentMode: 'online', paymentRef: `pay_${linkId.slice(6)}`, receiptNo: outcome.receiptNo, online: { status: 'paid' } });
+    expect((await asha.get('/me/notifications')).body.data.map((n: { title: string }) => n.title)).toContain('Thank you for your contribution');
+    expect((await payGift(gift)).status).toBe(409);
+
+    // Received at the office while the alumnus was paying: kept for the office to refund or apply.
+    const second = await pledge({ kind: 'monetary', purpose: 'Sports day', amount: 1000 });
+    const s2 = await payGift(second);
+    const c2 = (await instA.get(`/alumni-contributions?alumniId=${me.id}`)).body.data.find((c: { id: string }) => c.id === second);
+    expect((await instA.postIf(`/alumni-contributions/${second}/receive`, c2.version, { receivedOn: new Date().toISOString().slice(0, 10), paymentMode: 'cash' })).status).toBe(201);
+    const l2 = pay(s2.body.payUrl.split('/').at(-1) as string);
+    expect((await hook(webhookOf(l2), hmac(webhookOf(l2), HOOK_SECRET))).body.outcome).toBe('review');
+    const after = (await instA.get(`/alumni-contributions?alumniId=${me.id}`)).body.data.find((c: { id: string }) => c.id === second);
+    expect(after.paymentMode).toBe('cash');
+    expect(after.online.status).toBe('review');
+    expect(after.online.note).toBe('paid online, but this contribution is already received; refund it or apply it by hand');
+
+    // Gifts stay out of the fee office's list, and another institution sees nothing.
+    expect((await instA.get(`/online-payments?institutionId=${w.institutions.a}`)).body.data.some((o: { id: string }) => o.id === started.body.id)).toBe(false);
+    expect((await instB.get(`/alumni-contributions?alumniId=${me.id}`)).body.data).toEqual([]);
+  });
+});

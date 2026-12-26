@@ -228,7 +228,9 @@ const CONTRIBUTION = `
          concat_ws(' ', st.first_name, st.middle_name, st.last_name) as "alumniName", a.graduation_year as "graduationYear", c.kind, c.purpose,
          c.amount::float8 as amount, c.description, c.status, c.pledged_by_self as "pledgedBySelf", c.received_on::text as "receivedOn",
          c.payment_mode as "paymentMode", c.payment_ref as "paymentRef", c.receipt_no as "receiptNo", c.cancel_reason as "cancelReason",
-         c.created_at as "createdAt"
+         c.created_at as "createdAt",
+         (select jsonb_build_object('status', o.status, 'note', o.note, 'paidAt', o.paid_at, 'gatewayPaymentId', o.gateway_payment_id)
+            from fin.online_payments o where o.contribution_id = c.id order by o.created_at desc limit 1) as online
     from alu.contributions c join alu.alumni a on a.id = c.alumni_id join stu.students st on st.id = a.student_id`;
 
 /** ALU-01: alumni conversion on completion, alumni records, events and contributions, and the alumni portal. */

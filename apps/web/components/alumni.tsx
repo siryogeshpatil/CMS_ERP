@@ -107,6 +107,8 @@ export interface Contribution {
   paymentRef: string | null;
   receiptNo: string | null;
   cancelReason: string | null;
+  /** The latest online payment for it, if the alumnus paid or tried to pay online. */
+  online?: { status: string; note: string | null; paidAt: string | null; gatewayPaymentId: string | null } | null;
   createdAt: string;
 }
 
