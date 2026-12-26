@@ -106,7 +106,7 @@ import { AlumniContributionsController, AlumniController, AlumniEventsController
 import { AlumniService } from './alumni/alumni.service';
 import { AttainmentController } from './obe/attainment.controller';
 import { AccreditationController } from './qa/accreditation.controller';
-import { EarlyWarningController } from './ews/early-warning.controller';
+import { EarlyWarningController, MyFlagsController } from './ews/early-warning.controller';
 import { DashboardController } from './dsh/dashboard.controller';
 import { GradeCardsController } from './exm/grade-cards.controller';
 import { GradeCardsService } from './exm/grade-cards.service';
@@ -260,6 +260,7 @@ export class AppModule {
         AttainmentController,
         AccreditationController,
         EarlyWarningController,
+        MyFlagsController,
         DashboardController,
         ReportsController,
         GradeCardsController,
