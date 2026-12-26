@@ -59,7 +59,7 @@ interface MyRecord {
   directoryConsent: boolean;
   events: MyEvent[];
   chapters: MyChapter[];
-  contributions: { id: string; kind: string; purpose: string; amount: number | null; description: string | null; status: string; receiptNo: string | null; receivedOn: string | null }[];
+  contributions: { id: string; kind: string; purpose: string; amount: number | null; description: string | null; status: string; receiptNo: string | null; receivedOn: string | null; startedOnline: boolean }[];
 }
 
 /** The alumnus's own record: profile and consent, events, contributions and the alumni directory. */
@@ -373,6 +373,20 @@ function Contributions({ a, onChange }: { a: MyRecord; onChange: (next: { data: 
       setPaying('');
     }
   };
+  const giveOnline = async () => {
+    if (!v.purpose.trim() || !(Number(v.amount) >= 1)) {
+      setError('Give a purpose and an amount of at least ₹1');
+      return;
+    }
+    setPaying('new');
+    setError(null);
+    try {
+      window.location.assign((await post<{ payUrl: string }>(`/me/alumni/${a.id}/give`, { purpose: v.purpose.trim(), amount: Number(v.amount) })).payUrl);
+    } catch (err) {
+      setError(errorText(err));
+      setPaying('');
+    }
+  };
   const withdraw = async (id: string) => {
     setError(null);
     try {
@@ -403,7 +417,7 @@ function Contributions({ a, onChange }: { a: MyRecord; onChange: (next: { data: 
                 ) : null}
               </span>
               <span className="flex items-center gap-2">
-                <StatusBadge map={CONTRIBUTION_STATUS} status={c.status} />
+                {c.status === 'pledged' && c.startedOnline ? <Badge tone="warn">Waiting for payment</Badge> : <StatusBadge map={CONTRIBUTION_STATUS} status={c.status} />}
                 {c.status === 'pledged' && c.kind === 'monetary' && online.data?.enabled ? (
                   <Button busy={paying === c.id} onClick={() => void payOnline(c.id)}>
                     Pay online
@@ -411,7 +425,7 @@ function Contributions({ a, onChange }: { a: MyRecord; onChange: (next: { data: 
                 ) : null}
                 {c.status === 'pledged' ? (
                   <Button variant="secondary" onClick={() => withdraw(c.id)}>
-                    Withdraw
+                    {c.startedOnline ? 'Cancel' : 'Withdraw'}
                   </Button>
                 ) : null}
               </span>
@@ -420,7 +434,10 @@ function Contributions({ a, onChange }: { a: MyRecord; onChange: (next: { data: 
         </ul>
       ) : null}
       <form onSubmit={pledge} className="space-y-3">
-        <p className="text-sm text-muted">Pledge money, things such as books or equipment, or your time as a mentor or speaker. The college confirms and issues a receipt.</p>
+        <p className="text-sm text-muted">
+          Pledge money, things such as books or equipment, or your time as a mentor or speaker. The college confirms and issues a receipt.
+          {online.data?.enabled ? ' You can also give money online now and get the receipt straight away.' : ''}
+        </p>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Kind">
             {(id) => (
@@ -447,8 +464,13 @@ function Contributions({ a, onChange }: { a: MyRecord; onChange: (next: { data: 
             {(id) => <Textarea id={id} rows={2} required maxLength={2000} value={v.description} onChange={(e) => setV({ ...v, description: e.target.value })} />}
           </Field>
         ) : null}
-        <div className="flex justify-end">
-          <Button type="submit" busy={busy}>
+        <div className="flex flex-wrap justify-end gap-2">
+          {v.kind === 'monetary' && online.data?.enabled ? (
+            <Button type="button" busy={paying === 'new'} onClick={() => void giveOnline()}>
+              Give online now
+            </Button>
+          ) : null}
+          <Button type="submit" variant={v.kind === 'monetary' && online.data?.enabled ? 'secondary' : 'primary'} busy={busy}>
             Pledge
           </Button>
         </div>

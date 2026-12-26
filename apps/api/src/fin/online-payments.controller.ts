@@ -26,6 +26,11 @@ export class MyOnlinePaymentsController {
     return this.s.startGift(a, parseId(id), parseId(cid));
   }
 
+  @Post('alumni/:id/give') @HttpCode(200) @RequirePermission('alu.self.view')
+  give(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
+    return this.s.giveOnline(a, parseId(id), parse(S.givePost, b));
+  }
+
   @Get('alumni/:id/online-payments') @RequirePermission('alu.self.view')
   gifts(@Access() a: AccessContext, @Param('id') id: string) {
     return this.s.giftList(a, parseId(id));

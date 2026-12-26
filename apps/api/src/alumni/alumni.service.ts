@@ -226,7 +226,7 @@ const CHAPTER = `
 const CONTRIBUTION = `
   select c.id, c.version, c.group_id as "groupId", c.institution_id as "institutionId", c.alumni_id as "alumniId",
          concat_ws(' ', st.first_name, st.middle_name, st.last_name) as "alumniName", a.graduation_year as "graduationYear", c.kind, c.purpose,
-         c.amount::float8 as amount, c.description, c.status, c.pledged_by_self as "pledgedBySelf", c.received_on::text as "receivedOn",
+         c.amount::float8 as amount, c.description, c.status, c.pledged_by_self as "pledgedBySelf", c.started_online as "startedOnline", c.received_on::text as "receivedOn",
          c.payment_mode as "paymentMode", c.payment_ref as "paymentRef", c.receipt_no as "receiptNo", c.cancel_reason as "cancelReason",
          c.created_at as "createdAt",
          (select jsonb_build_object('status', o.status, 'note', o.note, 'paidAt', o.paid_at, 'gatewayPaymentId', o.gateway_payment_id)

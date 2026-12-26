@@ -102,6 +102,8 @@ export interface Contribution {
   description: string | null;
   status: string;
   pledgedBySelf: boolean;
+  /** Given online in one step rather than pledged first. */
+  startedOnline: boolean;
   receivedOn: string | null;
   paymentMode: string | null;
   paymentRef: string | null;
