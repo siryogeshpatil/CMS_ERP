@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
-import type { Response } from 'express';
+import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Req, Res, StreamableFile } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { Access, RequirePermission } from '../auth/decorators';
@@ -11,6 +11,14 @@ import { GrievancesService } from './grievances.service';
 const MANAGE = 'grv.category.manage';
 const VIEW = 'grv.grievance.view';
 const HANDLE = 'grv.grievance.handle';
+
+/** Sends a stored file as a download (never shown inline, so it cannot run in our origin). */
+function download(res: Response, f: { content: Buffer; mediaType: string; name: string }) {
+  res.setHeader('Content-Type', f.mediaType);
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  return new StreamableFile(f.content);
+}
 
 @Controller('grievance-categories')
 export class GrievanceCategoriesController {
@@ -54,6 +62,11 @@ export class GrievancesController {
   @Get(':id') @RequirePermission(VIEW, HANDLE)
   async get(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
     return withEtag(res, await this.s.get(a, parseId(id)));
+  }
+
+  @Get(':id/files/:fid') @RequirePermission(VIEW, HANDLE)
+  async file(@Access() a: AccessContext, @Param('id') id: string, @Param('fid') fid: string, @Res({ passthrough: true }) res: Response) {
+    return download(res, await this.s.file(a, parseId(id), parseId(fid)));
   }
 
   @Post(':id/reveal') @HttpCode(200) @RequirePermission('grv.identity.view')
@@ -100,6 +113,20 @@ export class MyGrievancesController {
   @Get(':gid') @RequirePermission('portal.self.view')
   one(@Access() a: AccessContext, @Param('id') id: string, @Param('gid') gid: string) {
     return this.s.myOne(a, parseId(id), parseId(gid));
+  }
+
+  /** The request body is the file itself; X-File-Name carries its URL-encoded name. */
+  @Post(':gid/files') @RequirePermission('portal.self.view')
+  addFile(@Access() a: AccessContext, @Param('id') id: string, @Param('gid') gid: string, @Req() req: Request, @Headers('x-file-name') name?: string) {
+    return this.s.addFile(a, parseId(id), parseId(gid), req.body, name);
+  }
+
+  @Get(':gid/files/:fid') @RequirePermission('portal.self.view')
+  async myFile(
+    @Access() a: AccessContext, @Param('id') id: string, @Param('gid') gid: string, @Param('fid') fid: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return download(res, await this.s.myFile(a, parseId(id), parseId(gid), parseId(fid)));
   }
 
   @Post(':gid/replies') @HttpCode(200) @RequirePermission('portal.self.view')

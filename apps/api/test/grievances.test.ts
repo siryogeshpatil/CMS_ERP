@@ -257,6 +257,53 @@ describe('confidential grievances', () => {
   });
 });
 
+describe('files with a grievance', () => {
+  const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+  const send = (c: Client, k: string, gid: string, body: Buffer, name: string) =>
+    c.agent
+      .post(`/api/v1${mine(k)}/${gid}/files`)
+      .set('X-CSRF-Token', c.csrf)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', encodeURIComponent(name))
+      .send(body);
+  const bytes = (c: Client, url: string) =>
+    c.agent.get(`/api/v1${url}`).buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (x: Buffer) => chunks.push(x));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+
+  it('lets the student attach checked files that staff download without learning who sent them', async () => {
+    expect((await send(students.s2, 's2', ids.g2, Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00, 0xff, 0xfe]), 'x.exe')).status).toBe(422);
+    expect((await send(students.s1, 's1', ids.g2, PDF, 'mine.pdf')).status).toBe(404);
+    const r = await send(students.s2, 's2', ids.g2, PDF, 'Screenshot of the remark.pdf');
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body.files).toEqual([expect.objectContaining({ name: 'Screenshot of the remark.pdf', kind: 'pdf', sizeBytes: PDF.length })]);
+    const fid = r.body.files[0].id as string;
+    expect(r.body.actions.at(-1)).toMatchObject({ by: 'You', body: 'Attached a file: Screenshot of the remark.pdf' });
+
+    const own = await bytes(students.s2, `${mine('s2')}/${ids.g2}/files/${fid}`);
+    expect(own.status).toBe(200);
+    expect(Buffer.compare(own.body as Buffer, PDF)).toBe(0);
+
+    // Staff see and download it, but nothing says who sent it.
+    const staff = (await support.get(`/grievances/${ids.g2}`)).body;
+    expect(staff.files).toEqual([expect.objectContaining({ id: fid, name: 'Screenshot of the remark.pdf' })]);
+    expect(JSON.stringify(staff)).not.toMatch(/Bala|Rao|uploaded/);
+    const dl = await bytes(support, `/grievances/${ids.g2}/files/${fid}`);
+    expect(dl.status).toBe(200);
+    expect(dl.headers['content-disposition']).toMatch(/^attachment/);
+    expect((await instC.get(`/grievances/${ids.g2}/files/${fid}`)).status).toBe(404);
+    expect((await students.s1.get(`${mine('s1')}/${ids.g2}/files/${fid}`)).status).toBe(404);
+    const cols = await owner(async (c) => (await c.query(`select column_name from information_schema.columns where table_schema = 'grv' and table_name = 'files'`)).rows.map((x) => x.column_name));
+    expect(cols).not.toEqual(expect.arrayContaining(['uploaded_by']));
+
+    // Five at most.
+    for (let i = 0; i < 4; i++) expect((await send(students.s2, 's2', ids.g2, PDF, `more ${i}.pdf`)).status).toBe(201);
+    expect((await send(students.s2, 's2', ids.g2, PDF, 'sixth.pdf')).body.detail).toMatch(/at most 5/);
+  });
+});
+
 describe('the SLA sweep', () => {
   it('escalates an overdue grievance to the escalation contact, then to every handler', async () => {
     await owner((c) => c.query(`update grv.grievances set due_at = now() - interval '1 minute' where id = $1`, [ids.g2]));
