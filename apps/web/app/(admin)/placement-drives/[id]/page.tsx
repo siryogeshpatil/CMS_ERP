@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { ConfirmAction, errorText, useResource } from '@/components/academics';
 import { ApplicantsPanel, type Applicant, EligiblePanel } from '@/components/placement-applicants';
+import { InterviewSlots } from '@/components/interview-slots';
 import { DriveDialog } from '@/components/placement-drive-dialog';
 import { DRIVE_STATUS, type Drive, fmtDateTime, pay, rulesText, StatusBadge } from '@/components/placements';
 import { Alert, Button, PageHeader } from '@/components/ui';
@@ -155,6 +156,7 @@ export default function PlacementDrivePage() {
           drive.reload();
         }}
       />
+      {d.status !== 'draft' ? <InterviewSlots drive={d} applicants={applicants.data?.data ?? []} /> : null}
       <p className="text-sm">
         <Link className="text-brand underline" href="/placement-drives">
           All drives

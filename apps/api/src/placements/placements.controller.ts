@@ -125,6 +125,16 @@ export class PlacementDrivesController {
     return new StreamableFile(Buffer.from(`\uFEFF${f.body}`, 'utf8'));
   }
 
+  @Get(':id/slots') @RequirePermission(...VIEW)
+  slots(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.slots(a, parseId(id));
+  }
+
+  @Post(':id/slots') @RequirePermission(SELECT)
+  createSlot(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
+    return this.s.createSlot(a, parseId(id), parse(S.slotFields, b));
+  }
+
   @Post(':id/rounds/:n') @HttpCode(200) @RequirePermission(SELECT)
   round(@Access() a: AccessContext, @Param('id') id: string, @Param('n') n: string, @Body() b: unknown) {
     const round = parse(z.coerce.number().int().min(1).max(10), n);
@@ -132,9 +142,30 @@ export class PlacementDrivesController {
   }
 }
 
+/** Interview slots: booking applicants waiting for the slot's round, or moving them in. */
+@Controller('placement-slots')
+export class PlacementSlotsController {
+  constructor(private readonly s: PlacementsService) {}
+
+  @Delete(':id') @HttpCode(200) @RequirePermission(SELECT)
+  remove(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.removeSlot(a, parseId(id));
+  }
+
+  @Post(':id/bookings') @HttpCode(200) @RequirePermission(SELECT)
+  book(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
+    return this.s.book(a, parseId(id), parse(S.bookingPost, b).applicationIds);
+  }
+}
+
 @Controller('placement-applications')
 export class PlacementApplicationsController {
   constructor(private readonly s: PlacementsService) {}
+
+  @Delete(':id/interviews/:n') @HttpCode(200) @RequirePermission(SELECT)
+  cancelInterview(@Access() a: AccessContext, @Param('id') id: string, @Param('n') n: string) {
+    return this.s.cancelInterview(a, parseId(id), parse(z.coerce.number().int().min(1).max(10), n));
+  }
 
   @Post(':id/offer') @RequirePermission(SELECT)
   offer(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {

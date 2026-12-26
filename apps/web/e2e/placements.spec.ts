@@ -90,6 +90,44 @@ test('Rohan applies on his phone after agreeing to share his details', async ({ 
   await expect(drive.getByRole('button', { name: 'Withdraw' })).toBeVisible();
 });
 
+// Three days ahead at 10:30, as the browser's own clock reads it.
+const slotAt = (() => {
+  const d = new Date(Date.now() + 3 * 86400000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T10:30`;
+})();
+
+test('the office sets a group discussion slot and books Rohan into it', async ({ page }) => {
+  await asAdmin(page);
+  await openDrive(page);
+  const slots = page.getByRole('region', { name: 'Interview slots' });
+  await expect(slots).toContainText('No interview slots yet.');
+  const form = slots.getByRole('form', { name: 'New interview slot' });
+  await form.getByLabel('Round').selectOption({ label: '1. Group discussion' });
+  await form.getByLabel('Starts at').fill(slotAt);
+  await form.getByLabel('Minutes').fill('45');
+  await form.getByLabel('Venue').fill('Seminar hall, first floor');
+  await form.getByLabel('Students in this slot').fill('10');
+  await form.getByLabel('Note for students').fill('Bring your college ID card');
+  await form.getByRole('button', { name: 'Add slot' }).click();
+  const slot = slots.getByRole('listitem').filter({ hasText: 'Seminar hall, first floor' }).first();
+  await expect(slot).toContainText('0 of 10 booked');
+  const who = slot.getByRole('combobox');
+  await who.selectOption((await who.locator('option', { hasText: 'Rohan Deshmukh' }).getAttribute('value'))!);
+  await slot.getByRole('button', { name: 'Book' }).click();
+  await expect(slot).toContainText('1 of 10 booked');
+  await expect(slot.getByRole('list', { name: 'Booked' })).toContainText('Rohan Deshmukh');
+});
+
+test('Rohan sees when and where his group discussion is', async ({ page }) => {
+  await asRohan(page);
+  const drive = page.getByRole('article', { name: DRIVE });
+  const mine = drive.getByRole('list', { name: 'Your interviews' });
+  await expect(mine).toContainText('Group discussion:');
+  await expect(mine).toContainText('at Seminar hall, first floor, 45 minutes');
+  await expect(mine).toContainText('Bring your college ID card');
+});
+
 test('the office records both rounds and makes Rohan an offer', async ({ page }) => {
   await asAdmin(page);
   await openDrive(page);

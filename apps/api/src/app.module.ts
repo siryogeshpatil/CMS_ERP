@@ -89,7 +89,7 @@ import {
 import { LibraryService } from './library/library.service';
 import {
   MyPlacementsController, PlacementApplicationsController, PlacementDrivesController, PlacementEmployersController, PlacementInternshipsController,
-  PlacementOffersController, PlacementsController,
+  PlacementOffersController, PlacementsController, PlacementSlotsController,
 } from './placements/placements.controller';
 import { PlacementsService } from './placements/placements.service';
 import {
@@ -233,6 +233,7 @@ export class AppModule {
         PlacementEmployersController,
         PlacementDrivesController,
         PlacementApplicationsController,
+        PlacementSlotsController,
         PlacementOffersController,
         PlacementInternshipsController,
         MyPlacementsController,
