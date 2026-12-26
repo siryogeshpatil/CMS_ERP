@@ -25,6 +25,8 @@ const fields = {
   maxFiles: z.number().int().min(0).max(10).default(0),
   maxFileMb: z.number().int().min(1).max(50).default(10),
   fileKinds: z.array(z.enum(FILE_KINDS)).max(FILE_KINDS.length).default([]),
+  /** Hours before the due time to remind students who have not handed in; null for no reminder. */
+  remindHours: z.number().int().min(1).max(168).nullable().default(null),
 };
 
 function times<T extends { opensAt?: string; dueAt?: string; lateUntil?: string | null }>(v: T, ctx: z.RefinementCtx) {
@@ -59,6 +61,7 @@ export const assignmentUpdate = z
     maxFiles: fields.maxFiles.unwrap(),
     maxFileMb: fields.maxFileMb.unwrap(),
     fileKinds: z.array(z.enum(FILE_KINDS)),
+    remindHours: fields.remindHours.unwrap(),
   })
   .partial()
   .strict()

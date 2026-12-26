@@ -16,6 +16,9 @@ export interface Assignment {
   dueAt: string;
   lateUntil: string | null;
   latePenaltyPercent: string;
+  /** Hours before the due time to remind students who have not handed in; null for none. */
+  remindHours: number | null;
+  reminders: { sentAt: string; dueAt: string; students: number }[];
   allowText: boolean;
   maxFiles: number;
   maxFileMb: number;
@@ -125,11 +128,12 @@ export function AssignmentDialog({
           ? {
               title: existing.title, instructions: existing.instructions, maxMarks: String(Number(existing.maxMarks)),
               opensAt: toLocal(existing.opensAt), dueAt: toLocal(existing.dueAt), lateUntil: toLocal(existing.lateUntil),
-              latePenaltyPercent: String(Number(existing.latePenaltyPercent)), allowText: existing.allowText,
+              latePenaltyPercent: String(Number(existing.latePenaltyPercent)), remindHours: existing.remindHours ? String(existing.remindHours) : '',
+              allowText: existing.allowText,
               maxFiles: String(existing.maxFiles), maxFileMb: String(existing.maxFileMb), fileKinds: existing.fileKinds,
             }
           : { teachingAssignmentId: '', title: '', instructions: '', maxMarks: '10', opensAt: toLocal(new Date().toISOString()), dueAt: '', lateUntil: '',
-              latePenaltyPercent: '0', allowText: true, maxFiles: '1', maxFileMb: '10', fileKinds: ['pdf'] },
+              latePenaltyPercent: '0', remindHours: '24', allowText: true, maxFiles: '1', maxFileMb: '10', fileKinds: ['pdf'] },
       );
     }
   }
@@ -147,6 +151,7 @@ export function AssignmentDialog({
       dueAt: fromLocal(s('dueAt')),
       lateUntil: fromLocal(s('lateUntil')),
       latePenaltyPercent: Number(s('latePenaltyPercent') || 0),
+      remindHours: s('remindHours') ? Number(s('remindHours')) : null,
     };
     if (!locked) {
       const files = Number(s('maxFiles') || 0);
@@ -216,6 +221,9 @@ export function AssignmentDialog({
           </Field>
           <Field label="Late penalty (%)" hint="Taken off the marks of late work.">
             {(id) => <Input id={id} type="number" min={0} max={100} step={0.01} value={s('latePenaltyPercent')} onChange={(e) => set('latePenaltyPercent', e.target.value)} />}
+          </Field>
+          <Field label="Remind students (hours before due)" hint="Students who have not handed in by then are reminded. Leave empty for no reminder.">
+            {(id) => <Input id={id} type="number" min={1} max={168} step={1} value={s('remindHours')} onChange={(e) => set('remindHours', e.target.value)} />}
           </Field>
         </div>
         <fieldset className="space-y-3 rounded-md border border-line p-3" disabled={locked}>
