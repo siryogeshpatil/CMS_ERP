@@ -6,7 +6,7 @@ import { Access, RequirePermission } from '../auth/decorators';
 import { withEtag } from '../common/http';
 import { parsePage } from '../common/pagination';
 import { parse, parseId, parseIfMatch, uuid } from '../common/validation';
-import { announcementFields, announcementUpdate, NotificationsService } from './notifications.service';
+import { announcementFields, announcementUpdate, NotificationsService, schedulePost } from './notifications.service';
 
 /** The signed-in user's own inbox; every user has one, staff and students alike. */
 @Controller('me/notifications')
@@ -68,6 +68,12 @@ export class AnnouncementsController {
   @Post(':id/publish') @HttpCode(200) @RequirePermission(M)
   async publish(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Res({ passthrough: true }) res: Response) {
     return withEtag(res, await this.s.setStatus(a, parseId(id), parseIfMatch(m), 'published'));
+  }
+
+  /** Body: { publishAt } as an ISO time, or null to take it off the schedule. */
+  @Post(':id/schedule') @HttpCode(200) @RequirePermission(M)
+  async schedule(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.schedule(a, parseId(id), parseIfMatch(m), parse(schedulePost, b).publishAt));
   }
 
   @Post(':id/withdraw') @HttpCode(200) @RequirePermission(M)
