@@ -15,6 +15,12 @@ interface Subject {
   seatsLeft: number | null;
   missingPrerequisites: string[];
   registrationId: string | null;
+  /** Set while the student waits for a seat; position counts from 1. */
+  waitlistId: string | null;
+  waitlistPosition: number;
+  waiting: number;
+  /** Why the student was passed over when a seat came free, if they were. */
+  waitlistNote: string | null;
 }
 interface Window {
   id: string;
@@ -93,7 +99,11 @@ export default function PortalElectives() {
                             <p className="text-muted">
                               {s.credits} credits{s.seatsLeft !== null ? ` · ${s.seatsLeft} ${s.seatsLeft === 1 ? 'seat' : 'seats'} left` : ''}
                               {blocked ? ` · pass ${s.missingPrerequisites.join(', ')} first` : ''}
+                              {s.waitlistId ? ` · you are number ${s.waitlistPosition} on the waitlist` : full && s.waiting ? ` · ${s.waiting} waiting` : ''}
                             </p>
+                            {s.waitlistNote && !s.waitlistId && !s.registrationId ? (
+                              <p className="text-amber-800">A seat came free but you could not take it: {s.waitlistNote}.</p>
+                            ) : null}
                           </div>
                           {s.registrationId ? (
                             <div className="flex items-center gap-2">
@@ -104,6 +114,17 @@ export default function PortalElectives() {
                                 </Button>
                               ) : null}
                             </div>
+                          ) : w.open && s.waitlistId ? (
+                            <div className="flex items-center gap-2">
+                              <Badge tone="warn">Waiting</Badge>
+                              <Button variant="secondary" busy={busy === `l:${s.subjectId}`} onClick={() => act(`l:${s.subjectId}`, () => post(`${base}/waitlist/${s.waitlistId}/leave`))}>
+                                Leave waitlist
+                              </Button>
+                            </div>
+                          ) : w.open && full && !blocked ? (
+                            <Button variant="secondary" busy={busy === `w:${s.subjectId}`} onClick={() => act(`w:${s.subjectId}`, () => post(`${base}/waitlist`, { windowId: w.id, subjectId: s.subjectId }))}>
+                              Join waitlist
+                            </Button>
                           ) : w.open ? (
                             <Button
                               disabled={full || blocked || chosen >= w.choicesPerGroup}

@@ -162,6 +162,20 @@ export class ElectivesService {
     });
   }
 
+  joinWaitlist(access: AccessContext, enrolmentId: string, input: z.infer<typeof myRegisterPost>) {
+    return this.portal(access, async (tx) => {
+      await tx.query('select portal.join_waitlist($1, $2, $3)', [enrolmentId, input.windowId, input.subjectId]);
+      return { data: (await tx.query('select portal.my_electives($1) as x', [enrolmentId])).rows[0].x };
+    });
+  }
+
+  leaveWaitlist(access: AccessContext, enrolmentId: string, waitlistId: string) {
+    return this.portal(access, async (tx) => {
+      await tx.query('select portal.leave_waitlist($1, $2)', [enrolmentId, waitlistId]);
+      return { data: (await tx.query('select portal.my_electives($1) as x', [enrolmentId])).rows[0].x };
+    });
+  }
+
   // ------------------------------------------------------------ helpers
 
   /** A window with its subjects (seats taken) and each student of the batch with their choices. */
@@ -181,6 +195,7 @@ export class ElectivesService {
         `select sub.id as "subjectId", sub.code::text as code, sub.name, coalesce(cs.elective_group, '') as "group",
                 coalesce(cs.credits_override, sub.credits)::float8 as credits,
                 (select count(*)::int from stu.subject_registrations r where r.window_id = $1 and r.subject_id = sub.id and r.status = 'registered') as registered,
+                (select count(*)::int from stu.elective_waitlist q where q.window_id = $1 and q.subject_id = sub.id and q.status = 'waiting') as waiting,
                 coalesce((select array_agg(rs.code::text order by rs.code) from acad.subject_prerequisites x join acad.subjects rs on rs.id = x.requires_subject_id
                            where x.subject_id = sub.id), '{}') as prerequisites
            from acad.curriculum_subjects cs join acad.subjects sub on sub.id = cs.subject_id
@@ -245,7 +260,7 @@ export class ElectivesService {
       } catch (e) {
         const code = (e as { code?: string }).code;
         const msg = (e as Error).message ?? '';
-        if (code === 'P0002') throw notFound(msg.startsWith('enrolment') ? 'Enrolment' : 'Registration');
+        if (code === 'P0002') throw notFound(msg.startsWith('enrolment') ? 'Enrolment' : msg.startsWith('waitlist') ? 'Waitlist entry' : msg.startsWith('window') ? 'Elective window' : 'Registration');
         throw e;
       }
     });

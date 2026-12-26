@@ -73,6 +73,7 @@ export default defineConfig({
     { name: 'waiting-reminders', testMatch: 'waiting-reminders.spec.ts', dependencies: ['staff-documents'] },
     { name: 'salary-arrears', testMatch: 'salary-arrears.spec.ts', dependencies: ['waiting-reminders'] },
     { name: 'scheduled-announcements', testMatch: 'scheduled-announcements.spec.ts', dependencies: ['salary-arrears'] },
+    { name: 'elective-waitlist', testMatch: 'elective-waitlist.spec.ts', dependencies: ['scheduled-announcements'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

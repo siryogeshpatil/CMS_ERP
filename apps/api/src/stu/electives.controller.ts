@@ -81,4 +81,15 @@ export class MyElectivesController {
   drop(@Access() a: AccessContext, @Param('id') id: string, @Param('rid') rid: string) {
     return this.s.dropMine(a, parseId(id), parseId(rid));
   }
+
+  /** Joins the waitlist of a full elective; body as for registering. */
+  @Post('waitlist') @HttpCode(200) @RequirePermission('portal.self.view')
+  join(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
+    return this.s.joinWaitlist(a, parseId(id), parse(S.myRegisterPost, b));
+  }
+
+  @Post('waitlist/:wid/leave') @HttpCode(200) @RequirePermission('portal.self.view')
+  leave(@Access() a: AccessContext, @Param('id') id: string, @Param('wid') wid: string) {
+    return this.s.leaveWaitlist(a, parseId(id), parseId(wid));
+  }
 }
