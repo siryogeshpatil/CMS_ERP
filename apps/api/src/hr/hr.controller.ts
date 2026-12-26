@@ -114,6 +114,23 @@ export class LeaveTypesController {
   }
 }
 
+@Controller('leave-year-end')
+export class LeaveYearEndController {
+  constructor(private readonly s: HrService) {}
+
+  @Get() @RequirePermission(MANAGE)
+  preview(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    const x = parse(S.yearEndQuery, q);
+    return this.s.yearEnd(a, x.institutionId, x.leaveYear);
+  }
+
+  @Post() @HttpCode(200) @RequirePermission(MANAGE)
+  close(@Access() a: AccessContext, @Body() b: unknown) {
+    const x = parse(S.yearEndClose, b);
+    return this.s.closeYear(a, x.institutionId, x.leaveYear);
+  }
+}
+
 @Controller('leave-adjustments')
 export class LeaveAdjustmentsController {
   constructor(private readonly s: HrService) {}

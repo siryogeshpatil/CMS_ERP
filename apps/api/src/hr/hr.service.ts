@@ -137,7 +137,10 @@ export const leaveTypeFields = z.strictObject({
   maxDaysAtOnce: days.min(0.5).max(365).nullable().default(null),
   minNoticeDays: z.number().int().min(0).max(90).default(0),
   forCategory: z.enum(['teaching', 'non_teaching']).nullable().default(null),
-});
+  carryForward: z.enum(['none', 'all', 'limit']).default('none'),
+  carryForwardMax: days.min(0.5).max(365).nullable().default(null),
+  prorateJoiners: z.boolean().default(false),
+}).refine((t) => (t.carryForward === 'limit') === (t.carryForwardMax !== null), { path: ['carryForwardMax'], message: 'A limit goes with carrying forward up to a limit' });
 export const leaveTypeUpdate = z.strictObject({
   name: z.string().trim().min(2).max(80).optional(),
   annualQuota: days.min(0).max(365).nullable().optional(),
@@ -145,8 +148,13 @@ export const leaveTypeUpdate = z.strictObject({
   maxDaysAtOnce: days.min(0.5).max(365).nullable().optional(),
   minNoticeDays: z.number().int().min(0).max(90).optional(),
   forCategory: z.enum(['teaching', 'non_teaching']).nullable().optional(),
+  carryForward: z.enum(['none', 'all', 'limit']).optional(),
+  carryForwardMax: days.min(0.5).max(365).nullable().optional(),
+  prorateJoiners: z.boolean().optional(),
   active: z.boolean().optional(),
 });
+export const yearEndQuery = z.object({ institutionId: uuid, leaveYear: z.coerce.number().int().min(2000).max(2100) });
+export const yearEndClose = z.strictObject({ institutionId: uuid, leaveYear: z.number().int().min(2000).max(2100) });
 export const adjustmentPost = z.strictObject({
   staffId: uuid,
   leaveTypeId: uuid,
@@ -230,7 +238,8 @@ const LEAVE = `
 const LEAVE_TYPE = `
   select t.id, t.version, t.group_id as "groupId", t.institution_id as "institutionId", t.code::text as code, t.name,
          t.annual_quota::float8 as "annualQuota", t.half_day_allowed as "halfDayAllowed", t.max_days_at_once::float8 as "maxDaysAtOnce",
-         t.min_notice_days as "minNoticeDays", t.for_category as "forCategory", t.active
+         t.min_notice_days as "minNoticeDays", t.for_category as "forCategory", t.carry_forward as "carryForward",
+         t.carry_forward_max::float8 as "carryForwardMax", t.prorate_joiners as "prorateJoiners", t.active
     from hrm.leave_types t`;
 const CYCLE = `
   select c.id, c.version, c.group_id as "groupId", c.institution_id as "institutionId", c.title, c.period_from::text as "periodFrom",
@@ -534,9 +543,11 @@ export class HrService {
       const groupId = await this.groupOf(tx, input.institutionId);
       access.assert('hrm.staff.manage', { groupId, institutionId: input.institutionId });
       const { rows } = await tx.query(
-        `insert into hrm.leave_types (group_id, institution_id, code, name, annual_quota, half_day_allowed, max_days_at_once, min_notice_days, for_category, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) returning id`,
-        [groupId, input.institutionId, input.code, input.name, input.annualQuota, input.halfDayAllowed, input.maxDaysAtOnce, input.minNoticeDays, input.forCategory, access.user.id],
+        `insert into hrm.leave_types (group_id, institution_id, code, name, annual_quota, half_day_allowed, max_days_at_once, min_notice_days, for_category,
+                                      carry_forward, carry_forward_max, prorate_joiners, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13) returning id`,
+        [groupId, input.institutionId, input.code, input.name, input.annualQuota, input.halfDayAllowed, input.maxDaysAtOnce, input.minNoticeDays, input.forCategory,
+          input.carryForward, input.carryForwardMax, input.prorateJoiners, access.user.id],
       ).catch((e) => {
         if ((e as { code?: string }).code === '23505') throw conflict(`There is already a leave type ${input.code}`);
         throw e;
@@ -552,11 +563,60 @@ export class HrService {
       access.assert('hrm.staff.manage', target(t));
       const map = {
         name: 'name', annualQuota: 'annual_quota', halfDayAllowed: 'half_day_allowed', maxDaysAtOnce: 'max_days_at_once', minNoticeDays: 'min_notice_days',
-        forCategory: 'for_category', active: 'active',
+        forCategory: 'for_category', carryForward: 'carry_forward', carryForwardMax: 'carry_forward_max', prorateJoiners: 'prorate_joiners', active: 'active',
       };
+      if (input.carryForward !== undefined || input.carryForwardMax !== undefined) {
+        const mode = input.carryForward ?? t.carryForward;
+        const max = input.carryForwardMax !== undefined ? input.carryForwardMax : t.carryForwardMax;
+        if ((mode === 'limit') !== (max !== null)) throw invalid('A limit goes with carrying forward up to a limit');
+      }
       await this.patch(tx, 'hrm.leave_types', id, version, map, input, access.user.id);
       return (await tx.query(`${LEAVE_TYPE} where t.id = $1`, [id])).rows[0];
     });
+  }
+
+  /** What would carry forward from a leave year, and whether it is closed. */
+  yearEnd(access: AccessContext, institutionId: string, leaveYear: number) {
+    return this.db.tx(access, async (tx) => {
+      const groupId = await this.groupOf(tx, institutionId);
+      access.assert('hrm.staff.manage', { groupId, institutionId });
+      const closed = (
+        await tx.query(
+          `select c.closed_at as "closedAt", u.display_name as "closedBy", c.entries, c.days::float8 as days
+             from hrm.leave_year_closes c left join iam.users u on u.id = c.closed_by where c.institution_id = $1 and c.leave_year = $2`,
+          [institutionId, leaveYear],
+        )
+      ).rows[0] ?? null;
+      const ends = (await tx.query(`select (hrm.year_start($1, $2) + interval '1 year' - interval '1 day')::date::text as e, app.today($1)::text as t`, [institutionId, leaveYear])).rows[0];
+      const rows = (
+        await tx.query(
+          `select staff_id as "staffId", name, employee_code as "employeeCode", leave_type_id as "leaveTypeId", code, available::float8 as available, carry::float8 as carry
+             from hrm.carry_forward_preview($1, $2)`,
+          [institutionId, leaveYear],
+        )
+      ).rows;
+      return { leaveYear, endsOn: ends.e, ended: ends.t > ends.e, closed, data: rows, totalDays: rows.reduce((x: number, r: { carry: number }) => x + r.carry, 0) };
+    });
+  }
+
+  closeYear(access: AccessContext, institutionId: string, leaveYear: number) {
+    return this.db.tx(
+      access,
+      async (tx) => {
+        const groupId = await this.groupOf(tx, institutionId);
+        access.assert('hrm.staff.manage', { groupId, institutionId });
+        try {
+          const n = (await tx.query('select hrm.close_leave_year($1, $2) as n', [institutionId, leaveYear])).rows[0].n as number;
+          return { leaveYear, entries: n };
+        } catch (e) {
+          const code = (e as { code?: string }).code;
+          const msg = (e as Error).message ?? '';
+          if (code === '55000') throw conflict(msg.charAt(0).toUpperCase() + msg.slice(1));
+          throw e;
+        }
+      },
+      { reason: `Leave year ${leaveYear} closed` },
+    );
   }
 
   addAdjustment(access: AccessContext, input: z.infer<typeof adjustmentPost>) {

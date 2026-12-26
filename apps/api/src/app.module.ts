@@ -91,7 +91,7 @@ import {
 } from './placements/placements.controller';
 import { PlacementsService } from './placements/placements.service';
 import {
-  AppraisalCyclesController, AppraisalsController, HrController, LeaveAdjustmentsController, LeaveRequestsController, LeaveTypesController, MyHrController, MyStaffAttendanceController, StaffAttendanceController,
+  AppraisalCyclesController, AppraisalsController, HrController, LeaveAdjustmentsController, LeaveYearEndController, LeaveRequestsController, LeaveTypesController, MyHrController, MyStaffAttendanceController, StaffAttendanceController,
   StaffController, StaffRecordsController,
 } from './hr/hr.controller';
 import { StaffAttendanceService } from './hr/attendance.service';
@@ -239,6 +239,7 @@ export class AppModule {
         StaffRecordsController,
         LeaveTypesController,
         LeaveAdjustmentsController,
+        LeaveYearEndController,
         LeaveRequestsController,
         AppraisalCyclesController,
         AppraisalsController,

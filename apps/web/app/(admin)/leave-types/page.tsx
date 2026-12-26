@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { CATEGORY, MONTHS, WEEKDAYS } from '@/components/hr';
 import { useInstitutionChoice } from '@/components/library';
@@ -19,6 +19,9 @@ interface LeaveType {
   maxDaysAtOnce: number | null;
   minNoticeDays: number;
   forCategory: string | null;
+  carryForward: 'none' | 'all' | 'limit';
+  carryForwardMax: number | null;
+  prorateJoiners: boolean;
   active: boolean;
 }
 interface Settings {
@@ -80,6 +83,8 @@ export default function LeaveTypesPage() {
                       t.maxDaysAtOnce ? `at most ${t.maxDaysAtOnce} at a time` : null,
                       t.minNoticeDays ? `${t.minNoticeDays} days' notice` : null,
                       t.forCategory ? `${CATEGORY[t.forCategory].toLowerCase()} staff only` : null,
+                      t.carryForward === 'all' ? 'unused days carry forward' : t.carryForward === 'limit' ? `up to ${t.carryForwardMax} unused days carry forward` : null,
+                      t.prorateJoiners ? 'pro-rated for new joiners' : null,
                     ]
                       .filter(Boolean)
                       .join(' · ')}
@@ -97,6 +102,7 @@ export default function LeaveTypesPage() {
           </table>
         </div>
       )}
+      {institutionId && can('hrm.staff.manage') ? <YearEnd key={institutionId} institutionId={institutionId} rules={types.data?.data.map((t) => `${t.id}:${t.version}`).join() ?? ''} /> : null}
       <TypeDialog
         institutionId={institutionId}
         existing={editing === 'new' ? null : editing}
@@ -189,7 +195,10 @@ function SettingsForm({ s, saved, onSaved }: { s: Settings; saved: boolean; onSa
 }
 
 function TypeDialog({ institutionId, existing, open, onClose, onDone }: { institutionId: string; existing: LeaveType | null; open: boolean; onClose: () => void; onDone: () => void }) {
-  const blank = { code: '', name: '', annualQuota: '', halfDayAllowed: true, maxDaysAtOnce: '', minNoticeDays: '0', forCategory: '', active: true };
+  const blank = {
+    code: '', name: '', annualQuota: '', halfDayAllowed: true, maxDaysAtOnce: '', minNoticeDays: '0', forCategory: '', active: true,
+    carryForward: 'none' as LeaveType['carryForward'], carryForwardMax: '', prorateJoiners: false,
+  };
   const [v, setV] = useState(blank);
   const [last, setLast] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -203,7 +212,8 @@ function TypeDialog({ institutionId, existing, open, onClose, onDone }: { instit
           ? {
               code: existing.code, name: existing.name, annualQuota: existing.annualQuota === null ? '' : String(existing.annualQuota), halfDayAllowed: existing.halfDayAllowed,
               maxDaysAtOnce: existing.maxDaysAtOnce === null ? '' : String(existing.maxDaysAtOnce), minNoticeDays: String(existing.minNoticeDays),
-              forCategory: existing.forCategory ?? '', active: existing.active,
+              forCategory: existing.forCategory ?? '', active: existing.active, carryForward: existing.carryForward,
+              carryForwardMax: existing.carryForwardMax === null ? '' : String(existing.carryForwardMax), prorateJoiners: existing.prorateJoiners,
             }
           : blank,
       );
@@ -217,6 +227,7 @@ function TypeDialog({ institutionId, existing, open, onClose, onDone }: { instit
     const body = {
       name: v.name.trim(), annualQuota: n(v.annualQuota), halfDayAllowed: v.halfDayAllowed, maxDaysAtOnce: n(v.maxDaysAtOnce), minNoticeDays: Number(v.minNoticeDays || 0),
       forCategory: v.forCategory || null,
+      carryForward: v.carryForward, carryForwardMax: v.carryForward === 'limit' ? n(v.carryForwardMax) : null, prorateJoiners: v.prorateJoiners,
     };
     try {
       if (existing) await api('PATCH', `/leave-types/${existing.id}`, { body: { ...body, active: v.active }, ifMatch: existing.version });
@@ -228,7 +239,7 @@ function TypeDialog({ institutionId, existing, open, onClose, onDone }: { instit
       setBusy(false);
     }
   };
-  const text = (k: 'code' | 'name' | 'annualQuota' | 'maxDaysAtOnce' | 'minNoticeDays', label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, hint?: string) => (
+  const text = (k: 'code' | 'name' | 'annualQuota' | 'maxDaysAtOnce' | 'minNoticeDays' | 'carryForwardMax', label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, hint?: string) => (
     <Field label={label} required={props.required} hint={hint}>
       {(id) => <Input id={id} value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} {...props} />}
     </Field>
@@ -243,6 +254,16 @@ function TypeDialog({ institutionId, existing, open, onClose, onDone }: { instit
           {text('annualQuota', 'Days a year', { type: 'number', min: 0, max: 365, step: '0.5' }, 'Empty for no limit, such as duty leave')}
           {text('maxDaysAtOnce', 'Most days at a time', { type: 'number', min: 0.5, max: 365, step: '0.5' })}
           {text('minNoticeDays', "Days' notice", { type: 'number', min: 0, max: 90 })}
+          <Field label="At the year end">
+            {(id) => (
+              <Select id={id} value={v.carryForward} onChange={(e) => setV({ ...v, carryForward: e.target.value as LeaveType['carryForward'] })}>
+                <option value="none">Unused days lapse</option>
+                <option value="all">All unused days carry forward</option>
+                <option value="limit">Unused days carry forward up to a limit</option>
+              </Select>
+            )}
+          </Field>
+          {v.carryForward === 'limit' ? text('carryForwardMax', 'Most days carried forward', { type: 'number', min: 0.5, max: 365, step: '0.5', required: true }) : null}
           <Field label="For">
             {(id) => (
               <Select id={id} value={v.forCategory} onChange={(e) => setV({ ...v, forCategory: e.target.value })}>
@@ -256,6 +277,10 @@ function TypeDialog({ institutionId, existing, open, onClose, onDone }: { instit
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={v.halfDayAllowed} onChange={(e) => setV({ ...v, halfDayAllowed: e.target.checked })} />
           Half days allowed
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={v.prorateJoiners} onChange={(e) => setV({ ...v, prorateJoiners: e.target.checked })} />
+          Staff who join during the year get a share for the whole months left
         </label>
         {existing ? (
           <label className="flex items-center gap-2 text-sm">
@@ -273,5 +298,92 @@ function TypeDialog({ institutionId, existing, open, onClose, onDone }: { instit
         </div>
       </form>
     </Dialog>
+  );
+}
+
+interface YearEndView {
+  leaveYear: number;
+  endsOn: string;
+  ended: boolean;
+  closed: { closedAt: string; closedBy: string | null; entries: number; days: number } | null;
+  data: { staffId: string; name: string; employeeCode: string; code: string; available: number; carry: number }[];
+  totalDays: number;
+}
+
+/** Previews and closes a leave year, carrying unused leave into the next one. */
+function YearEnd({ institutionId, rules }: { institutionId: string; rules: string }) {
+  const [year, setYear] = useState(String(new Date().getFullYear() - 1));
+  const valid = /^\d{4}$/.test(year);
+  const r = useResource<YearEndView>(valid ? `/leave-year-end?institutionId=${institutionId}&leaveYear=${year}` : null);
+  // A changed leave type changes what carries forward.
+  const { reload } = r;
+  useEffect(() => {
+    if (rules) reload();
+  }, [rules, reload]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const close = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await post<{ entries: number }>('/leave-year-end', { institutionId, leaveYear: Number(year) });
+      setMsg({ tone: 'success', text: `Closed. ${res.entries} carry-forward ${res.entries === 1 ? 'entry was' : 'entries were'} added to the next year.` });
+      r.reload();
+    } catch (err) {
+      setMsg({ tone: 'error', text: errorText(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const d = r.data;
+  return (
+    <section aria-label="Year end" className="mt-6 rounded-lg border border-line bg-white p-4 text-sm">
+      <h2 className="mb-1 text-base font-semibold text-navy">Year end</h2>
+      <p className="mb-3 text-muted">Once a leave year has ended, carry unused leave into the next year as each leave type allows. A year is closed once.</p>
+      <div className="mb-3 max-w-[10rem]">
+        <Field label="Leave year">{(id) => <Input id={id} inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value.trim())} />}</Field>
+      </div>
+      {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+      {r.error ? <Alert>{errorText(r.error)}</Alert> : null}
+      {d ? (
+        <>
+          <p className="mb-2">
+            The {d.leaveYear} leave year {d.ended ? 'ended' : 'ends'} on {d.endsOn}.{' '}
+            {d.closed
+              ? `Closed ${new Date(d.closed.closedAt).toLocaleDateString('en-IN', { dateStyle: 'medium' })}${d.closed.closedBy ? ` by ${d.closed.closedBy}` : ''}: ${d.closed.entries} entries, ${d.closed.days} days.`
+              : `${d.totalDays} days would carry forward.`}
+          </p>
+          {!d.closed && d.data.length ? (
+            <table aria-label="Carry forward" className="mb-3 w-full">
+              <thead className="text-left text-muted">
+                <tr>
+                  <th className="py-1">Staff</th>
+                  <th className="py-1">Leave</th>
+                  <th className="py-1">Unused</th>
+                  <th className="py-1">Carries forward</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {d.data.map((x) => (
+                  <tr key={`${x.staffId}-${x.code}`}>
+                    <td className="py-1">
+                      {x.name} <span className="text-muted">· {x.employeeCode}</span>
+                    </td>
+                    <td className="py-1">{x.code}</td>
+                    <td className="py-1">{x.available}</td>
+                    <td className="py-1 font-medium">{x.carry}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+          {!d.closed && d.ended ? (
+            <Button busy={busy} onClick={close}>
+              Close {d.leaveYear} and carry leave forward
+            </Button>
+          ) : null}
+        </>
+      ) : null}
+    </section>
   );
 }
