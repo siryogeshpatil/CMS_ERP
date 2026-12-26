@@ -26,8 +26,9 @@ type Draft = {
   escalateRoleId: string;
   minDays: string;
   leaveTypeIds: string[];
+  categoryIds: string[];
 };
-const blank = (): Draft => ({ name: '', roleId: '', scope: 'institution', slaHours: '48', minAmount: '', escalateRoleId: '', minDays: '', leaveTypeIds: [] });
+const blank = (): Draft => ({ name: '', roleId: '', scope: 'institution', slaHours: '48', minAmount: '', escalateRoleId: '', minDays: '', leaveTypeIds: [], categoryIds: [] });
 const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
 
 export default function WorkflowsPage() {
@@ -38,6 +39,7 @@ export default function WorkflowsPage() {
   const list = useResource<{ data: Workflow[] }>(institutionId ? `/workflows?institutionId=${institutionId}` : null);
   const roles = useResource<{ data: { id: string; name: string }[] }>(institutionId ? `/workflows/roles?institutionId=${institutionId}` : null);
   const [edit, setEdit] = useState<Workflow | 'new' | null>(null);
+  const categories = useResource<Page<{ id: string; code: string; name: string }>>(institutionId ? '/reservation-categories?status=active&limit=200' : null);
   const leaveTypes = useResource<{ data: { id: string; name: string; active: boolean }[] }>(institutionId ? `/leave-types?institutionId=${institutionId}` : null);
 
   return (
@@ -87,6 +89,7 @@ export default function WorkflowsPage() {
                     {s.minAmount ? `, only from ${rupees(s.minAmount)}` : ''}
                     {s.minDays ? `, only for leave of ${days(s.minDays)} or more` : ''}
                     {s.leaveTypeNames?.length ? `, only for ${s.leaveTypeNames.join(', ')}` : ''}
+                    {s.categoryNames?.length ? `, only for students in ${s.categoryNames.join(', ')}` : ''}
                     {s.escalateRoleName ? `; if overdue, also ${s.escalateRoleName}` : ''}
                   </li>
                 ))}
@@ -104,6 +107,7 @@ export default function WorkflowsPage() {
         current={edit === 'new' ? null : edit}
         roles={roles.data?.data ?? []}
         leaveTypes={leaveTypes.data?.data ?? []}
+        categories={categories.data?.data ?? []}
         onClose={() => setEdit(null)}
         onDone={() => {
           setEdit(null);
@@ -120,6 +124,7 @@ function WorkflowDialog({
   current,
   roles,
   leaveTypes,
+  categories,
   onClose,
   onDone,
 }: {
@@ -128,6 +133,7 @@ function WorkflowDialog({
   current: Workflow | null;
   roles: { id: string; name: string }[];
   leaveTypes: { id: string; name: string; active: boolean }[];
+  categories: { id: string; code: string; name: string }[];
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -140,7 +146,7 @@ function WorkflowDialog({
     setLast(open);
     if (open) {
       setV({ name: current?.name ?? '', description: current?.description ?? '', active: current?.active ?? true });
-      setSteps(current ? current.steps.map((s) => ({ name: s.name, roleId: s.roleId, scope: s.scope, slaHours: String(s.slaHours), minAmount: s.minAmount ? String(s.minAmount) : '', escalateRoleId: s.escalateRoleId ?? '', minDays: s.minDays ? String(s.minDays) : '', leaveTypeIds: s.leaveTypeIds ?? [] })) : [blank()]);
+      setSteps(current ? current.steps.map((s) => ({ name: s.name, roleId: s.roleId, scope: s.scope, slaHours: String(s.slaHours), minAmount: s.minAmount ? String(s.minAmount) : '', escalateRoleId: s.escalateRoleId ?? '', minDays: s.minDays ? String(s.minDays) : '', leaveTypeIds: s.leaveTypeIds ?? [], categoryIds: s.categoryIds ?? [] })) : [blank()]);
       setError('');
     }
   }
@@ -153,7 +159,7 @@ function WorkflowDialog({
   const save = async () => {
     setBusy(true);
     setError('');
-    const body = { ...v, steps: steps.map((s) => ({ ...s, slaHours: Number(s.slaHours), minAmount: s.minAmount.trim() ? Number(s.minAmount) : null, escalateRoleId: s.escalateRoleId || null, minDays: s.minDays.trim() ? Number(s.minDays) : null, leaveTypeIds: s.leaveTypeIds.length ? s.leaveTypeIds : null })) };
+    const body = { ...v, steps: steps.map((s) => ({ ...s, slaHours: Number(s.slaHours), minAmount: s.minAmount.trim() ? Number(s.minAmount) : null, escalateRoleId: s.escalateRoleId || null, minDays: s.minDays.trim() ? Number(s.minDays) : null, leaveTypeIds: s.leaveTypeIds.length ? s.leaveTypeIds : null, categoryIds: s.categoryIds.length ? s.categoryIds : null })) };
     try {
       if (current) await api('PATCH', `/workflows/${current.id}`, { body, ifMatch: current.version });
       else await post('/workflows', { ...body, institutionId });
@@ -278,6 +284,24 @@ function WorkflowDialog({
                   </fieldset>
                 ) : null}
               </div>
+              {categories.length || s.categoryIds.length ? (
+                <fieldset className="md:col-span-full">
+                  <legend className="mb-1 text-sm font-medium">Only for students in these categories</legend>
+                  <p className="mb-1 text-xs text-muted">For fee relief, attendance corrections and requests students raise; none ticked: every request</p>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                    {categories.map((c) => (
+                      <label key={c.id} className="flex items-center gap-1">
+                        <input
+                          type="checkbox"
+                          checked={s.categoryIds.includes(c.id)}
+                          onChange={(e) => setStep(i, { categoryIds: e.target.checked ? [...s.categoryIds, c.id] : s.categoryIds.filter((x) => x !== c.id) })}
+                        />
+                        {c.name}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              ) : null}
             </div>
           ))}
           {steps.length < 10 ? (
