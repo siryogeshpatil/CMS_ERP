@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { AccessContext } from '../auth/access';
 import { targetOf } from '../acad/acad.service';
 import { DbService, type Tx } from '../common/db.service';
@@ -10,10 +10,16 @@ import type * as S from './assignments.schemas';
 
 type Row = Record<string, unknown> & { id: string; version: number };
 
+/** How often the server looks for assignment reminders that are due. */
+const REMIND_EVERY_MS = 10 * 60_000;
+
 const VIEW = `
   select x.id, x.version, x.title, x.instructions, x.max_marks::text as "maxMarks", x.opens_at as "opensAt", x.due_at as "dueAt",
          x.late_until as "lateUntil", x.late_penalty_percent::text as "latePenaltyPercent", x.allow_text as "allowText",
          x.max_files as "maxFiles", x.max_file_mb as "maxFileMb", x.file_kinds as "fileKinds", x.status, x.published_at as "publishedAt",
+         x.remind_hours as "remindHours",
+         (select coalesce(jsonb_agg(jsonb_build_object('sentAt', r.created_at, 'dueAt', r.due_at, 'students', r.students) order by r.created_at), '[]')
+            from asg.reminders r where r.assignment_id = x.id) as "reminders",
          x.teaching_assignment_id as "teachingAssignmentId", ta.term_id as "termId", t.label as "termLabel", ta.batch_id as "batchId",
          b.code as "batchCode", ta.division_id as "divisionId", d.code as "divisionCode", ta.subject_id as "subjectId",
          s.code as "subjectCode", s.name as "subjectName", ta.faculty_user_id as "facultyUserId", u.display_name as "facultyName",
@@ -36,6 +42,7 @@ const VIEW = `
 const COLUMNS: Record<string, string> = {
   title: 'title', instructions: 'instructions', maxMarks: 'max_marks', opensAt: 'opens_at', dueAt: 'due_at', lateUntil: 'late_until',
   latePenaltyPercent: 'late_penalty_percent', allowText: 'allow_text', maxFiles: 'max_files', maxFileMb: 'max_file_mb', fileKinds: 'file_kinds',
+  remindHours: 'remind_hours',
 };
 
 /**
@@ -43,11 +50,28 @@ const COLUMNS: Record<string, string> = {
  * hand work in through the portal, teachers mark it and return the marks with feedback.
  */
 @Injectable()
-export class AssignmentsService {
+export class AssignmentsService implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger('Assignments');
+  private timer?: NodeJS.Timeout;
+
   constructor(
     private readonly db: DbService,
     private readonly store: FileStore,
   ) {}
+
+  onModuleInit() {
+    this.timer = setInterval(() => void this.remindDue().catch((e) => this.log.error(`Assignment reminders failed: ${(e as Error).message}`)), REMIND_EVERY_MS);
+    this.timer.unref();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.timer);
+  }
+
+  /** Reminds students who have not handed in, for every assignment whose reminder time has come. */
+  remindDue(): Promise<number> {
+    return this.db.authTx(async (tx) => (await tx.query('select asg.send_reminders(null) as n')).rows[0].n as number);
+  }
 
   // ------------------------------------------------------------ staff side
 
@@ -102,10 +126,10 @@ export class AssignmentsService {
       const id = (
         await tx.query(
           `insert into asg.assignments (group_id, institution_id, teaching_assignment_id, title, instructions, max_marks, opens_at, due_at,
-                                        late_until, late_penalty_percent, allow_text, max_files, max_file_mb, file_kinds, created_by, updated_by)
-           values ($1, $2, $3, $4, $5, $6::numeric, $7, $8, $9, $10::numeric, $11, $12, $13, $14, $15, $15) returning id`,
+                                        late_until, late_penalty_percent, allow_text, max_files, max_file_mb, file_kinds, remind_hours, created_by, updated_by)
+           values ($1, $2, $3, $4, $5, $6::numeric, $7, $8, $9, $10::numeric, $11, $12, $13, $14, $16, $15, $15) returning id`,
           [ta.groupId, ta.institutionId, ta.id, input.title, input.instructions, input.maxMarks, input.opensAt, input.dueAt, input.lateUntil,
-           input.latePenaltyPercent, input.allowText, input.maxFiles, input.maxFileMb, input.fileKinds, access.user.id],
+           input.latePenaltyPercent, input.allowText, input.maxFiles, input.maxFileMb, input.fileKinds, access.user.id, input.remindHours],
         )
       ).rows[0].id as string;
       return this.viewIn(tx, id);

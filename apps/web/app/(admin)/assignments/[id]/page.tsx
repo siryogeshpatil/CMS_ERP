@@ -119,6 +119,17 @@ export default function AssignmentPage() {
             <dd>{x.lateUntil ? `until ${when(x.lateUntil)}, ${num(x.latePenaltyPercent)}% off` : 'not accepted'}</dd>
           </div>
           <div>
+            <dt className="text-muted">Reminder</dt>
+            <dd>
+              {x.remindHours ? `${x.remindHours} hour${x.remindHours === 1 ? '' : 's'} before due, to those who have not handed in` : 'none'}
+              {x.reminders.map((m) => (
+                <span key={m.sentAt} className="block text-muted">
+                  Sent {when(m.sentAt)} to {m.students} student{m.students === 1 ? '' : 's'}
+                </span>
+              ))}
+            </dd>
+          </div>
+          <div>
             <dt className="text-muted">Maximum marks</dt>
             <dd>{num(x.maxMarks)}</dd>
           </div>

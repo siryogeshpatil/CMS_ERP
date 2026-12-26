@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import pg from 'pg';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
@@ -74,6 +75,19 @@ test('the teacher sets an assignment for their class and publishes it', async ({
   await page.getByRole('button', { name: 'Publish' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
   await expect(details).toContainText('Published');
+  // New assignments remind students a day before they are due, unless the teacher changes it.
+  await expect(details).toContainText('24 hours before due, to those who have not handed in');
+});
+
+test('the student who has not handed in is reminded', async ({ page }) => {
+  // The server's own run (every ten minutes) is done here at once.
+  const db = new pg.Client({ connectionString: 'postgres://ucmaqs_owner:ucmaqs_owner_dev@localhost:5432/ucmaqs_e2e' });
+  await db.connect();
+  await db.query('select asg.send_reminders(null)');
+  await db.end();
+  await asRohan(page);
+  await page.goto('/portal/notifications');
+  await expect(page.getByText(`Due soon: ${TITLE}`)).toBeVisible();
 });
 
 test('the student hands in an answer and a PDF from a phone', async ({ page }) => {
@@ -100,6 +114,7 @@ test('the teacher marks the work and returns it', async ({ page }) => {
   await openAssignment(page);
   const work = page.getByRole('region', { name: 'Class work' });
   await expect(work).toContainText('Work handed in · 1 of 1');
+  await expect(page.getByRole('region', { name: 'Details' })).toContainText('to 1 student');
   const row = work.getByRole('row', { name: /Rohan Deshmukh/ });
   await expect(row).toContainText('Handed in');
   await expect(row.getByRole('link', { name: 'Rohan journal.pdf' })).toBeVisible();

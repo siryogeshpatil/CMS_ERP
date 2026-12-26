@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AssignmentsService } from '../src/asg/assignments.service';
 import { cleanName, detect } from '../src/files/detect';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 
@@ -99,6 +100,7 @@ beforeAll(async () => {
     const token = t.mailer.outbox[sent].data.token;
     expect((await request(t.http).post('/api/v1/auth/password/reset').send({ token, newPassword: PASSWORD })).status).toBe(204);
     students[k] = await Client.signIn(t, { id: g.body.userId, email: emailOf(k) }, PASSWORD);
+    ids[`${k}User`] = g.body.userId;
   }
 });
 afterAll(() => t.close());
@@ -288,5 +290,52 @@ describe('marking and returning', () => {
     const f = await upload(students.s2, ids.s2, ids.a1, PDF, 'more.pdf');
     expect(f.status).toBe(409);
     expect(f.body.detail).toMatch(/closed/);
+  });
+});
+
+describe('reminders before the due time', () => {
+  const remind = () => t.app.get(AssignmentsService).remindDue();
+  const told = (user: string, id: string) =>
+    owner(async (c) => (await c.query(`select title, body from ntf.notifications where user_id = $1 and kind = 'assignment.reminder' and link = $2`, [
+      user, `/portal/assignments/${id}`,
+    ])).rows);
+
+  it('reminds only the students who have not handed in, once for each due time', async () => {
+    expect((await faculty.post('/assignments', base({ remindHours: 200 }))).status).toBe(422);
+    const a = await faculty.post('/assignments', base({ title: 'Ledger posting', dueAt: at(3), remindHours: 2 }));
+    expect(a.status, JSON.stringify(a.body)).toBe(201);
+    expect(a.body).toMatchObject({ remindHours: 2, reminders: [] });
+    const id = a.body.id as string;
+    // A draft is never reminded about, and a published one not before its time.
+    await remind();
+    await publish(faculty, id);
+    await remind();
+    expect((await faculty.get(`/assignments/${id}`)).body.reminders).toEqual([]);
+
+    // The teacher brings the due time forward; Asha hands in, Bala has not.
+    let cur = (await faculty.get(`/assignments/${id}`)).body;
+    expect((await faculty.patch(`/assignments/${id}`, { dueAt: at(1.5) }, cur.version)).status).toBe(200);
+    expect((await students.s1.put(`/me/enrolments/${ids.s1}/assignments/${id}/submission`, { body: 'Posted to the ledger' })).status).toBe(200);
+    await remind();
+    await remind();
+    cur = (await faculty.get(`/assignments/${id}`)).body;
+    expect(cur.reminders).toEqual([expect.objectContaining({ students: 1 })]);
+    expect(await told(ids.s1User, id)).toEqual([]);
+    const bala = await told(ids.s2User, id);
+    expect(bala).toHaveLength(1);
+    expect(bala[0].title).toBe('Due soon: Ledger posting');
+    expect(bala[0].body).toMatch(/you have not handed it in yet$/);
+
+    // Moving the due time again earns one more reminder before the new time.
+    expect((await faculty.patch(`/assignments/${id}`, { dueAt: at(1.8) }, cur.version)).status).toBe(200);
+    await remind();
+    expect((await faculty.get(`/assignments/${id}`)).body.reminders).toHaveLength(2);
+    expect(await told(ids.s2User, id)).toHaveLength(2);
+
+    // Turning reminders off stops them; an assignment without one is never reminded about.
+    cur = (await faculty.get(`/assignments/${id}`)).body;
+    expect((await faculty.patch(`/assignments/${id}`, { remindHours: null, dueAt: at(1.2) }, cur.version)).body.remindHours).toBeNull();
+    await remind();
+    expect((await faculty.get(`/assignments/${id}`)).body.reminders).toHaveLength(2);
   });
 });
