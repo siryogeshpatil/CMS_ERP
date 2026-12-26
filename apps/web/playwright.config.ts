@@ -68,6 +68,7 @@ export default defineConfig({
     { name: 'whatsapp-languages', testMatch: 'whatsapp-languages.spec.ts', dependencies: ['payroll'] },
     { name: 'payroll-filings', testMatch: 'payroll-filings.spec.ts', dependencies: ['whatsapp-languages'] },
     { name: 'income-tax', testMatch: 'income-tax.spec.ts', dependencies: ['payroll-filings'] },
+    { name: 'leave-year-end', testMatch: 'leave-year-end.spec.ts', dependencies: ['income-tax'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
