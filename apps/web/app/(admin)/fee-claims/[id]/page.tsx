@@ -23,6 +23,9 @@ interface Line {
   enrolmentNo: string;
   name: string;
   batch: string;
+  /** What the government did not reimburse. */
+  shortfall: number;
+  recovery: { id: string; number: string; status: string; dueDate: string; amount: number; balance: number } | null;
 }
 interface Claim extends ClaimTotals {
   id: string;
@@ -39,9 +42,12 @@ interface Claim extends ClaimTotals {
   receipts: { id: string; version: number; receivedOn: string; amount: number; reference: string; note: string; cancelReason: string | null; recordedBy: string | null }[];
   candidates: { concessionId: string; amount: number; invoiceNo: string; enrolmentNo: string; name: string; batch: string; rejectedBefore: number }[];
   canManage: boolean;
+  canRecover: boolean;
+  feeHeads: { id: string; code: string; name: string }[];
 }
 
-type Dialog = { kind: 'submit' } | { kind: 'receipt' } | { kind: 'sanction'; line: Line } | { kind: 'reject'; line: Line } | null;
+type Dialog = { kind: 'submit' } | { kind: 'receipt' } | { kind: 'sanction'; line: Line } | { kind: 'reject'; line: Line } | { kind: 'recover'; line: Line } | null;
+const inDays = (n: number) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA');
 const today = () => new Date().toLocaleDateString('en-CA');
 
 export default function FeeClaimPage() {
@@ -176,6 +182,15 @@ export default function FeeClaimPage() {
                     <DecisionBadge decision={l.decision} />
                     {l.decision === 'sanctioned' ? <span> {rupees(l.sanctioned)}</span> : null}
                     {l.reason ? <p className="text-muted">{l.reason}</p> : null}
+                    {l.recovery && l.recovery.status === 'issued' ? (
+                      <p className="text-muted">
+                        Recovering {rupees(l.recovery.amount)} from the student on{' '}
+                        <Link href={`/fee-invoices/${l.recovery.id}`} className="text-brand hover:underline">
+                          {l.recovery.number}
+                        </Link>
+                        {l.recovery.balance <= 0 ? ' · paid' : ` · ${rupees(l.recovery.balance)} due by ${l.recovery.dueDate}`}
+                      </p>
+                    ) : null}
                   </td>
                   <td className="px-4 py-2 text-right">
                     {manage && c.status === 'draft' ? (
@@ -194,6 +209,11 @@ export default function FeeClaimPage() {
                           </Button>
                         ) : null}
                       </span>
+                    ) : null}
+                    {c.canRecover && l.decision !== 'pending' && l.shortfall > 0 && l.recovery?.status !== 'issued' ? (
+                      <Button variant="ghost" onClick={() => setDialog({ kind: 'recover', line: l })}>
+                        Recover from student
+                      </Button>
                     ) : null}
                   </td>
                 </tr>
@@ -319,6 +339,23 @@ export default function FeeClaimPage() {
         submit={(v) =>
           dialog?.kind === 'reject'
             ? api('POST', `/fee-claim-lines/${dialog.line.id}/decision`, { ifMatch: dialog.line.version, body: { decision: 'rejected', reason: v.reason?.trim(), decidedOn: v.decidedOn } })
+            : Promise.resolve()
+        }
+        onClose={() => setDialog(null)}
+        onDone={done}
+      />
+      <FormDialog
+        open={dialog?.kind === 'recover'}
+        title={dialog?.kind === 'recover' ? `Recover ${rupees(dialog.line.shortfall)} from ${dialog.line.name}` : ''}
+        initial={{ headId: c.feeHeads[0]?.id ?? '', dueDate: inDays(15) }}
+        fields={[
+          { name: 'headId', label: 'Fee head', type: 'select', required: true, options: c.feeHeads.map((h) => ({ value: h.id, label: `${h.code} · ${h.name}` })) },
+          { name: 'dueDate', label: 'Due by', type: 'date', required: true },
+          { name: 'note', label: 'Note to the student', hint: 'Sent with the invoice, such as how to pay' },
+        ]}
+        submit={(v) =>
+          dialog?.kind === 'recover'
+            ? api('POST', `/fee-claim-lines/${dialog.line.id}/recover`, { body: { headId: v.headId, dueDate: v.dueDate, note: (v.note ?? '').trim() } })
             : Promise.resolve()
         }
         onClose={() => setDialog(null)}
