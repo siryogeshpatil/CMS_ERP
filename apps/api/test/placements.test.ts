@@ -510,3 +510,100 @@ describe('offer letters', () => {
     expect(history).toEqual({ n: 2, current: 1 });
   });
 });
+
+describe('pre-placement talks and training', () => {
+  const session = (c: Client, b: Record<string, unknown>) =>
+    c.post('/placement-sessions', {
+      institutionId: w.institutions.a, kind: 'talk', employerId: ids.infy, title: 'Life at Infosys', startsAt: hours(48), endsAt: hours(50),
+      venue: 'Seminar hall', batchIds: [ids.batch], ...b,
+    });
+  const asha = () => `/me/enrolments/${ids.s1}/placement-sessions`;
+  const mineOf = async (k: string) => (await students[k].get(`/me/enrolments/${ids[k]}/placement-sessions`)).body.data;
+
+  it('schedules a talk for chosen batches, tells their students, and keeps to its places', async () => {
+    expect((await session(faculty, {})).status).toBe(403);
+    expect((await session(officer, { venue: null })).status).toBe(422);
+    expect((await session(officer, { kind: 'training' })).status).toBe(422);
+    expect((await session(officer, { endsAt: hours(47) })).status).toBe(422);
+    expect((await session(officer, { onlineUrl: 'http://meet.example.test/x' })).status).toBe(422);
+    expect((await session(officer, { employerId: ids.infy, batchIds: [crypto.randomUUID()] })).status).toBe(422);
+
+    const talk = await session(officer, { capacity: 2, description: 'Roles, training and pay.' });
+    expect(talk.status, JSON.stringify(talk.body)).toBe(201);
+    expect(talk.body).toMatchObject({ status: 'draft', employer: 'Infosys', batchCodes: ['BSC-23'], registered: 0 });
+    ids.talk = talk.body.id;
+    expect(await mineOf('s1')).toEqual([]);
+    expect((await students.s1.post(`${asha()}/${ids.talk}/register`)).status).toBe(404);
+    // A junior-batch session stays out of their list.
+    const junior = await session(officer, { kind: 'training', employerId: null, title: 'Aptitude practice', batchIds: [ids.junior], venue: null, onlineUrl: 'https://meet.example.test/apt' });
+    expect(junior.status).toBe(201);
+    expect((await officer.postIf(`/placement-sessions/${junior.body.id}/publish`, junior.body.version)).status).toBe(200);
+
+    const pub = await officer.postIf(`/placement-sessions/${ids.talk}/publish`, talk.body.version);
+    expect(pub.status, JSON.stringify(pub.body)).toBe(200);
+    expect(pub.body.notified).toBe(3);
+    expect((await inbox(students.s2, 'placement.session')).map((n: { title: string }) => n.title)).toContain('Pre-placement talk: Life at Infosys');
+    expect((await officer.patch(`/placement-sessions/${ids.talk}`, { startsAt: hours(24) }, pub.body.session.version)).status).toBe(409);
+    expect((await instC.get(`/placement-sessions/${ids.talk}`)).status).toBe(404);
+    expect((await instC.get('/placement-sessions')).body.data).toEqual([]);
+
+    const list = await mineOf('s1');
+    expect(list.map((s: { title: string }) => s.title)).toEqual(['Life at Infosys']);
+    expect(list[0]).toMatchObject({ employer: 'Infosys', placesLeft: 2, canRegister: true, registered: false });
+    expect((await students.s1.post(`${asha()}/${ids.talk}/register`)).body.data[0]).toMatchObject({ registered: true, placesLeft: 1 });
+    expect((await students.s1.post(`${asha()}/${ids.talk}/register`)).status).toBe(200);
+    expect((await students.s2.post(`/me/enrolments/${ids.s2}/placement-sessions/${ids.talk}/register`)).status).toBe(200);
+    const full = await students.s3.post(`/me/enrolments/${ids.s3}/placement-sessions/${ids.talk}/register`);
+    expect(full.status).toBe(409);
+    expect(full.body.detail).toContain('full');
+    // Someone else's enrolment, or a session for another batch, is out of reach.
+    expect((await students.s2.post(`${asha()}/${ids.talk}/cancel`)).status).toBe(404);
+    expect((await students.s1.post(`${asha()}/${junior.body.id}/register`)).status).toBe(404);
+
+    expect((await students.s2.post(`/me/enrolments/${ids.s2}/placement-sessions/${ids.talk}/cancel`)).body.data[0]).toMatchObject({ registered: false });
+    expect((await students.s3.post(`/me/enrolments/${ids.s3}/placement-sessions/${ids.talk}/register`)).status).toBe(200);
+    const d = await officer.get(`/placement-sessions/${ids.talk}`);
+    expect(d.body.registrations.map((r: { studentName: string }) => r.studentName)).toEqual(expect.arrayContaining(['Asha Nair', 'Chitra Nair']));
+    expect(d.body.registered).toBe(2);
+    expect((await officer.patch(`/placement-sessions/${ids.talk}`, { capacity: 1 }, d.body.version)).status).toBe(422);
+  });
+
+  it('marks attendance once it starts, and tells registered students when one is cancelled', async () => {
+    const early = await officer.post(`/placement-sessions/${ids.talk}/attendance`, { marks: [{ enrolmentId: ids.s1, attended: true }] });
+    expect(early.status).toBe(409);
+    await owner(async (c) => {
+      await c.query('begin');
+      await c.query('alter table plc.sessions disable trigger check_session');
+      await c.query(`update plc.sessions set starts_at = now() - interval '1 hour', ends_at = now() + interval '1 hour' where id = $1`, [ids.talk]);
+      await c.query('alter table plc.sessions enable trigger check_session');
+      await c.query('commit');
+    });
+    expect((await students.s3.post(`/me/enrolments/${ids.s3}/placement-sessions/${ids.talk}/cancel`)).status).toBe(409);
+    expect((await officer.post(`/placement-sessions/${ids.talk}/attendance`, { marks: [{ enrolmentId: ids.s2, attended: true }] })).status).toBe(422);
+    const marked = await officer.post(`/placement-sessions/${ids.talk}/attendance`, {
+      marks: [{ enrolmentId: ids.s1, attended: true }, { enrolmentId: ids.s3, attended: false }],
+    });
+    expect(marked.status, JSON.stringify(marked.body)).toBe(200);
+    expect(marked.body.attended).toBe(1);
+    expect((await mineOf('s1'))[0]).toMatchObject({ attended: true, canRegister: false });
+
+    const later = await session(officer, { title: 'Campus connect', capacity: null });
+    const p = await officer.postIf(`/placement-sessions/${later.body.id}/publish`, later.body.version);
+    await students.s2.post(`/me/enrolments/${ids.s2}/placement-sessions/${later.body.id}/register`);
+    expect((await officer.postIf(`/placement-sessions/${later.body.id}/cancel`, p.body.session.version, { reason: 'Hall unavailable' })).status).toBe(200);
+    const s2 = await inbox(students.s2, 'placement.session');
+    expect(s2.map((n: { title: string }) => n.title)).toContain('Cancelled: Campus connect');
+    expect((await inbox(students.s1, 'placement.session')).map((n: { title: string }) => n.title)).not.toContain('Cancelled: Campus connect');
+    expect((await mineOf('s2')).find((s: { id: string }) => s.id === later.body.id)).toMatchObject({ status: 'cancelled', cancelReason: 'Hall unavailable', canRegister: false });
+    expect((await officer.del(`/placement-sessions/${later.body.id}`, (await officer.get(`/placement-sessions/${later.body.id}`)).body.version)).status).toBe(409);
+
+    const c = new pg.Client({ connectionString: appUrl() });
+    await c.connect();
+    try {
+      await expect(c.query(`update plc.session_registrations set attended = true`)).rejects.toMatchObject({ code: '42501' });
+      await expect(c.query(`update plc.sessions set status = 'published'`)).rejects.toMatchObject({ code: '42501' });
+    } finally {
+      await c.end();
+    }
+  });
+});

@@ -82,6 +82,7 @@ export default defineConfig({
     { name: 'mentoring', testMatch: 'mentoring.spec.ts', dependencies: ['student-flags'] },
     { name: 'newsletters', testMatch: 'newsletters.spec.ts', dependencies: ['mentoring'] },
     { name: 'online-gifts', testMatch: 'online-gifts.spec.ts', dependencies: ['newsletters'] },
+    { name: 'placement-sessions', testMatch: 'placement-sessions.spec.ts', dependencies: ['online-gifts'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

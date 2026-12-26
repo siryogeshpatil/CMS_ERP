@@ -92,6 +92,8 @@ import {
   PlacementOffersController, PlacementsController, PlacementSlotsController,
 } from './placements/placements.controller';
 import { PlacementsService } from './placements/placements.service';
+import { MyPlacementSessionsController, PlacementSessionsController } from './placements/sessions.controller';
+import { PlacementSessionsService } from './placements/sessions.service';
 import {
   AppraisalCyclesController, AppraisalsController, HrController, LeaveAdjustmentsController, LeaveYearEndController, LeaveRequestsController, LeaveTypesController, MyHrController, MyStaffAttendanceController, StaffAttendanceController,
   StaffController, StaffRecordsController,
@@ -239,6 +241,8 @@ export class AppModule {
         PlacementOffersController,
         PlacementInternshipsController,
         MyPlacementsController,
+        PlacementSessionsController,
+        MyPlacementSessionsController,
         HrController,
         StaffController,
         StaffRecordsController,
@@ -341,6 +345,7 @@ export class AppModule {
         FeesService,
         LibraryService,
         PlacementsService,
+        PlacementSessionsService,
         HrService,
         StaffAttendanceService,
         PayrollService,
