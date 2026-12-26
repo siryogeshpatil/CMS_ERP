@@ -70,6 +70,7 @@ export default defineConfig({
     { name: 'income-tax', testMatch: 'income-tax.spec.ts', dependencies: ['payroll-filings'] },
     { name: 'leave-year-end', testMatch: 'leave-year-end.spec.ts', dependencies: ['income-tax'] },
     { name: 'staff-documents', testMatch: 'staff-documents.spec.ts', dependencies: ['leave-year-end'] },
+    { name: 'waiting-reminders', testMatch: 'waiting-reminders.spec.ts', dependencies: ['staff-documents'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
