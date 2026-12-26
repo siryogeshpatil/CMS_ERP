@@ -81,6 +81,11 @@ export class FeedbackController {
     return this.s.setWindow(a, parseId(id), parseIfMatch(m), parse(z.strictObject({ closesAt: z.iso.datetime({ offset: true }) }), b));
   }
 
+  @Post('instances/:id/remind') @HttpCode(200) @RequirePermission('fbk.form.manage')
+  remind(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.remind(a, parseId(id));
+  }
+
   @Get('report') @RequirePermission(...REPORT)
   report(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
     return this.s.report(a, parse(S.reportQuery, q));
