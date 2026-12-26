@@ -77,6 +77,8 @@ export const instanceCreate = z
     title: z.string().trim().min(2).max(200),
     opensAt: when,
     closesAt: when,
+    /** Hours before closing to remind students who have not answered; null for no automatic reminder. */
+    remindHours: z.number().int().min(1).max(168).nullable().default(null),
   })
   .refine((v) => Date.parse(v.closesAt) > Date.parse(v.opensAt), { path: ['closesAt'], message: 'must be after the opening time' })
   .refine((v) => !v.facultyUserId || v.subjectId, { path: ['subjectId'], message: 'choose the subject the teacher teaches' });

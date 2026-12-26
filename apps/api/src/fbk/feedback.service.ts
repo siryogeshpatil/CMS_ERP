@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import type { AccessContext, Target } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
 import { conflict, forbidden, notFound, Problem } from '../common/problem';
@@ -48,12 +48,16 @@ const INSTANCE = `
          i.form_id as "formId", f.name as "formName", f.kind, f.confidential, v.version_no as "versionNo", i.title,
          i.lecture_id as "lectureId", l.lecture_no as "lectureNo", i.batch_id as "batchId", b.code as "batchCode",
          i.division_id as "divisionId", d.code as "divisionCode", i.subject_id as "subjectId", sub.code as "subjectCode", sub.name as "subjectName",
-         i.faculty_user_id as "facultyUserId", u.display_name as "facultyName", i.opens_at as "opensAt", i.closes_at as "closesAt"
+         i.faculty_user_id as "facultyUserId", u.display_name as "facultyName", i.opens_at as "opensAt", i.closes_at as "closesAt",
+         i.remind_hours as "remindHours"
     from fbk.instances i join fbk.forms f on f.id = i.form_id join fbk.versions v on v.id = i.version_id
     join acad.batches b on b.id = i.batch_id join acad.programme_versions pv on pv.id = b.programme_version_id
     join acad.programmes p on p.id = pv.programme_id
     left join acad.divisions d on d.id = i.division_id left join acad.subjects sub on sub.id = i.subject_id
     left join iam.users u on u.id = i.faculty_user_id left join tt.lectures l on l.id = i.lecture_id`;
+
+/** How often the server looks for automatic feedback reminders that are due. */
+const REMIND_EVERY_MS = 10 * 60_000;
 
 const targetOf = (r: Row): Target => ({
   groupId: r.groupId as string, institutionId: r.institutionId as string, departmentId: (r.departmentId as string) ?? null,
@@ -66,8 +70,25 @@ const precondition = () => new Problem(412, 'precondition-failed', 'This record 
  * Staff never read who answered or individual answers: the database hands out aggregates only.
  */
 @Injectable()
-export class FeedbackService {
+export class FeedbackService implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger('Feedback');
+  private timer?: NodeJS.Timeout;
+
   constructor(private readonly db: DbService) {}
+
+  onModuleInit() {
+    this.timer = setInterval(() => void this.remindDue().catch((e) => this.log.error(`Feedback reminders failed: ${(e as Error).message}`)), REMIND_EVERY_MS);
+    this.timer.unref();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.timer);
+  }
+
+  /** Sends the automatic reminders whose time has come, at every institution. */
+  remindDue(): Promise<number> {
+    return this.db.authTx(async (tx) => (await tx.query('select fbk.send_due_reminders(null) as n')).rows[0].n as number);
+  }
 
   // ------------------------------------------------------------ forms and versions (FBK-02)
 
@@ -345,10 +366,10 @@ export class FeedbackService {
       }
       const { rows } = await tx.query(
         `insert into fbk.instances (group_id, institution_id, form_id, version_id, title, batch_id, division_id, subject_id, faculty_user_id,
-                                    opens_at, closes_at, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12) returning id`,
+                                    opens_at, closes_at, created_by, updated_by, remind_hours)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13) returning id`,
         [b.groupId, b.institutionId, input.formId, v.id, input.title, input.batchId, input.divisionId, input.subjectId, input.facultyUserId,
-          input.opensAt, input.closesAt, access.user.id],
+          input.opensAt, input.closesAt, access.user.id, input.remindHours],
       );
       await tx.query('select fbk.enrol_instance($1)', [rows[0].id]);
       const r = await this.instanceRow(tx, rows[0].id);
@@ -450,7 +471,7 @@ export class FeedbackService {
 
   private async reminders(tx: Tx, id: string) {
     const { rows } = await tx.query(
-      `select r.created_at as "sentAt", r.students, u.display_name as "sentBy"
+      `select r.created_at as "sentAt", r.students, r.automatic, u.display_name as "sentBy"
          from fbk.reminders r left join iam.users u on u.id = r.created_by where r.instance_id = $1 order by r.created_at desc`,
       [id],
     );

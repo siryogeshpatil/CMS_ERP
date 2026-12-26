@@ -14,7 +14,7 @@ export default function FeedbackInstancePage() {
   const { id } = useParams<{ id: string }>();
   const { can } = useSession();
   const r = useResource<
-    Instance & { summary: Summary | null; canRemind: boolean; reminders: { sentAt: string; students: number; sentBy: string | null }[] }
+    Instance & { summary: Summary | null; canRemind: boolean; reminders: { sentAt: string; students: number; sentBy: string | null; automatic: boolean }[] }
   >(`/feedback/instances/${id}`);
   const [pooled, setPooled] = useState(false);
   const x = r.data;
@@ -106,17 +106,18 @@ export default function FeedbackInstancePage() {
         </div>
         <div>
           <p className="text-muted">Reminders</p>
+          <p>{x.remindHours ? `Automatic, ${x.remindHours} hour${x.remindHours === 1 ? '' : 's'} before closing` : 'No automatic reminder'}</p>
           {x.reminders?.length ? (
             <ul>
               {x.reminders.map((m) => (
                 <li key={m.sentAt}>
                   {when(m.sentAt)}: {m.students} student{m.students === 1 ? '' : 's'}
-                  {m.sentBy ? ` · by ${m.sentBy}` : ''}
+                  {m.automatic ? ' · automatic' : m.sentBy ? ` · by ${m.sentBy}` : ''}
                 </li>
               ))}
             </ul>
           ) : (
-            <p>None sent</p>
+            <p className="text-muted">None sent yet</p>
           )}
         </div>
       </section>

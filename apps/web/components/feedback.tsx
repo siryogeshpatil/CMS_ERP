@@ -372,6 +372,8 @@ export interface Instance {
   facultyName: string | null;
   opensAt: string;
   closesAt: string;
+  /** Hours before closing for the automatic reminder; null for none. */
+  remindHours: number | null;
   eligible: number;
   received: number;
   canReport: boolean;
