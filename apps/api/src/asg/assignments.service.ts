@@ -20,6 +20,8 @@ const VIEW = `
          x.remind_hours as "remindHours",
          (select coalesce(jsonb_agg(jsonb_build_object('sentAt', r.created_at, 'dueAt', r.due_at, 'students', r.students) order by r.created_at), '[]')
             from asg.reminders r where r.assignment_id = x.id) as "reminders",
+         (select coalesce(jsonb_agg(jsonb_build_object('id', f.id, 'name', f.original_name, 'kind', f.kind, 'sizeBytes', f.size_bytes) order by af.created_at), '[]')
+            from asg.assignment_files af join files.objects f on f.id = af.file_id where af.assignment_id = x.id) as "attachments",
          x.teaching_assignment_id as "teachingAssignmentId", ta.term_id as "termId", t.label as "termLabel", ta.batch_id as "batchId",
          b.code as "batchCode", ta.division_id as "divisionId", d.code as "divisionCode", ta.subject_id as "subjectId",
          s.code as "subjectCode", s.name as "subjectName", ta.faculty_user_id as "facultyUserId", u.display_name as "facultyName",
@@ -229,6 +231,66 @@ export class AssignmentsService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  // ------------------------------------------------------------ files from the teacher
+
+  /** Attaches a file (a question sheet, a data set) to the assignment; checked by its contents. */
+  async attach(access: AccessContext, id: string, content: unknown, rawName: string | undefined) {
+    const f = this.checked(content, rawName);
+    const key = await this.store.put(f.content);
+    try {
+      return await this.db.tx(access, async (tx) => {
+        await this.managed(tx, access, id);
+        const fileId = (
+          await tx.query('select asg.attach($1, $2, $3, $4, $5, $6, $7) as id', [id, f.name, f.kind, f.mediaType, f.content.length, f.sha, key])
+        ).rows[0].id as string;
+        return { id: fileId, name: f.name, kind: f.kind, sizeBytes: f.content.length, sha256: f.sha };
+      });
+    } catch (e) {
+      await this.store.discard(key);
+      throw e;
+    }
+  }
+
+  detach(access: AccessContext, id: string, fileId: string) {
+    return this.db.tx(access, async (tx) => {
+      await this.managed(tx, access, id);
+      await tx.query('select asg.detach($1, $2)', [id, fileId]);
+      return this.viewIn(tx, id);
+    });
+  }
+
+  attachment(access: AccessContext, id: string, fileId: string) {
+    return this.db.tx(access, async (tx) => {
+      const a = await this.viewIn(tx, id);
+      if (!this.canView(access, a)) throw notFound('Assignment');
+      const { rows } = await tx.query(
+        `select f.storage_key as "key", f.media_type as "mediaType", f.original_name as "name", f.size_bytes as "sizeBytes"
+           from asg.assignment_files af join files.objects f on f.id = af.file_id where af.assignment_id = $1 and af.file_id = $2`,
+        [id, fileId],
+      );
+      if (!rows[0]) throw notFound('File');
+      return { ...rows[0], content: await this.store.read(rows[0].key) };
+    });
+  }
+
+  myAttachment(access: AccessContext, enrolmentId: string, assignmentId: string, fileId: string) {
+    return this.mine(access, 'Assignment', async (tx) => {
+      const { rows } = await tx.query(
+        `select storage_key as "key", media_type as "mediaType", original_name as "name", size_bytes as "sizeBytes" from portal.my_assignment_file($1, $2, $3)`,
+        [enrolmentId, assignmentId, fileId],
+      );
+      if (!rows[0]) throw notFound('File');
+      return { ...rows[0], content: await this.store.read(rows[0].key) };
+    });
+  }
+
+  private checked(content: unknown, rawName: string | undefined) {
+    if (!Buffer.isBuffer(content) || content.length === 0) throw unprocessable('No file', [{ path: 'file', message: 'send the file contents as the request body' }]);
+    const found = detect(content);
+    if (!found) throw unprocessable('Unknown file type', [{ path: 'file', message: 'this is not a PDF, Word, Excel, PowerPoint, OpenDocument text, PNG, JPEG, plain text or zip file' }]);
+    return { content, kind: found.kind, mediaType: found.mediaType, name: cleanName(rawName, found.kind), sha: createHash('sha256').update(content).digest('hex') };
+  }
+
   // ------------------------------------------------------------ the student's own work
 
   myList(access: AccessContext, enrolmentId: string) {
@@ -245,7 +307,11 @@ export class AssignmentsService implements OnModuleInit, OnModuleDestroy {
   }
 
   myOne(access: AccessContext, enrolmentId: string, assignmentId: string) {
-    return this.mine(access, 'Assignment', async (tx) => (await tx.query('select portal.my_assignment($1, $2) as a', [enrolmentId, assignmentId])).rows[0].a);
+    return this.mine(access, 'Assignment', async (tx) => {
+      const a = (await tx.query('select portal.my_assignment($1, $2) as a', [enrolmentId, assignmentId])).rows[0].a;
+      const attachments = (await tx.query('select portal.my_assignment_files($1, $2) as f', [enrolmentId, assignmentId])).rows[0].f;
+      return { ...a, attachments };
+    });
   }
 
   async upload(access: AccessContext, enrolmentId: string, assignmentId: string, content: unknown, rawName: string | undefined) {

@@ -72,6 +72,11 @@ test('the teacher sets an assignment for their class and publishes it', async ({
   await expect(details).toContainText('a typed answer and up to 1 file (PDF; 10 MB each)');
   await expect(page.getByRole('region', { name: 'Class work' })).toContainText('Work handed in · 0 of 1');
 
+  // The teacher adds the question sheet.
+  const files = page.getByRole('region', { name: 'Files for students' });
+  await files.getByLabel('Attach a file').setInputFiles({ name: 'March transactions.pdf', mimeType: 'application/pdf', buffer: PDF });
+  await expect(files.getByRole('link', { name: 'March transactions.pdf' })).toBeVisible();
+
   await page.getByRole('button', { name: 'Publish' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
   await expect(details).toContainText('Published');
@@ -96,6 +101,11 @@ test('the student hands in an answer and a PDF from a phone', async ({ page }) =
   await expect(todo).toContainText(TITLE);
   await expect(todo).toContainText('Not handed in');
   await todo.getByRole('link', { name: new RegExp(TITLE) }).click();
+  // The teacher's question sheet downloads with the same bytes.
+  const sheet = page.getByRole('list', { name: 'Files from your teacher' }).getByRole('link', { name: 'March transactions.pdf' });
+  const dl = page.waitForEvent('download');
+  await sheet.click();
+  expect(readFileSync(await (await dl).path()).equals(PDF)).toBe(true);
 
   const form = page.getByRole('form', { name: 'Hand in' });
   await form.getByLabel('My answer').fill('Cash A/c Dr 50,000 To Capital A/c 50,000 (being capital introduced)');

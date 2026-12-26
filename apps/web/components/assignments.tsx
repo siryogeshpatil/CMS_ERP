@@ -19,6 +19,8 @@ export interface Assignment {
   /** Hours before the due time to remind students who have not handed in; null for none. */
   remindHours: number | null;
   reminders: { sentAt: string; dueAt: string; students: number }[];
+  /** Files from the teacher. */
+  attachments: { id: string; name: string; kind: string; sizeBytes: number }[];
   allowText: boolean;
   maxFiles: number;
   maxFileMb: number;
