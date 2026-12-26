@@ -18,6 +18,8 @@ export interface ChannelMessage {
   waTemplateName?: string;
   language?: string;
   parameters?: string[];
+  /** Email only: extra headers, such as List-Unsubscribe. */
+  headers?: Record<string, string>;
   /** Email only. */
   attachments?: { filename: string; content: Buffer; contentType: string }[];
 }
@@ -54,7 +56,7 @@ export class Transport {
       throw new Error(this.failNext.error);
     }
     if (m.channel === 'email' && this.smtp) {
-      const info = await this.smtp.sendMail({ from: this.config.EMAIL_FROM, to: m.to, subject: m.subject, text: m.body, attachments: m.attachments });
+      const info = await this.smtp.sendMail({ from: this.config.EMAIL_FROM, to: m.to, subject: m.subject, text: m.body, attachments: m.attachments, headers: m.headers });
       return String(info.messageId ?? '');
     }
     if (m.channel === 'sms' && this.config.SMS_TRANSPORT === 'http') return this.postSms(m);
