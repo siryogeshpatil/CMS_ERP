@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { when } from '@/components/exams';
-import { type GrievanceStatus, StatusBadge, Trail, type TrailItem } from '@/components/grievances';
+import { type GrievanceFile, GrievanceFiles, type GrievanceStatus, StatusBadge, Trail, type TrailItem } from '@/components/grievances';
 import { Alert, Badge, Button, Dialog, Field, Input, PageHeader, Select, Textarea } from '@/components/ui';
 import { api, post } from '@/lib/api';
 
@@ -18,6 +18,7 @@ interface Detail {
   categoryName: string;
   subject: string;
   description: string;
+  files: GrievanceFile[];
   confidential: boolean;
   status: GrievanceStatus;
   assignedTo: string | null;
@@ -121,6 +122,9 @@ export default function GrievancePage() {
           <p className="font-medium">{when(active ? g.dueAt : g.createdAt)}</p>
         </div>
         <p className="whitespace-pre-line md:col-span-4">{g.description}</p>
+        <div className="md:col-span-4">
+          <GrievanceFiles files={g.files ?? []} base={`/grievances/${g.id}`} />
+        </div>
         {g.resolution ? (
           <div className="md:col-span-4">
             <p className="text-muted">{g.status === 'rejected' ? 'Decision' : 'Action taken'}</p>

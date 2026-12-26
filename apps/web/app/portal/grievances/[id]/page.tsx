@@ -2,13 +2,13 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { when } from '@/components/exams';
-import { type GrievanceStatus, StatusBadge, Trail, type TrailItem } from '@/components/grievances';
+import { type GrievanceFile, GrievanceFiles, type GrievanceStatus, StatusBadge, Trail, type TrailItem } from '@/components/grievances';
 import { useEnrolment } from '@/components/portal';
 import { Alert, Button, Field, Select, Textarea } from '@/components/ui';
-import { post } from '@/lib/api';
+import { post, upload } from '@/lib/api';
 
 interface Detail {
   id: string;
@@ -26,6 +26,7 @@ interface Detail {
   escalationLevel: number;
   canReopenUntil: string | null;
   actions: TrailItem[];
+  files: GrievanceFile[];
 }
 
 export default function PortalGrievance() {
@@ -38,12 +39,29 @@ export default function PortalGrievance() {
   const [rating, setRating] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   if (r.error) return <Alert>{errorText(r.error)}</Alert>;
   if (!r.data) return <p className="text-sm text-muted">Loading…</p>;
   const g = r.data;
   const active = g.status === 'open' || g.status === 'in_progress';
   const decided = g.status === 'resolved' || g.status === 'rejected';
   const canReopen = decided && g.canReopenUntil !== null && Date.parse(g.canReopenUntil) > Date.now();
+
+  const attach = async (list: FileList | null) => {
+    if (!list?.length) return;
+    setUploading(true);
+    setError(null);
+    try {
+      for (const f of Array.from(list)) await upload(`${url}/files`, f);
+      r.reload();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setUploading(false);
+      if (fileInput.current) fileInput.current.value = '';
+    }
+  };
 
   const send = async (ev: React.FormEvent) => {
     ev.preventDefault();
@@ -88,6 +106,17 @@ export default function PortalGrievance() {
         </div>
         <p className="mt-3 whitespace-pre-line text-sm">{g.description}</p>
         {g.escalationLevel > 0 && active ? <p className="mt-2 text-sm text-muted">Escalated for a faster decision.</p> : null}
+        <GrievanceFiles files={g.files ?? []} base={url} />
+        {active && (g.files?.length ?? 0) < 5 ? (
+          <div className="mt-3">
+            <Field label="Add a file" hint="A photo, a receipt or a letter that supports your grievance: PDF, Word, Excel, PNG, JPEG, text or zip; 5 at most.">
+              {(fid) => (
+                <input ref={fileInput} id={fid} type="file" disabled={uploading} onChange={(ev) => void attach(ev.target.files)} className="block w-full text-sm" />
+              )}
+            </Field>
+            {uploading ? <p className="text-sm text-muted">Uploading…</p> : null}
+          </div>
+        ) : null}
       </section>
 
       {g.resolution ? (

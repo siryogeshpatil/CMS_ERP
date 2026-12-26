@@ -12,6 +12,7 @@ const asAdmin = (page: Page) => signIn(page, E2E.admin.email, E2E.admin.password
 const rohan = { email: 'rohan.deshmukh@student.test', password: 'Rohan-studies-2026!' };
 const COLLEGE = 'Demo Arts and Commerce College';
 const SUBJECT = 'Unit test marks missing';
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
 
 async function asRohan(page: Page) {
   await page.setViewportSize({ width: 360, height: 740 });
@@ -56,6 +57,10 @@ test('Rohan raises a confidential grievance from his phone', async ({ page }) =>
   await expect(g).toContainText('your name is confidential');
   await expect(g).toContainText('Open');
   await expect(page.getByRole('list', { name: 'History' })).toContainText('You raised the grievance');
+  // He adds a screenshot of the empty marks page.
+  await g.getByLabel('Add a file').setInputFiles({ name: 'Marks page.png', mimeType: 'image/png', buffer: PNG });
+  await expect(g.getByRole('list', { name: 'Files' }).getByRole('link', { name: 'Marks page.png' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'History' })).toContainText('Attached a file: Marks page.png');
 });
 
 test('the admin takes it up, replies and resolves it without seeing who raised it, then reveals it with a reason', async ({ page }) => {
@@ -67,6 +72,11 @@ test('the admin takes it up, replies and resolves it without seeing who raised i
   await item.getByRole('link').click();
   const details = page.getByRole('region', { name: 'Details' });
   await expect(details).toContainText('Confidential');
+  // The screenshot downloads with the same bytes, and nothing says who sent it.
+  const dl = page.waitForEvent('download');
+  await details.getByRole('list', { name: 'Files' }).getByRole('link', { name: 'Marks page.png' }).click();
+  expect(readFileSync(await (await dl).path()).equals(PNG)).toBe(true);
+  await expect(details).not.toContainText('Rohan');
 
   await page.getByRole('button', { name: 'Take up' }).click();
   await expect(details).toContainText('Being looked into');

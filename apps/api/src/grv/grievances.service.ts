@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
-import { forbidden, notFound, Problem } from '../common/problem';
+import { forbidden, notFound, Problem, unprocessable } from '../common/problem';
+import { cleanName, detect } from '../files/detect';
+import { FileStore } from '../files/file-store';
 import { uuid } from '../common/validation';
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
@@ -88,7 +91,10 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Grievances');
   private timer?: NodeJS.Timeout;
 
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly store: FileStore,
+  ) {}
 
   onModuleInit() {
     this.timer = setInterval(() => void this.sweep().catch((e) => this.log.error(`SLA sweep failed: ${(e as Error).message}`)), SWEEP_EVERY_MS);
@@ -263,7 +269,55 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
   }
 
   myOne(access: AccessContext, enrolmentId: string, id: string) {
-    return this.mine(access, async (tx) => (await tx.query('select portal.my_grievance($1, $2) as x', [enrolmentId, id])).rows[0].x);
+    return this.mine(access, (tx) => this.myDetail(tx, enrolmentId, id));
+  }
+
+  /** The student attaches a file (a photo, a receipt); checked by its contents, stored with no uploader. */
+  async addFile(access: AccessContext, enrolmentId: string, id: string, content: unknown, rawName: string | undefined) {
+    if (!Buffer.isBuffer(content) || content.length === 0) throw unprocessable('No file', [{ path: 'file', message: 'send the file contents as the request body' }]);
+    const found = detect(content);
+    if (!found) throw unprocessable('Unknown file type', [{ path: 'file', message: 'this is not a PDF, Word, Excel, PowerPoint, OpenDocument text, PNG, JPEG, plain text or zip file' }]);
+    const name = cleanName(rawName, found.kind);
+    const sha = createHash('sha256').update(content).digest('hex');
+    const key = await this.store.put(content);
+    try {
+      return await this.mine(access, async (tx) => {
+        await tx.query('select portal.grievance_add_file($1, $2, $3, $4, $5, $6, $7, $8)', [enrolmentId, id, name, found.kind, found.mediaType, content.length, sha, key]);
+        return this.myDetail(tx, enrolmentId, id);
+      });
+    } catch (e) {
+      await this.store.discard(key);
+      throw e;
+    }
+  }
+
+  myFile(access: AccessContext, enrolmentId: string, id: string, fileId: string) {
+    return this.mine(access, async (tx) => {
+      const { rows } = await tx.query(
+        `select storage_key as "key", media_type as "mediaType", original_name as "name" from portal.my_grievance_file($1, $2, $3)`,
+        [enrolmentId, id, fileId],
+      );
+      if (!rows[0]) throw notFound('File');
+      return { ...rows[0], content: await this.store.read(rows[0].key) };
+    });
+  }
+
+  /** Staff in scope download a file; it never says who attached it. */
+  file(access: AccessContext, id: string, fileId: string) {
+    return this.db.tx(access, async (tx) => {
+      await this.grievance(tx, access, id);
+      const { rows } = await tx.query(
+        `select storage_key as "key", media_type as "mediaType", original_name as "name" from grv.files where grievance_id = $1 and id = $2`,
+        [id, fileId],
+      );
+      if (!rows[0]) throw notFound('File');
+      return { ...rows[0], content: await this.store.read(rows[0].key) };
+    });
+  }
+
+  private async myDetail(tx: Tx, enrolmentId: string, id: string) {
+    const g = (await tx.query('select portal.my_grievance($1, $2) as x', [enrolmentId, id])).rows[0].x;
+    return { ...g, files: (await tx.query('select portal.my_grievance_files($1, $2) as x', [enrolmentId, id])).rows[0].x };
   }
 
   raise(access: AccessContext, enrolmentId: string, input: z.infer<typeof raisePost>) {
@@ -271,21 +325,21 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
       const id = (
         await tx.query('select portal.raise_grievance($1, $2, $3, $4, $5) as id', [enrolmentId, input.categoryId, input.subject, input.description, input.confidential])
       ).rows[0].id;
-      return (await tx.query('select portal.my_grievance($1, $2) as x', [enrolmentId, id])).rows[0].x;
+      return this.myDetail(tx, enrolmentId, id);
     });
   }
 
   reply(access: AccessContext, enrolmentId: string, id: string, body: string) {
     return this.mine(access, async (tx) => {
       await tx.query('select portal.grievance_reply($1, $2, $3)', [enrolmentId, id, body]);
-      return (await tx.query('select portal.my_grievance($1, $2) as x', [enrolmentId, id])).rows[0].x;
+      return this.myDetail(tx, enrolmentId, id);
     });
   }
 
   respond(access: AccessContext, enrolmentId: string, id: string, input: z.infer<typeof respondPost>) {
     return this.mine(access, async (tx) => {
       await tx.query('select portal.grievance_respond($1, $2, $3, $4, $5)', [enrolmentId, id, input.action, input.body ?? null, input.satisfaction ?? null]);
-      return (await tx.query('select portal.my_grievance($1, $2) as x', [enrolmentId, id])).rows[0].x;
+      return this.myDetail(tx, enrolmentId, id);
     });
   }
 
@@ -324,6 +378,9 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
            from grv.actions a left join iam.users u on u.id = a.assigned_to where a.grievance_id = $1 order by a.at, a.id`,
         [id],
       )
+    ).rows;
+    g.files = (
+      await tx.query(`select id, original_name as name, kind, size_bytes as "sizeBytes", created_at as at from grv.files where grievance_id = $1 order by created_at`, [id])
     ).rows;
     g.canHandle = access.has('grv.grievance.handle', target(g));
     g.canReveal = g.confidential === true && access.has('grv.identity.view', target(g));
