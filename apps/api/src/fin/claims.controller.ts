@@ -78,6 +78,11 @@ export class FeeClaimsController {
     return this.s.addReceipt(a, parseId(id), parse(S.receiptCreate, b));
   }
 
+  @Post('fee-claim-lines/:id/recover') @HttpCode(200) @RequirePermission(MANAGE)
+  recover(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
+    return this.s.recover(a, parseId(id), parse(S.recoveryCreate, b));
+  }
+
   @Post('fee-claim-receipts/:id/cancel') @HttpCode(200) @RequirePermission(MANAGE)
   cancelReceipt(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown) {
     return this.s.cancelReceipt(a, parseId(id), parseIfMatch(m), parse(S.receiptCancel, b).reason);

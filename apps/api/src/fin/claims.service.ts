@@ -36,9 +36,16 @@ export const receiptCreate = z.strictObject({
   reference: z.string().trim().min(2).max(100),
   note: z.string().trim().max(500).default(''),
 });
+export const recoveryCreate = z.strictObject({
+  headId: uuid,
+  dueDate: isoDate,
+  note: z.string().trim().max(300).default(''),
+});
 export const receiptCancel = z.strictObject({ reason: z.string().trim().min(5).max(500) });
 
 const MANAGE = 'fin.claim.manage';
+/** Raising a recovery invoice bills the student, so it also takes the right to manage invoices. */
+const RECOVER = [MANAGE, 'fin.invoice.manage'];
 const VIEW = ['fin.claim.manage', 'fin.invoice.view', 'fin.report.view'];
 const precondition = () => new Problem(412, 'precondition-failed', 'Precondition failed', 'The record has changed; reload it and try again');
 
@@ -82,7 +89,8 @@ export class ClaimsService {
              join fin.invoices i on i.id = x.invoice_id left join fin.fee_structures fs on fs.id = i.structure_id
              join acad.academic_years y on y.id = coalesce(fs.academic_year_id, i.academic_year_id)
             where x.institution_id = $1 and x.status = 'approved' and x.funded_by = 'government' and i.status = 'issued'
-              and not exists (select 1 from fin.claim_lines l where l.concession_id = x.id and l.decision <> 'rejected')
+              and not exists (select 1 from fin.claim_lines l left join fin.invoices ri on ri.id = l.recovery_invoice_id
+                             where l.concession_id = x.id and (l.decision <> 'rejected' or ri.status = 'issued'))
             group by x.scheme_id, sc.code, sc.name, y.id, y.label order by y.label desc, sc.code`,
           [q.institutionId],
         )
@@ -213,6 +221,18 @@ export class ClaimsService {
     });
   }
 
+  /** Bills the student for what the government turned down or did not sanction, on a new invoice. */
+  recover(access: AccessContext, lineId: string, input: z.infer<typeof recoveryCreate>) {
+    return this.db.tx(access, async (tx) => {
+      const x = (await tx.query('select claim_id from fin.claim_lines where id = $1', [lineId])).rows[0];
+      if (!x) throw notFound('Claim line');
+      const c = await this.claim(tx, x.claim_id);
+      for (const p of RECOVER) access.assert(p, target(c));
+      await tx.query('select fin.recover_claim_line($1, $2, $3, $4)', [lineId, input.headId, input.dueDate, input.note]);
+      return this.detail(tx, access, await this.claim(tx, c.id as string));
+    });
+  }
+
   cancelReceipt(access: AccessContext, receiptId: string, version: number, reason: string) {
     return this.db.tx(access, async (tx) => {
       const x = (await tx.query('select claim_id from fin.claim_receipts where id = $1', [receiptId])).rows[0];
@@ -242,6 +262,8 @@ export class ClaimsService {
     for (const cid of concessionIds) {
       const taken = (await tx.query(`select c.claim_no from fin.claim_lines l join fin.claims c on c.id = l.claim_id where l.concession_id = $1 and l.decision <> 'rejected'`, [cid])).rows[0];
       if (taken) throw conflict(`A concession is already in claim ${taken.claim_no}`);
+      const recovered = (await tx.query(`select ri.number from fin.claim_lines l join fin.invoices ri on ri.id = l.recovery_invoice_id where l.concession_id = $1 and ri.status = 'issued'`, [cid])).rows[0];
+      if (recovered) throw conflict(`A concession is being recovered from the student on invoice ${recovered.number}; cancel that invoice to claim it again`);
       await tx.query('insert into fin.claim_lines (group_id, institution_id, claim_id, concession_id, amount, created_by, updated_by) values (null, null, $1, $2, 1, $3, $3)', [
         claimId, cid, access.user.id,
       ]);
@@ -257,7 +279,8 @@ export class ClaimsService {
            join stu.enrolments e on e.id = i.enrolment_id join stu.students s on s.id = e.student_id join acad.batches b on b.id = e.batch_id
           where x.institution_id = $1 and x.scheme_id = $2 and coalesce(fs.academic_year_id, i.academic_year_id) = $3
             and x.status = 'approved' and i.status = 'issued'
-            and not exists (select 1 from fin.claim_lines l where l.concession_id = x.id and l.decision <> 'rejected')
+            and not exists (select 1 from fin.claim_lines l left join fin.invoices ri on ri.id = l.recovery_invoice_id
+                             where l.concession_id = x.id and (l.decision <> 'rejected' or ri.status = 'issued'))
           order by b.code, e.enrolment_no`,
         [institutionId, schemeId, yearId],
       )
@@ -269,8 +292,13 @@ export class ClaimsService {
       await tx.query(
         `select l.id, l.version, l.concession_id as "concessionId", l.amount::float8 as amount, l.decision, l.sanctioned::float8 as sanctioned, l.reason,
                 to_char(l.decided_on, 'YYYY-MM-DD') as "decidedOn", x.reference as "concessionReference", i.number as "invoiceNo",
-                e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name, b.code::text as batch
+                e.enrolment_no::text as "enrolmentNo", ${STUDENT} as name, b.code::text as batch,
+                (l.amount - coalesce(l.sanctioned, 0))::float8 as shortfall,
+                case when ri.id is null then null else jsonb_build_object('id', ri.id, 'number', ri.number, 'status', ri.status,
+                  'dueDate', to_char(ri.due_date, 'YYYY-MM-DD'), 'amount', ri.total::float8,
+                  'balance', (case when ri.status = 'cancelled' then 0 else ri.total - ri.concession - ri.paid + ri.refunded end)::float8) end as recovery
            from fin.claim_lines l join fin.concessions x on x.id = l.concession_id join fin.invoices i on i.id = x.invoice_id
+           left join fin.invoices ri on ri.id = l.recovery_invoice_id
            join stu.enrolments e on e.id = i.enrolment_id join stu.students s on s.id = e.student_id join acad.batches b on b.id = e.batch_id
           where l.claim_id = $1 order by b.code, e.enrolment_no`,
         [c.id],
@@ -285,9 +313,14 @@ export class ClaimsService {
       )
     ).rows;
     const canManage = access.has(MANAGE, target(c));
+    const canRecover = c.status !== 'draft' && RECOVER.every((p) => access.has(p, target(c)));
     return {
       ...strip(c),
       lines,
+      canRecover,
+      feeHeads: canRecover
+        ? (await tx.query('select id, code, name from fin.fee_heads where institution_id = $1 and active order by code', [c.institutionId])).rows
+        : [],
       receipts,
       candidates: c.status === 'draft' && canManage ? await this.unclaimed(tx, c.institutionId as string, c.schemeId as string, c.academicYearId as string) : [],
       canManage,

@@ -196,7 +196,7 @@ export const REPORTS: ReportDef[] = [
     key: 'fee-reimbursements',
     title: 'Government reimbursements',
     area: 'Fees',
-    description: 'Government freeships and scholarships given to students, and whether each has been claimed back, sanctioned or turned down.',
+    description: 'Government freeships and scholarships given to students, and whether each has been claimed back, sanctioned or turned down, and any shortfall being recovered from the student.',
     permissions: ['fin.report.view', 'fin.claim.manage'],
     filters: ['date', 'institutionId', 'campusId', 'departmentId', 'programmeId', 'academicYearId', 'batchId'],
     dateLabel: 'Concession approved on',
@@ -210,6 +210,8 @@ export const REPORTS: ReportDef[] = [
       { key: 'claimNo', label: 'Claim', type: 'text' },
       { key: 'status', label: 'Status', type: 'text' },
       { key: 'sanctioned', label: 'Sanctioned', type: 'money' },
+      { key: 'recoveryInvoice', label: 'Recovered on invoice', type: 'text' },
+      { key: 'recovered', label: 'Recovered', type: 'money' },
     ],
     orderBy: 'scheme, batch, "enrolmentNo"',
     charts: [
@@ -220,13 +222,14 @@ export const REPORTS: ReportDef[] = [
                  x.amount, cl.claim_no as "claimNo",
                  case when l.id is null then 'Not claimed' when l.decision = 'pending' and cl.status = 'draft' then 'In a draft claim'
                       when l.decision = 'pending' then 'Claimed, awaiting sanction' when l.decision = 'sanctioned' then 'Sanctioned' else 'Turned down' end as status,
-                 l.sanctioned,
+                 l.sanctioned, ri.number as "recoveryInvoice", ri.total as recovered,
                  ${HIDDEN}, coalesce(fs.academic_year_id, i.academic_year_id) as _year, null::int as _period, x.decided_at::date as _date
             from fin.concessions x join fin.schemes sc on sc.id = x.scheme_id
             join fin.invoices i on i.id = x.invoice_id left join fin.fee_structures fs on fs.id = i.structure_id
             join stu.enrolments e on e.id = i.enrolment_id join stu.students s on s.id = e.student_id ${CLASS}
             left join lateral (select l.* from fin.claim_lines l where l.concession_id = x.id order by (l.decision <> 'rejected') desc, l.created_at desc limit 1) l on true
             left join fin.claims cl on cl.id = l.claim_id
+            left join fin.invoices ri on ri.id = l.recovery_invoice_id and ri.status = 'issued'
            where x.status = 'approved' and x.funded_by = 'government' and i.status = 'issued'`,
   },
   {
