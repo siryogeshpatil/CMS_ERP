@@ -56,6 +56,7 @@ export interface Drive {
   maxBacklogs: number | null;
   minSecondaryPct: number | null;
   minHigherSecondaryPct: number | null;
+  minSessionsAttended: number | null;
   openToPlaced: boolean;
   status: string;
   openedAt: string | null;
@@ -67,12 +68,13 @@ export interface Drive {
 }
 
 /** The eligibility rules of a drive in plain words. */
-export function rulesText(r: { minCgpa: number | null; maxBacklogs: number | null; minSecondaryPct: number | null; minHigherSecondaryPct: number | null; openToPlaced: boolean }, kind: string) {
+export function rulesText(r: { minCgpa: number | null; maxBacklogs: number | null; minSecondaryPct: number | null; minHigherSecondaryPct: number | null; openToPlaced: boolean; minSessionsAttended?: number | null }, kind: string) {
   const out: string[] = [];
   if (r.minCgpa !== null) out.push(`CGPA ${r.minCgpa} or more`);
   if (r.maxBacklogs !== null) out.push(r.maxBacklogs === 0 ? 'no backlogs' : `at most ${r.maxBacklogs} backlogs`);
   if (r.minSecondaryPct !== null) out.push(`Class 10 ${r.minSecondaryPct}% or more`);
   if (r.minHigherSecondaryPct !== null) out.push(`Class 12 ${r.minHigherSecondaryPct}% or more`);
+  if (r.minSessionsAttended) out.push(`${r.minSessionsAttended} talk${r.minSessionsAttended === 1 ? '' : 's'} or training session${r.minSessionsAttended === 1 ? '' : 's'} attended`);
   if (kind === 'placement' && r.openToPlaced) out.push('open to students already placed');
   return out.length ? out.join(' · ') : 'No minimum rules';
 }
