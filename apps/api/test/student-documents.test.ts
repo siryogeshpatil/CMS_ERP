@@ -2,6 +2,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 import { seedClass } from './seed-class';
+import * as S from '../src/stu/documents.service';
 
 let t: TestApp;
 let w: World;
@@ -200,5 +201,53 @@ describe('documents that expire', () => {
     expect((await owner((c) => c.query('select status from stu.student_documents where id = $1', [old.id]))).rows[0].status).toBe('replaced');
     expect((await instA.postIf(`/student-documents/${now.id}/accept`, now.version, { validUntil: day(365) })).status).toBe(200);
     expect((await instA.get(`/student-documents/pending?institutionId=${w.institutions.a}`)).body.data.find((x: { studentId: string }) => x.studentId === ids.ashaStudent)).toBeUndefined();
+  });
+});
+
+describe('reminders before documents expire', () => {
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const remind = (c: Client, inst = w.institutions.a) => c.post(`/student-documents/send-reminders?institutionId=${inst}`);
+  const notes = async () => ((await asha.get('/me/notifications')).body.data as { kind: string; title: string; body: string; link: string }[]).filter((n) => n.kind === 'document.expiring');
+  const setValid = (n: number) =>
+    owner(async (c) => {
+      await c.query('begin');
+      await c.query('alter table stu.student_documents disable trigger check_row');
+      await c.query(`update stu.student_documents d set valid_until = $2 from stu.document_types t
+                      where t.id = d.type_id and t.code = 'domicile' and d.student_id = $1 and d.status = 'accepted'`, [ids.ashaStudent, day(n)]);
+      await c.query('alter table stu.student_documents enable trigger check_row');
+      await c.query('commit');
+    });
+
+  it('tells the student once before and once after, only when the type asks for it', async () => {
+    const cur = (await instA.get(`/document-types?institutionId=${w.institutions.a}`)).body.data.find((x: { code: string }) => x.code === 'domicile');
+    // Valid for a year, and no reminder asked for yet: nothing goes.
+    await setValid(10);
+    expect((await remind(instA)).body).toEqual({ reminded: 0 });
+    const p = await instA.patch(`/document-types/${cur.id}`, { remindDays: 30 }, cur.version);
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect(p.body.remindDays).toBe(30);
+    expect((await instA.patch(`/document-types/${cur.id}`, { remindDays: 0 }, p.body.version)).status).toBe(422);
+
+    // Others cannot send this college's reminders.
+    expect((await faculty.post(`/student-documents/send-reminders?institutionId=${w.institutions.a}`)).status).toBe(403);
+    expect((await remind(instB)).status).toBe(404);
+    expect((await notes()).length).toBe(0);
+
+    const r = await remind(instA);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual({ reminded: 1 });
+    expect((await remind(instA)).body).toEqual({ reminded: 0 });
+    let n = await notes();
+    expect(n).toHaveLength(1);
+    expect(n[0]).toMatchObject({ title: 'Expires soon: Domicile certificate', link: '/portal/documents' });
+    expect(n[0].body).toContain('Upload a current one in Documents on the portal.');
+
+    await setValid(-1);
+    expect((await remind(instA)).body).toEqual({ reminded: 1 });
+    expect((await remind(instA)).body).toEqual({ reminded: 0 });
+    n = await notes();
+    expect(n.map((x) => x.title)).toContain('Expired: Domicile certificate');
+    // The hourly run finds nothing more to send either.
+    expect(await t.app.get(S.StudentDocumentsService).remindDue()).toBe(0);
   });
 });

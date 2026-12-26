@@ -16,6 +16,7 @@ interface DocType {
   required: boolean;
   studentUpload: boolean;
   expires: boolean;
+  remindDays: number | null;
   active: boolean;
 }
 interface Pending {
@@ -42,6 +43,13 @@ export default function DocumentTypesPage() {
     { name: 'required', label: 'Required of every student', type: 'checkbox' as const },
     { name: 'studentUpload', label: 'Students may upload it on the portal', type: 'checkbox' as const },
     { name: 'expires', label: 'Expires (the office gives a valid-until date when verifying)', type: 'checkbox' as const },
+    {
+      name: 'remindDays',
+      label: 'Remind the student this many days before it expires',
+      type: 'number' as const,
+      hint: 'From 1 to 180. Leave it empty to send no reminder. The student is also told once it has expired.',
+      when: (v: Record<string, string>) => v.expires === 'true',
+    },
     ...(editing !== 'new' ? [{ name: 'active', label: 'In use', type: 'checkbox' as const }] : []),
   ];
 
@@ -64,6 +72,7 @@ export default function DocumentTypesPage() {
               <p className="text-muted">
                 {t.required ? 'Required' : 'Optional'} · {t.studentUpload ? 'students may upload' : 'the office adds it'}
                 {t.expires ? ' · expires' : ''}
+                {t.expires && t.remindDays ? `, reminder ${t.remindDays} days before` : ''}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -78,6 +87,8 @@ export default function DocumentTypesPage() {
         ))}
         {types.data && !types.data.data.length ? <li className="px-4 py-3 text-sm text-muted">No document types yet.</li> : null}
       </ul>
+
+      {manage && institutionId && types.data?.data.some((t) => t.expires && t.remindDays) ? <Reminders institutionId={institutionId} /> : null}
 
       {pending.data ? (
         <section aria-label="Students with documents to see to">
@@ -105,10 +116,10 @@ export default function DocumentTypesPage() {
           initial={
             editing === 'new'
               ? { studentUpload: 'true' }
-              : { label: editing.label, required: String(editing.required), studentUpload: String(editing.studentUpload), expires: String(editing.expires), active: String(editing.active) }
+              : { label: editing.label, required: String(editing.required), studentUpload: String(editing.studentUpload), expires: String(editing.expires), remindDays: editing.remindDays ? String(editing.remindDays) : '', active: String(editing.active) }
           }
           submit={(v) => {
-            const body = { label: v.label.trim(), required: v.required === 'true', studentUpload: v.studentUpload === 'true', expires: v.expires === 'true' };
+            const body = { label: v.label.trim(), required: v.required === 'true', studentUpload: v.studentUpload === 'true', expires: v.expires === 'true', remindDays: v.expires === 'true' && v.remindDays?.trim() ? Number(v.remindDays) : null };
             return editing === 'new'
               ? post('/document-types', { ...body, institutionId, code: v.code.trim() })
               : api('PATCH', `/document-types/${editing.id}`, { body: { ...body, active: v.active === 'true' }, ifMatch: editing.version });
@@ -122,5 +133,41 @@ export default function DocumentTypesPage() {
         />
       ) : null}
     </div>
+  );
+}
+
+/** Sends the expiry reminders that are due now, instead of waiting for the hourly run. */
+function Reminders({ institutionId }: { institutionId: string }) {
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <section aria-label="Expiry reminders" className="mb-8 rounded-lg border border-line bg-white px-4 py-3 text-sm">
+      <h2 className="font-semibold text-navy">Expiry reminders</h2>
+      <p className="mb-2 text-muted">Students are reminded every hour when a document is about to expire, and once it has. Each reminder goes once.</p>
+      {error ? <Alert>{error}</Alert> : null}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          variant="secondary"
+          busy={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            setDone(null);
+            try {
+              const r = await post<{ reminded: number }>(`/student-documents/send-reminders?institutionId=${institutionId}`, {});
+              setDone(r.reminded === 1 ? '1 student reminded.' : `${r.reminded} students reminded.`);
+            } catch (e) {
+              setError(errorText(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Send due reminders now
+        </Button>
+        {done ? <p role="status">{done}</p> : null}
+      </div>
+    </section>
   );
 }
