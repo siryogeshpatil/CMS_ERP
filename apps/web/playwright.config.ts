@@ -75,6 +75,7 @@ export default defineConfig({
     { name: 'scheduled-announcements', testMatch: 'scheduled-announcements.spec.ts', dependencies: ['salary-arrears'] },
     { name: 'elective-waitlist', testMatch: 'elective-waitlist.spec.ts', dependencies: ['scheduled-announcements'] },
     { name: 'claim-recovery', testMatch: 'claim-recovery.spec.ts', dependencies: ['elective-waitlist'] },
+    { name: 'salary-recovery', testMatch: 'salary-recovery.spec.ts', dependencies: ['claim-recovery'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

@@ -72,7 +72,7 @@ function StructureDialog({ s, components, onClose, onDone }: { s: StaffStructure
     <Dialog open title={`Salary structure: ${s.name}`} onClose={onClose}>
       <form onSubmit={save} className="space-y-3 text-sm">
         {error ? <Alert>{error}</Alert> : null}
-        <p className="text-muted">A new structure applies from its date. If that date falls in a month already paid, the next payroll pays the arrears for those months; finalised payroll itself is not changed. Leave out what does not apply.</p>
+        <p className="text-muted">A new structure applies from its date. If that date falls in a month already paid, the next payroll pays the arrears for those months, or, for a structure that lowers pay, recovers what was overpaid (in any month only down to a net pay of nothing, carrying the rest to the next payroll); finalised payroll itself is not changed. Leave out what does not apply.</p>
         <Field label="Applies from" required>
           {(id) => <Input id={id} type="date" required value={from} onChange={(e) => setFrom(e.target.value)} />}
         </Field>
