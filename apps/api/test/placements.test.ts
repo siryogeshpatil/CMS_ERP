@@ -606,4 +606,21 @@ describe('pre-placement talks and training', () => {
       await c.end();
     }
   });
+  it('counts talks and training attended towards a drive that needs them, and keeps the rule once published', async () => {
+    expect((await drive(officer, { kind: 'internship', title: 'Summer analyst', minSessionsAttended: 0 })).status).toBe(422);
+    const d = await drive(officer, { kind: 'internship', title: 'Summer analyst', minSessionsAttended: 1 });
+    expect(d.status, JSON.stringify(d.body)).toBe(201);
+    expect(d.body.minSessionsAttended).toBe(1);
+    const byName = Object.fromEntries((await officer.get(`/placement-drives/${d.body.id}/eligible`)).body.data.map((r: { studentName: string }) => [r.studentName, r]));
+    expect(byName['Asha Nair']).toMatchObject({ eligible: true });
+    expect(byName['Chitra Nair'].reasons).toEqual(['Needs 1 talk or training session attended; you have attended 0']);
+    expect(byName['Bala Nair'].reasons).toEqual(['Needs 1 talk or training session attended; you have attended 0']);
+    const pub = await officer.postIf(`/placement-drives/${d.body.id}/publish`, d.body.version);
+    expect(pub.body.notified).toBe(1);
+    const seen = (await mine('s3')).drives.find((x: { id: string }) => x.id === d.body.id);
+    expect(seen.rules.minSessionsAttended).toBe(1);
+    expect(seen.eligibility).toMatchObject({ eligible: false, sessionsAttended: 0 });
+    expect((await students.s3.post(`/me/enrolments/${ids.s3}/placements/drives/${d.body.id}/apply`, { consent: true })).status).toBe(409);
+    expect((await officer.patch(`/placement-drives/${d.body.id}`, { minSessionsAttended: 2 }, pub.body.drive.version)).status).toBe(409);
+  });
 });
