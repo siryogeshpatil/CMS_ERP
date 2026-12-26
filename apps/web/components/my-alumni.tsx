@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { CONTRIBUTION_KIND, CONTRIBUTION_STATUS, EVENT_KIND, OCCUPATION, REG_STATUS } from '@/components/alumni';
 import { rupees } from '@/components/fees';
+import { AlumniMentoring } from '@/components/mentoring';
 import { fmtDateTime, StatusBadge } from '@/components/placements';
 import { Alert, Badge, Button, Field, Input, Select, Textarea } from '@/components/ui';
 import { api, post } from '@/lib/api';
@@ -99,6 +100,7 @@ export function MyAlumni() {
       {notice ? <Alert tone="success">{notice}</Alert> : null}
       <Profile key={`${a.id}-${a.version}`} a={a} onSaved={(next) => apply(next, 'Your details are saved.')} />
       <Chapters a={a} onChange={apply} />
+      <AlumniMentoring key={a.id} alumniId={a.id} />
       <Events a={a} onChange={apply} />
       <Contributions a={a} onChange={apply} />
       <Directory a={a} />

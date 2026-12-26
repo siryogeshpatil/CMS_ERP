@@ -44,6 +44,7 @@ const tabs = [
   { href: '/portal/documents', label: 'Documents' },
   { href: '/portal/library', label: 'Library' },
   { href: '/portal/placements', label: 'Placements' },
+  { href: '/portal/mentoring', label: 'Mentoring' },
   { href: '/portal/requests', label: 'Requests' },
   { href: '/portal/privacy', label: 'Privacy' },
 ];

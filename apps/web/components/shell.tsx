@@ -170,6 +170,7 @@ const sections: { title: string; items: NavItem[] }[] = [
       { href: '/graduates', label: 'Convert graduates', permission: 'alu.alumni.manage' },
       { href: '/alumni-events', label: 'Alumni events', permission: ['alu.alumni.view', 'alu.alumni.manage', 'alu.event.manage', 'alu.contribution.manage'] },
       { href: '/alumni-chapters', label: 'Chapters', permission: ['alu.alumni.view', 'alu.alumni.manage', 'alu.event.manage', 'alu.contribution.manage'] },
+      { href: '/alumni-mentoring', label: 'Mentoring', permission: ['alu.alumni.view', 'alu.alumni.manage', 'alu.event.manage', 'alu.contribution.manage'] },
       { href: '/alumni-contributions', label: 'Contributions', permission: ['alu.alumni.view', 'alu.alumni.manage', 'alu.event.manage', 'alu.contribution.manage'] },
       { href: '/alumni-report', label: 'Alumni report', permission: 'alu.alumni.view' },
     ],

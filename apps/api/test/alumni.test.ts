@@ -470,3 +470,80 @@ describe('donation receipts', () => {
     expect(after).not.toContain('was received while the registration');
   });
 });
+
+describe('mentoring', () => {
+  it('lets students ask alumni to mentor them, sharing emails only once the alumnus accepts', async () => {
+    // Dev is still studying; he gets the student portal.
+    const devStudent = await owner(async (c) => (await c.query('select student_id from stu.enrolments where id = $1', [ids.s4])).rows[0].student_id);
+    const sent = t.mailer.outbox.length;
+    const g = await instA.post(`/students/${devStudent}/portal-access`);
+    people.s4 = await signInWithInvite(g.body.userId, emailOf('s4'), sent);
+    const dev = (path = '') => `/me/enrolments/${ids.s4}/mentoring${path}`;
+    expect((await people.s4.get(dev())).body).toEqual({ mentors: [], mine: [] });
+
+    const offer = (k: string, body: object) => people[k].put(`/me/alumni/${ids[`alu_${k}`]}/mentoring/offer`, body);
+    expect((await offer('s1', { areas: 'x', capacity: 1 })).status).toBe(422);
+    expect((await offer('s1', { areas: 'Software careers and interviews', about: 'Engineer at Infosys', capacity: 1 })).status).toBe(200);
+    expect((await offer('s2', { areas: 'Higher studies abroad', capacity: 2 })).status).toBe(200);
+    expect((await people.s2.put(`/me/alumni/${ids.alu_s1}/mentoring/offer`, { areas: 'Not mine', capacity: 1 })).status).toBe(404);
+
+    const mentors = (await people.s4.get(dev())).body.mentors;
+    expect(mentors.map((m: { name: string; areas: string; full: boolean }) => [m.name, m.areas, m.full])).toEqual([
+      ['Asha Rao', 'Software careers and interviews', false],
+      ['Bala Rao', 'Higher studies abroad', false],
+    ]);
+    expect(mentors[0]).not.toHaveProperty('email');
+    const asha = mentors[0].offerId;
+    const bala = mentors[1].offerId;
+
+    expect((await people.s4.post(dev(), { offerId: asha, note: 'I want to prepare for campus interviews.' })).status).toBe(422);
+    expect((await people.s4.post(dev(), { offerId: asha, note: 'Hi', consent: true })).status).toBe(422);
+    const ask = await people.s4.post(dev(), { offerId: asha, note: 'I want to prepare for campus interviews.', consent: true });
+    expect(ask.status, JSON.stringify(ask.body)).toBe(201);
+    expect(ask.body.mine).toEqual([expect.objectContaining({ status: 'requested', mentor: 'Asha Rao', email: null })]);
+    expect((await people.s4.post(dev(), { offerId: asha, note: 'Asking a second time, please.', consent: true })).status).toBe(409);
+    expect(await inbox(people.s1, 'alumni.mentoring')).toEqual([expect.objectContaining({ title: 'A student asks you to mentor them', body: 'Dev Rao has asked you to be their mentor.' })]);
+
+    const seen = (await people.s1.get(`/me/alumni/${ids.alu_s1}/mentoring`)).body;
+    expect(seen.offer).toMatchObject({ capacity: 1, taken: 0, active: true });
+    expect(seen.requests).toEqual([expect.objectContaining({ student: 'Dev Rao', batch: 'BSC-22', note: 'I want to prepare for campus interviews.', email: null })]);
+    const reqId = seen.requests[0].id;
+
+    // Staff see who is mentoring whom, but not what they wrote.
+    expect((await faculty.get(`/alumni-mentorships?institutionId=${w.institutions.a}`)).status).toBe(403);
+    expect((await instC.get(`/alumni-mentorships?institutionId=${w.institutions.a}`)).status).toBe(404);
+    const staff = (await instA.get(`/alumni-mentorships?institutionId=${w.institutions.a}`)).body;
+    expect(staff.activeOffers).toBe(2);
+    expect(staff.data).toEqual([expect.objectContaining({ mentor: 'Asha Rao', student: 'Dev Rao', status: 'requested' })]);
+    expect(staff.data[0]).not.toHaveProperty('note');
+
+    expect((await people.s2.post(`/me/alumni/${ids.alu_s2}/mentoring/${reqId}/answer`, { accept: true })).status).toBe(404);
+    const yes = await people.s1.post(`/me/alumni/${ids.alu_s1}/mentoring/${reqId}/answer`, { accept: true, reply: 'Happy to help. Write to me.' });
+    expect(yes.status, JSON.stringify(yes.body)).toBe(200);
+    expect(yes.body.requests[0]).toMatchObject({ status: 'accepted', email: emailOf('s4') });
+    expect((await people.s1.post(`/me/alumni/${ids.alu_s1}/mentoring/${reqId}/answer`, { accept: false })).status).toBe(409);
+    const ashaEmail = (await instA.get(`/alumni/${ids.alu_s1}`)).body.email;
+    const mine = (await people.s4.get(dev())).body;
+    expect(mine.mine[0]).toMatchObject({ status: 'accepted', reply: 'Happy to help. Write to me.', email: ashaEmail });
+    expect(mine.mentors[0].full).toBe(true);
+    expect((await inbox(people.s4, 'alumni.mentoring'))[0]).toMatchObject({ title: 'Asha Rao will mentor you', body: 'Happy to help. Write to me.' });
+
+    // Bala declines; Dev withdraws a second request; then ends the mentorship with Asha.
+    const toBala = (await people.s4.post(dev(), { offerId: bala, note: 'Advice on a master’s abroad, please.', consent: true })).body.mine.find((m: { mentor: string }) => m.mentor === 'Bala Rao');
+    const no = await people.s2.post(`/me/alumni/${ids.alu_s2}/mentoring/${toBala.id}/answer`, { accept: false, reply: 'Busy with exams this term.' });
+    expect(no.body.requests[0].status).toBe('declined');
+    const again = (await people.s4.post(dev(), { offerId: bala, note: 'Trying again next term, if possible.', consent: true })).body.mine.find(
+      (m: { mentor: string; status: string }) => m.mentor === 'Bala Rao' && m.status === 'requested',
+    );
+    expect((await people.s4.post(dev(`/${again.id}/leave`))).body.mine.find((m: { id: string }) => m.id === again.id).status).toBe('withdrawn');
+    const ended = await people.s4.post(dev(`/${reqId}/leave`));
+    expect(ended.body.mine.find((m: { id: string }) => m.id === reqId)).toMatchObject({ status: 'ended', email: null });
+    expect((await inbox(people.s1, 'alumni.mentoring')).map((n: { title: string }) => n.title)).toContain('A mentorship has ended');
+    expect((await people.s1.post(`/me/alumni/${ids.alu_s1}/mentoring/${reqId}/end`)).status).toBe(409);
+
+    // Another student's enrolment is not Dev's to use, and notes stay out of the audit trail.
+    expect((await people.s4.get(`/me/enrolments/${ids.s1}/mentoring`)).status).toBe(404);
+    const after = await owner(async (c) => (await c.query(`select after from ops.audit_logs where entity_type = 'alu.mentorships' and action = 'insert' limit 1`)).rows[0].after);
+    expect(after).not.toHaveProperty('note');
+  });
+});

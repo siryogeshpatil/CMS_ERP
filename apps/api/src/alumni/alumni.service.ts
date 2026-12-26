@@ -145,6 +145,14 @@ export const receiptSettingsPut = z
     message: 'must be on or after the start',
   })
   .refine((v) => v.registrationNo || (!v.registrationFrom && !v.registrationUntil), { path: ['registrationNo'], message: 'give the registration number for its dates' });
+export const offerPut = z.strictObject({
+  areas: z.string().trim().min(2).max(300),
+  about: z.string().trim().max(1000).default(''),
+  capacity: z.number().int().min(1).max(20),
+  active: z.boolean().default(true),
+});
+export const answerPost = z.strictObject({ accept: z.boolean(), reply: z.string().trim().max(1000).default('') });
+export const askPost = z.strictObject({ offerId: uuid, note: z.string().trim().min(10).max(1000), consent: z.literal(true) });
 export const attendancePut = z.strictObject({ alumniIds: z.array(uuid).max(10_000) });
 
 const contributionShape = {
@@ -729,6 +737,69 @@ export class AlumniService {
     });
   }
 
+  // ------------------------------------------------------------ mentoring
+
+  /** Who is mentoring whom, for those who see alumni records; never the notes or replies. */
+  listMentorships(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      const t = { groupId: await this.groupOf(tx, institutionId), institutionId };
+      if (!VIEW.some((p) => access.has(p, t))) throw notFound('Institution');
+      const { rows } = await tx.query(
+        `select m.id, m.status, m.requested_at as "requestedAt", m.decided_at as "decidedAt", m.ended_at as "endedAt", m.ended_by as "endedBy",
+                concat_ws(' ', ast.first_name, ast.middle_name, ast.last_name) as mentor, a.graduation_year as "graduationYear",
+                concat_ws(' ', st.first_name, st.middle_name, st.last_name) as student, e.enrolment_no as "enrolmentNo", b.code as "batchCode"
+           from alu.mentorships m join alu.alumni a on a.id = m.alumni_id join stu.students ast on ast.id = a.student_id
+           join stu.enrolments e on e.id = m.enrolment_id join stu.students st on st.id = e.student_id join acad.batches b on b.id = e.batch_id
+          where m.institution_id = $1 order by m.requested_at desc limit 1000`,
+        [institutionId],
+      );
+      const offers = (await tx.query('select count(*) filter (where active)::int as active from alu.mentor_offers where institution_id = $1', [institutionId])).rows[0];
+      return { activeOffers: offers.active, data: rows };
+    });
+  }
+
+  myMentoring(access: AccessContext, alumniId: string) {
+    return this.run(access, 'Alumni record', async (tx) => (await tx.query('select portal.alumni_mentoring($1) as x', [alumniId])).rows[0].x);
+  }
+
+  setOffer(access: AccessContext, alumniId: string, input: z.infer<typeof offerPut>) {
+    return this.mentoringCall(access, alumniId, 'select portal.alumni_set_offer($1, $2, $3, $4, $5)', [alumniId, input.areas, input.about, input.capacity, input.active]);
+  }
+
+  answerMentoring(access: AccessContext, alumniId: string, mentorshipId: string, input: z.infer<typeof answerPost>) {
+    return this.mentoringCall(access, alumniId, 'select portal.alumni_answer_mentoring($1, $2, $3, $4)', [alumniId, mentorshipId, input.accept, input.reply]);
+  }
+
+  endMentoring(access: AccessContext, alumniId: string, mentorshipId: string) {
+    return this.mentoringCall(access, alumniId, 'select portal.alumni_end_mentoring($1, $2)', [alumniId, mentorshipId]);
+  }
+
+  studentMentoring(access: AccessContext, enrolmentId: string) {
+    return this.run(access, 'Enrolment', async (tx) => (await tx.query('select portal.my_mentoring($1) as x', [enrolmentId])).rows[0].x);
+  }
+
+  askMentor(access: AccessContext, enrolmentId: string, input: z.infer<typeof askPost>) {
+    return this.studentCall(access, enrolmentId, 'select portal.ask_mentor($1, $2, $3)', [enrolmentId, input.offerId, input.note]);
+  }
+
+  leaveMentoring(access: AccessContext, enrolmentId: string, mentorshipId: string) {
+    return this.studentCall(access, enrolmentId, 'select portal.leave_mentoring($1, $2)', [enrolmentId, mentorshipId]);
+  }
+
+  private mentoringCall(access: AccessContext, alumniId: string, sql: string, params: unknown[]) {
+    return this.run(access, 'Request', async (tx) => {
+      await tx.query(sql, params);
+      return (await tx.query('select portal.alumni_mentoring($1) as x', [alumniId])).rows[0].x;
+    });
+  }
+
+  private studentCall(access: AccessContext, enrolmentId: string, sql: string, params: unknown[]) {
+    return this.run(access, 'Request', async (tx) => {
+      await tx.query(sql, params);
+      return (await tx.query('select portal.my_mentoring($1) as x', [enrolmentId])).rows[0].x;
+    });
+  }
+
   // ------------------------------------------------------------ donation receipts
 
   getReceiptSettings(access: AccessContext, institutionId: string) {
@@ -1022,7 +1093,7 @@ export class AlumniService {
         const code = (e as { code?: string }).code;
         const msg = (e as Error).message ?? '';
         if (code === 'P0002') {
-          const names: Record<string, string> = { alumni: 'Alumni record', event: 'Event', contribution: 'Contribution', chapter: 'Chapter' };
+          const names: Record<string, string> = { alumni: 'Alumni record', event: 'Event', contribution: 'Contribution', chapter: 'Chapter', enrolment: 'Enrolment', mentor: 'Mentor', request: 'Request' };
           throw notFound(names[msg.split(' ')[0]] ?? what);
         }
         if (code === '22023') throw invalid(msg.charAt(0).toUpperCase() + msg.slice(1));
