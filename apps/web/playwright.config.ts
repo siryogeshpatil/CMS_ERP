@@ -79,6 +79,7 @@ export default defineConfig({
     { name: 'elective-minimums', testMatch: 'elective-minimums.spec.ts', dependencies: ['salary-recovery'] },
     { name: 'plan-copy', testMatch: 'plan-copy.spec.ts', dependencies: ['elective-minimums'] },
     { name: 'student-flags', testMatch: 'student-flags.spec.ts', dependencies: ['plan-copy'] },
+    { name: 'mentoring', testMatch: 'mentoring.spec.ts', dependencies: ['student-flags'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

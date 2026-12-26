@@ -157,6 +157,37 @@ export class AlumniReceiptSettingsController {
   }
 }
 
+@Controller('alumni-mentorships')
+export class AlumniMentorshipsController {
+  constructor(private readonly s: AlumniService) {}
+
+  @Get() @RequirePermission(...VIEW)
+  list(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.listMentorships(a, parse(z.object({ institutionId: uuid }), q).institutionId);
+  }
+}
+
+/** A student asking alumni of their institution to mentor them. */
+@Controller('me/enrolments/:id/mentoring')
+export class MyMentoringController {
+  constructor(private readonly s: AlumniService) {}
+
+  @Get() @RequirePermission('portal.self.view')
+  get(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.studentMentoring(a, parseId(id));
+  }
+
+  @Post() @RequirePermission('portal.self.view')
+  ask(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
+    return this.s.askMentor(a, parseId(id), parse(S.askPost, b));
+  }
+
+  @Post(':mid/leave') @HttpCode(200) @RequirePermission('portal.self.view')
+  leave(@Access() a: AccessContext, @Param('id') id: string, @Param('mid') mid: string) {
+    return this.s.leaveMentoring(a, parseId(id), parseId(mid));
+  }
+}
+
 @Controller('alumni-contributions')
 export class AlumniContributionsController {
   constructor(private readonly s: AlumniService) {}
@@ -240,6 +271,26 @@ export class MyAlumniController {
   @Get(':id/contributions/:cid/receipt') @RequirePermission(SELF)
   async receipt(@Access() a: AccessContext, @Param('id') id: string, @Param('cid') cid: string, @Res({ passthrough: true }) res: Response) {
     return pdf(res, await this.s.myReceipt(a, parseId(id), parseId(cid)));
+  }
+
+  @Get(':id/mentoring') @RequirePermission(SELF)
+  mentoring(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.myMentoring(a, parseId(id));
+  }
+
+  @Put(':id/mentoring/offer') @RequirePermission(SELF)
+  offer(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
+    return this.s.setOffer(a, parseId(id), parse(S.offerPut, b));
+  }
+
+  @Post(':id/mentoring/:mid/answer') @HttpCode(200) @RequirePermission(SELF)
+  answer(@Access() a: AccessContext, @Param('id') id: string, @Param('mid') mid: string, @Body() b: unknown) {
+    return this.s.answerMentoring(a, parseId(id), parseId(mid), parse(S.answerPost, b));
+  }
+
+  @Post(':id/mentoring/:mid/end') @HttpCode(200) @RequirePermission(SELF)
+  end(@Access() a: AccessContext, @Param('id') id: string, @Param('mid') mid: string) {
+    return this.s.endMentoring(a, parseId(id), parseId(mid));
   }
 
   @Get(':id/directory') @RequirePermission(SELF)
