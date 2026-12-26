@@ -171,6 +171,9 @@ test('the office records both rounds and makes Rohan an offer', async ({ page })
   await d.getByRole('button', { name: 'Make offer' }).click();
   await expect(row).toContainText('Offered');
   await expect(row).toContainText('₹4,00,000');
+  await row.getByLabel('Offer letter for Rohan Deshmukh').setInputFiles({ name: 'Kisan Agro offer.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n') });
+  await expect(row.getByRole('link', { name: 'Offer letter' })).toBeVisible();
+  await expect(row).toContainText('Replace offer letter');
 });
 
 test('Rohan accepts the offer', async ({ page }) => {
@@ -178,6 +181,9 @@ test('Rohan accepts the offer', async ({ page }) => {
   const drive = page.getByRole('article', { name: DRIVE });
   await expect(drive).toContainText('Selected');
   await expect(drive).toContainText('Group discussion: Cleared');
+  const dl = page.waitForEvent('download');
+  await drive.getByRole('link', { name: 'Download offer letter' }).click();
+  expect((await dl).suggestedFilename()).toBe('Kisan Agro offer.pdf');
   await drive.getByRole('button', { name: 'Accept offer' }).click();
   await expect(page.getByText('Offer accepted. Congratulations!')).toBeVisible();
   await expect(drive.getByLabel('Offer')).toContainText('Accepted');

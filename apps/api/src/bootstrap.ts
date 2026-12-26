@@ -20,7 +20,7 @@ export async function createApp(config: AppConfig): Promise<INestApplication> {
     limit: `${config.UPLOAD_MAX_MB}mb`,
     type: (req: { method?: string; url?: string; originalUrl?: string }) =>
       req.method === 'POST' &&
-      /^\/api\/v1\/(me\/enrolments\/[^/]+\/assignments\/[^/]+\/files|assignments\/[^/]+\/attachments|me\/enrolments\/[^/]+\/grievances\/[^/]+\/files|requests\/[^/]+\/files|me\/enrolments\/[^/]+\/documents|me\/enrolments\/[^/]+\/placements\/resumes|students\/[^/]+\/documents|accreditation\/files|applications\/[^/]+\/documents|public\/application-documents|imports\/check|me\/hr\/(records\/[a-z]+|leave)\/[^/]+\/file|staff-records\/[a-z]+\/[^/]+\/file|leave-requests\/[^/]+\/file|payments\/razorpay\/webhook)$/.test((req.originalUrl ?? req.url ?? '').split('?')[0]),
+      /^\/api\/v1\/(me\/enrolments\/[^/]+\/assignments\/[^/]+\/files|assignments\/[^/]+\/attachments|me\/enrolments\/[^/]+\/grievances\/[^/]+\/files|requests\/[^/]+\/files|me\/enrolments\/[^/]+\/documents|me\/enrolments\/[^/]+\/placements\/resumes|placement-offers\/[^/]+\/letter|students\/[^/]+\/documents|accreditation\/files|applications\/[^/]+\/documents|public\/application-documents|imports\/check|me\/hr\/(records\/[a-z]+|leave)\/[^/]+\/file|staff-records\/[a-z]+\/[^/]+\/file|leave-requests\/[^/]+\/file|payments\/razorpay\/webhook)$/.test((req.originalUrl ?? req.url ?? '').split('?')[0]),
   });
   app.useBodyParser('json', { limit: '1mb' });
   app.use((_req: Request, res: Response, next: NextFunction) => {

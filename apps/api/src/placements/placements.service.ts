@@ -650,6 +650,60 @@ export class PlacementsService {
     });
   }
 
+  // ------------------------------------------------------------ offer letters
+
+  async attachLetter(access: AccessContext, offerId: string, content: unknown, rawName: string | undefined) {
+    if (!Buffer.isBuffer(content) || content.length === 0) throw unprocessable('No file', [{ path: 'file', message: 'send the file contents as the request body' }]);
+    const found = detect(content);
+    if (!found || !['pdf', 'docx'].includes(found.kind)) throw unprocessable('Unknown file type', [{ path: 'file', message: 'an offer letter must be a PDF or a Word (.docx) file' }]);
+    const name = cleanName(rawName, found.kind);
+    const sha = createHash('sha256').update(content).digest('hex');
+    const key = await this.store.put(content);
+    try {
+      return await this.run(access, 'Offer', async (tx) => {
+        const o = (
+          await tx.query(
+            'select o.group_id as "groupId", o.institution_id as "institutionId", a.drive_id as "driveId" from plc.offers o join plc.applications a on a.id = o.application_id where o.id = $1',
+            [offerId],
+          )
+        ).rows[0];
+        if (!o || !this.canView(access, o)) throw notFound('Offer');
+        access.assert('plc.selection.manage', target(o));
+        await tx.query('select plc.attach_offer_letter($1, $2, $3, $4, $5, $6, $7)', [offerId, name, found.kind, found.mediaType, content.length, sha, key]);
+        return { applicants: await this.applicantRows(tx, o.driveId) };
+      });
+    } catch (e) {
+      await this.store.discard(key);
+      throw e;
+    }
+  }
+
+  offerLetter(access: AccessContext, offerId: string) {
+    return this.db.tx(access, async (tx) => {
+      const l = (
+        await tx.query(
+          `select l.storage_key, l.media_type, l.original_name, l.group_id as "groupId", l.institution_id as "institutionId"
+             from plc.offer_letters l where l.offer_id = $1 and l.replaced_at is null`,
+          [offerId],
+        )
+      ).rows[0];
+      if (!l || !this.canView(access, l)) throw notFound('Offer letter');
+      return { mediaType: l.media_type as string, name: l.original_name as string, content: await this.store.read(l.storage_key) };
+    });
+  }
+
+  myOfferLetters(access: AccessContext, enrolmentId: string) {
+    return this.run(access, 'Enrolment', async (tx) => ({ data: (await tx.query('select portal.my_offer_letters($1) as x', [enrolmentId])).rows[0].x }));
+  }
+
+  myOfferLetter(access: AccessContext, enrolmentId: string, offerId: string) {
+    return this.run(access, 'Offer', async (tx) => {
+      const r = (await tx.query('select * from portal.my_offer_letter_file($1, $2)', [enrolmentId, offerId])).rows[0];
+      if (!r) throw notFound('Offer letter');
+      return { mediaType: r.media_type as string, name: r.original_name as string, content: await this.store.read(r.storage_key) };
+    });
+  }
+
   /** The resume on an application, for those who see the drive. */
   applicationResume(access: AccessContext, applicationId: string) {
     return this.db.tx(access, async (tx) => {
@@ -741,7 +795,17 @@ export class PlacementsService {
         )
       ).rows.map((r) => [r.id as string, { label: r.label, name: r.name, kind: r.kind }]),
     );
-    return (await this.applicantBase(tx, driveId)).map((r) => ({ ...r, resume: resumes.get(r.id) ?? null }));
+    const letters = new Map(
+      (
+        await tx.query(
+          `select o.id, l.original_name as name, l.created_at as "uploadedAt"
+             from plc.offers o join plc.applications a on a.id = o.application_id join plc.offer_letters l on l.offer_id = o.id and l.replaced_at is null
+            where a.drive_id = $1`,
+          [driveId],
+        )
+      ).rows.map((r) => [r.id as string, { name: r.name, uploadedAt: r.uploadedAt }]),
+    );
+    return (await this.applicantBase(tx, driveId)).map((r) => ({ ...r, resume: resumes.get(r.id) ?? null, offerLetter: (r.offerId && letters.get(r.offerId)) || null }));
   }
 
   private async applicantBase(tx: Tx, driveId: string) {

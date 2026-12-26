@@ -473,3 +473,40 @@ describe('resumes', () => {
     expect((await officer.get(`/placement-applications/${appId}/resume`)).status).toBe(404);
   });
 });
+
+describe('offer letters', () => {
+  it('lets the office attach and replace an offer letter, tells the student, and lets only them download it', async () => {
+    const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+    const send = (c: Client, offer: string, body: Buffer, name: string) =>
+      c.agent
+        .post(`/api/v1/placement-offers/${offer}/letter`)
+        .set('X-CSRF-Token', c.csrf)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Name', encodeURIComponent(name))
+        .send(body);
+    const asha = `/me/enrolments/${ids.s1}/placements`;
+    expect((await students.s1.get(`${asha}/offer-letters`)).body).toEqual({ data: {} });
+    expect((await students.s1.get(`${asha}/offers/${ids.offer1}/letter`)).status).toBe(404);
+    expect((await send(faculty, ids.offer1, PDF, 'offer.pdf')).status).toBe(403);
+    expect((await send(instC, ids.offer1, PDF, 'offer.pdf')).status).toBe(404);
+    expect((await send(officer, ids.offer1, Buffer.from('hello'), 'offer.txt')).status).toBe(422);
+    const first = await send(officer, ids.offer1, PDF, 'Infosys offer.pdf');
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.applicants.find((a: { offerId: string }) => a.offerId === ids.offer1).offerLetter).toMatchObject({ name: 'Infosys offer.pdf' });
+    expect((await inbox(students.s1, 'placement.offer')).map((n: { title: string }) => n.title)).toContain('Your offer letter is ready');
+
+    expect((await send(officer, ids.offer1, PDF, 'Infosys offer revised.pdf')).status).toBe(200);
+    expect((await inbox(students.s1, 'placement.offer')).map((n: { title: string }) => n.title)).toContain('Your offer letter was updated');
+    expect((await students.s1.get(`${asha}/offer-letters`)).body.data[ids.offer1]).toMatchObject({ name: 'Infosys offer revised.pdf' });
+    const mine = await students.s1.get(`${asha}/offers/${ids.offer1}/letter`);
+    expect(mine.status).toBe(200);
+    expect(mine.headers['content-disposition']).toContain('Infosys%20offer%20revised.pdf');
+    expect((await officer.get(`/placement-offers/${ids.offer1}/letter`)).status).toBe(200);
+    expect((await instC.get(`/placement-offers/${ids.offer1}/letter`)).status).toBe(404);
+    // Another student cannot reach it, even through their own enrolment.
+    expect((await students.s2.get(`/me/enrolments/${ids.s2}/placements/offers/${ids.offer1}/letter`)).status).toBe(404);
+    expect((await students.s2.get(`${asha}/offers/${ids.offer1}/letter`)).status).toBe(404);
+    const history = await owner(async (c) => (await c.query('select count(*)::int as n, count(*) filter (where replaced_at is null)::int as current from plc.offer_letters where offer_id = $1', [ids.offer1])).rows[0]);
+    expect(history).toEqual({ n: 2, current: 1 });
+  });
+});

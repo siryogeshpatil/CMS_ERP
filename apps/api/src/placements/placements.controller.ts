@@ -195,6 +195,17 @@ export class PlacementOffersController {
   decide(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown) {
     return this.s.decideOffer(a, parseId(id), parseIfMatch(m), parse(S.offerDecision, b));
   }
+
+  /** The body is the employer's offer letter itself; X-File-Name carries its URL-encoded name. */
+  @Post(':id/letter') @HttpCode(200) @RequirePermission(SELECT)
+  attachLetter(@Access() a: AccessContext, @Param('id') id: string, @Req() req: Request, @Headers('x-file-name') name: string | undefined) {
+    return this.s.attachLetter(a, parseId(id), req.body, name);
+  }
+
+  @Get(':id/letter') @RequirePermission(...VIEW)
+  async letter(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return download(res, await this.s.offerLetter(a, parseId(id)));
+  }
 }
 
 @Controller('placement-internships')
@@ -252,6 +263,16 @@ export class MyPlacementsController {
   @Get('resumes/:rid/file') @RequirePermission('portal.self.view')
   async resumeFile(@Access() a: AccessContext, @Param('id') id: string, @Param('rid') rid: string, @Res({ passthrough: true }) res: Response) {
     return download(res, await this.s.myResumeFile(a, parseId(id), parseId(rid)));
+  }
+
+  @Get('offer-letters') @RequirePermission('portal.self.view')
+  letters(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.myOfferLetters(a, parseId(id));
+  }
+
+  @Get('offers/:oid/letter') @RequirePermission('portal.self.view')
+  async myLetter(@Access() a: AccessContext, @Param('id') id: string, @Param('oid') oid: string, @Res({ passthrough: true }) res: Response) {
+    return download(res, await this.s.myOfferLetter(a, parseId(id), parseId(oid)));
   }
 
   @Put('applications/:aid/resume') @RequirePermission('portal.self.view')
