@@ -7,6 +7,7 @@ import { withEtag } from '../common/http';
 import { parsePage } from '../common/pagination';
 import { parse, parseId, parseIfMatch, uuid } from '../common/validation';
 import { DeliveryService, deliveryQuery, languageFields, preferenceFields, previewFields, templateFields, templateUpdate } from './delivery.service';
+import { reminderPut, reminderQuery, WaitingRemindersService } from './reminders.service';
 
 const T = 'ntf.template.manage';
 
@@ -88,5 +89,27 @@ export class NotificationDeliveriesController {
   @Post(':id/retry') @RequirePermission('ntf.delivery.manage') @HttpCode(204)
   async retry(@Access() a: AccessContext, @Param('id') id: string) {
     await this.s.retry(a, parseId(id));
+  }
+}
+
+/** Each institution's reminders about work left waiting. */
+@Controller('notification-reminders')
+export class WaitingRemindersController {
+  constructor(private readonly s: WaitingRemindersService) {}
+
+  @Get() @RequirePermission(T)
+  get(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.get(a, parse(reminderQuery, q).institutionId);
+  }
+
+  /** If-Match is the settings' version, or 0 before there are any. */
+  @Put() @RequirePermission(T)
+  put(@Access() a: AccessContext, @Headers('if-match') m: string, @Body() b: unknown) {
+    return this.s.put(a, parseIfMatch(m), parse(reminderPut, b));
+  }
+
+  @Post('run') @HttpCode(200) @RequirePermission(T)
+  run(@Access() a: AccessContext, @Body() b: unknown) {
+    return this.s.run(a, parse(reminderQuery, b).institutionId);
   }
 }

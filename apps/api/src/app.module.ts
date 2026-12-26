@@ -58,8 +58,10 @@ import {
   NotificationDeliveriesController,
   NotificationKindsController,
   NotificationTemplatesController,
+  WaitingRemindersController,
 } from './ntf/delivery.controller';
 import { DeliveryService } from './ntf/delivery.service';
+import { WaitingRemindersService } from './ntf/reminders.service';
 import { Transport } from './ntf/transport';
 import { Gateway } from './fin/gateway/gateway';
 import { GatewayController, MyOnlinePaymentsController, OnlinePaymentsController } from './fin/online-payments.controller';
@@ -264,6 +266,7 @@ export class AppModule {
         SavedReportsController,
         NotificationKindsController,
         NotificationTemplatesController,
+        WaitingRemindersController,
         MyNotificationPreferencesController,
         NotificationDeliveriesController,
         WorkflowsController,
@@ -342,6 +345,7 @@ export class AppModule {
         GradeCardsService,
         SavedReportsService,
         DeliveryService,
+        WaitingRemindersService,
         WorkflowService,
         ScheduleService,
         RevaluationService,
