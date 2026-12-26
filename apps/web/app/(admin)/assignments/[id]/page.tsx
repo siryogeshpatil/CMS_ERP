@@ -2,11 +2,11 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { type Assignment, AssignmentBadge, AssignmentDialog, classLabel, kindName, SubmissionBadge, when } from '@/components/assignments';
 import { Alert, Badge, Button, Dialog, Field, Input, PageHeader, Textarea } from '@/components/ui';
-import { api, post } from '@/lib/api';
+import { api, post, upload } from '@/lib/api';
 
 interface FileRef {
   id: string;
@@ -147,6 +147,8 @@ export default function AssignmentPage() {
         </dl>
         {x.instructions ? <p className="mt-4 whitespace-pre-line text-sm">{x.instructions}</p> : null}
       </section>
+
+      <Attachments assignment={x} onChange={a.reload} />
 
       <section aria-label="Class work">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -354,5 +356,72 @@ function MarkDialog({ assignment, work, onClose, onDone }: { assignment: Assignm
         </form>
       ) : null}
     </Dialog>
+  );
+}
+
+/** Files from the teacher: students on the roll download them once the assignment is published. */
+function Attachments({ assignment: x, onChange }: { assignment: Assignment; onChange: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const canChange = x.canManage && x.status !== 'closed';
+  if (!x.attachments.length && !canChange) return null;
+  const add = async (list: FileList | null) => {
+    if (!list?.length) return;
+    setBusy(true);
+    setError(null);
+    try {
+      for (const f of Array.from(list)) await upload(`/assignments/${x.id}/attachments`, f);
+      onChange();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = '';
+    }
+  };
+  const remove = async (fileId: string) => {
+    setError(null);
+    try {
+      await api('DELETE', `/assignments/${x.id}/attachments/${fileId}`);
+      onChange();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  return (
+    <section aria-label="Files for students" className="mb-6 rounded-lg border border-line bg-white p-4 text-sm">
+      <h2 className="mb-2 text-lg font-semibold text-navy">Files for students</h2>
+      {error ? (
+        <div className="mb-2">
+          <Alert>{error}</Alert>
+        </div>
+      ) : null}
+      {x.attachments.length ? (
+        <ul className="mb-3 space-y-1">
+          {x.attachments.map((f) => (
+            <li key={f.id} className="flex flex-wrap items-center gap-2">
+              <a className="text-brand hover:underline" href={`/api/v1/assignments/${x.id}/attachments/${f.id}`}>
+                {f.name}
+              </a>
+              <span className="text-muted">{size(f.sizeBytes)}</span>
+              {canChange ? (
+                <button type="button" className="text-danger underline" onClick={() => void remove(f.id)} aria-label={`Remove ${f.name}`}>
+                  Remove
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mb-3 text-muted">No files yet. Students see files here once the assignment is published.</p>
+      )}
+      {canChange && x.attachments.length < 10 ? (
+        <Field label="Attach a file" hint="For example a question sheet or a data set: PDF, Word, Excel, PowerPoint, OpenDocument, PNG, JPEG, text or zip; 10 at most.">
+          {(id) => <input ref={input} id={id} type="file" multiple disabled={busy} onChange={(e) => void add(e.target.files)} className="block w-full text-sm" />}
+        </Field>
+      ) : null}
+      {busy ? <p className="text-muted">Uploading…</p> : null}
+    </section>
   );
 }

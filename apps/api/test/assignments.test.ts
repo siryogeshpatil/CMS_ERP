@@ -339,3 +339,59 @@ describe('reminders before the due time', () => {
     expect((await faculty.get(`/assignments/${id}`)).body.reminders).toHaveLength(2);
   });
 });
+
+describe('files from the teacher', () => {
+  const attach = (c: Client, id: string, body: Buffer, name: string) =>
+    c.agent
+      .post(`/api/v1/assignments/${id}/attachments`)
+      .set('X-CSRF-Token', c.csrf)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', encodeURIComponent(name))
+      .send(body);
+
+  it('lets the class teacher attach checked files, which students get once it is published', async () => {
+    const a = await faculty.post('/assignments', base({ title: 'Trial balance from the data set' }));
+    const id = a.body.id as string;
+    expect((await attach(faculty, id, Buffer.from('MZ\x90\x00 not a document'), 'tool.exe')).status).toBe(422);
+    expect((await attach(instB, id, PDF, 'sheet.pdf')).status).toBe(404);
+    expect((await attach(students.s1, id, PDF, 'sheet.pdf')).status).toBe(403);
+    const f = await attach(faculty, id, PDF, 'Question sheet.pdf');
+    expect(f.status, JSON.stringify(f.body)).toBe(201);
+    expect(f.body).toMatchObject({ name: 'Question sheet.pdf', kind: 'pdf', sizeBytes: PDF.length });
+    expect((await faculty.get(`/assignments/${id}`)).body.attachments).toEqual([expect.objectContaining({ id: f.body.id, name: 'Question sheet.pdf' })]);
+
+    // Students see nothing of a draft.
+    const mine = `/me/enrolments/${ids.s2}/assignments/${id}`;
+    expect((await students.s2.get(mine)).status).toBe(404);
+    expect((await students.s2.get(`${mine}/attachments/${f.body.id}`)).status).toBe(404);
+    await publish(faculty, id);
+    expect((await students.s2.get(mine)).body.attachments).toEqual([{ id: f.body.id, name: 'Question sheet.pdf', kind: 'pdf', sizeBytes: PDF.length }]);
+    const dl = await students.s2.agent.get(`/api/v1${mine}/attachments/${f.body.id}`).buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+    expect(dl.status).toBe(200);
+    expect(dl.headers['content-disposition']).toMatch(/^attachment/);
+    expect(Buffer.compare(dl.body as Buffer, PDF)).toBe(0);
+    // Staff downloads stay with staff; another college sees nothing.
+    expect((await hod.get(`/assignments/${id}/attachments/${f.body.id}`)).status).toBe(200);
+    expect((await instB.get(`/assignments/${id}/attachments/${f.body.id}`)).status).toBe(404);
+    expect((await students.s2.get(`/me/enrolments/${ids.s2}/assignments/${ids.a1}/attachments/${f.body.id}`)).status).toBe(404);
+
+    // Taking it off hides it from students; the change is audited.
+    expect((await faculty.del(`/assignments/${id}/attachments/${f.body.id}`)).body.attachments).toEqual([]);
+    expect((await students.s2.get(`${mine}/attachments/${f.body.id}`)).status).toBe(404);
+    const audit = await owner(async (c) =>
+      (await c.query(`select action from ops.audit_logs where entity_type = 'asg.assignment_files' and coalesce(after, before)->>'file_id' = $1 order by at, id`, [f.body.id])).rows,
+    );
+    expect(audit.map((r) => r.action)).toEqual(['insert', 'delete']);
+
+    // At most ten, and none once closed.
+    for (let i = 0; i < 10; i++) expect((await attach(faculty, id, PNG, `figure ${i}.png`)).status).toBe(201);
+    expect((await attach(faculty, id, PNG, 'one more.png')).body.detail).toMatch(/at most 10/);
+    const cur = await faculty.get(`/assignments/${id}`);
+    await faculty.postIf(`/assignments/${id}/close`, cur.body.version);
+    expect((await attach(faculty, id, PDF, 'late.pdf')).status).toBe(409);
+  });
+});

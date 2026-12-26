@@ -17,6 +17,7 @@ interface FileRef {
 }
 
 interface Detail {
+  attachments?: FileRef[];
   id: string;
   title: string;
   instructions: string;
@@ -95,6 +96,20 @@ export default function PortalAssignment() {
           ) : null}
         </dl>
         {a.instructions ? <p className="mt-3 whitespace-pre-line text-sm">{a.instructions}</p> : null}
+        {a.attachments?.length ? (
+          <div className="mt-3 text-sm">
+            <p className="text-muted">From your teacher</p>
+            <ul aria-label="Files from your teacher" className="space-y-1">
+              {a.attachments.map((f) => (
+                <li key={f.id}>
+                  <a className="text-brand hover:underline" href={`/api/v1${path}/attachments/${f.id}`}>
+                    {f.name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </section>
 
       {s ? (
