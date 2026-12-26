@@ -140,7 +140,7 @@ export class ElectivesService {
     return this.db.tx(access, async (tx) => {
       const w = await this.windowIn(tx, access, windowId);
       access.assert('stu.enrolment.manage', w.target);
-      if (!w.subjects.some((x) => x.subjectId === input.subjectId)) throw notFound('Subject');
+      if (!w.subjects.some((x: { subjectId: string }) => x.subjectId === input.subjectId)) throw notFound('Subject');
       await tx.query('select stu.withdraw_elective($1, $2, $3)', [windowId, input.subjectId, input.reason]);
       return this.windowIn(tx, access, windowId);
     });
