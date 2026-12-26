@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
+import { MySessions } from '@/components/placement-sessions';
 import { useEnrolment } from '@/components/portal';
 import { APP_STATUS, fmtDateTime, INTERNSHIP_STATUS, OFFER_STATUS, pay, rulesText, StatusBadge } from '@/components/placements';
 import { type MyResumes, Resumes } from '@/components/resumes';
@@ -102,6 +103,7 @@ export default function PortalPlacements() {
             <p className="mt-1 text-muted">From your latest published result and your admission record. If something is wrong, tell the placement office.</p>
           </section>
           {resumes.data ? <Resumes base={base} data={resumes.data} onChange={resumes.setData} /> : null}
+          <MySessions enrolmentId={e.enrolmentId} />
           <section aria-label="Drives" className="space-y-3">
             <h2 className="font-semibold text-navy">Drives</h2>
             {!d.drives.length ? <p className="text-sm text-muted">No drives are open for your batch right now.</p> : null}
