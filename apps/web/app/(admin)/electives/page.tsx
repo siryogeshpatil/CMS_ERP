@@ -24,7 +24,7 @@ interface WindowDetail extends WindowRow {
   seats: Record<string, number>;
   groups: string[];
   incomplete: number;
-  subjects: { subjectId: string; code: string; name: string; group: string; credits: number; registered: number; seats: number | null; prerequisites: string[] }[];
+  subjects: { subjectId: string; code: string; name: string; group: string; credits: number; registered: number; waiting: number; seats: number | null; prerequisites: string[] }[];
   students: {
     enrolmentId: string;
     enrolmentNo: string;
@@ -183,7 +183,10 @@ export default function ElectivesPage() {
                       {s.code} · {s.name}
                     </td>
                     <td className="py-1">{s.prerequisites.join(', ') || '—'}</td>
-                    <td className="py-1">{s.registered}</td>
+                    <td className="py-1">
+                      {s.registered}
+                      {s.waiting ? <span className="text-muted"> · {s.waiting} waiting</span> : null}
+                    </td>
                     <td className="py-1">
                       <Input
                         aria-label={`Seats: ${s.code}`}
@@ -239,7 +242,7 @@ export default function ElectivesPage() {
                           return (
                             <li key={c.id} className="flex flex-wrap items-center gap-2">
                               <span>{sub?.code ?? '?'}</span>
-                              {c.source === 'office' ? <span className="text-xs text-muted">by the office</span> : null}
+                              {c.source === 'office' ? <span className="text-xs text-muted">by the office</span> : c.source === 'waitlist' ? <span className="text-xs text-muted">from the waitlist</span> : null}
                               {c.waiverReason ? <span className="text-xs text-muted">prerequisite waived: {c.waiverReason}</span> : null}
                               {manage ? (
                                 <Button
