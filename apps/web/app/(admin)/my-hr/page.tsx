@@ -7,6 +7,7 @@ import {
   APPRAISAL_STATUS, type Balance, BalancesTable, CATEGORY, type Criterion, type Facts, FactsLine, type HrRecord, LEAVE_STATUS, LeaveDialog, leaveDates,
   type LeaveRow, type RecordKind, RecordDialog, type Records, RecordsView, ScoreTable, Status,
 } from '@/components/hr';
+import { MyTax } from '@/components/income-tax';
 import { Alert, Button, Dialog, Field, Input, PageHeader, Textarea } from '@/components/ui';
 import { api, post } from '@/lib/api';
 import { type AttendanceCell, type AttendanceDay, type AttendanceTotals, cellText, thisMonth, TotalsText } from '@/components/staff-attendance';
@@ -62,6 +63,7 @@ export default function MyHrPage() {
           ))}
           <MyAttendance />
           <MyPayslips />
+          <MyTax />
         </div>
       )}
     </div>

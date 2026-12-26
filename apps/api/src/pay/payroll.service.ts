@@ -6,6 +6,7 @@ import { notFound, Problem } from '../common/problem';
 import { uuid } from '../common/validation';
 import { toCsv, toXlsx } from '../rpt/export';
 import { payslipPdf } from './payslip-pdf';
+import { type Declaration, monthlyTds, type TaxRule } from './tax';
 
 const MANAGE = 'pay.payroll.manage';
 const FINALISE = 'pay.payroll.finalise';
@@ -363,6 +364,7 @@ export class PayrollService {
         [run.institutionId, start, end],
       )
     ).rows as { id: string; groupId: string; joinedOn: string; relievedOn: string | null; structureId: string; lop: number }[];
+    const tax = await this.taxSetup(tx, run.institutionId, start);
     for (const s of staff) {
       const from = s.joinedOn > start ? s.joinedOn : start;
       const to = s.relievedOn && s.relievedOn < end ? s.relievedOn : end;
@@ -375,13 +377,83 @@ export class PayrollService {
           [s.structureId],
         )
       ).rows as { amount: number | null; component: Component }[];
-      const r = computePayslip(lines, daysInMonth, payable);
+      let r = computePayslip(lines, daysInMonth, payable);
+      if (tax) r = await this.withTax(tx, tax, s.id, start, r, computePayslip(lines, daysInMonth, daysInMonth).gross);
       await tx.query(
         `insert into pay.payslips (group_id, institution_id, run_id, staff_id, structure_id, days_in_month, service_days, lop_days, payable_days, gross, deductions, net, lines)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [s.groupId, run.institutionId, runId, s.id, s.structureId, daysInMonth, serviceDays, s.lop, payable, r.gross, r.deductions, r.net, JSON.stringify(r.lines)],
       );
     }
+  }
+
+  /** The year's tax rules and the income tax component, when the college has set both for this month. */
+  private async taxSetup(tx: Tx, institutionId: string, month: string) {
+    const st = (await tx.query('select tds_code::text as code from pay.statutory where institution_id = $1', [institutionId])).rows[0];
+    if (!st?.code) return null;
+    const component = (await tx.query(`select code::text as code, name from pay.components where institution_id = $1 and code = $2 and kind = 'deduction' and active`, [institutionId, st.code])).rows[0];
+    if (!component) return null;
+    const rules = (
+      await tx.query(
+        `select to_char(fy_start, 'YYYY-MM-DD') as "fyStart", regime, is_default as "isDefault", standard_deduction::float8 as "standardDeduction", slabs,
+                rebate_income::float8 as "rebateIncome", rebate_max::float8 as "rebateMax", marginal_relief as "marginalRelief", cess_percent::float8 as "cessPercent", deductions,
+                (12 - ((extract(year from $2::date) - extract(year from fy_start)) * 12 + extract(month from $2::date) - extract(month from fy_start)))::int as "monthsLeft"
+           from pay.tax_rules where institution_id = $1 and fy_start <= $2::date and $2::date < fy_start + interval '12 months'`,
+        [institutionId, month],
+      )
+    ).rows as (TaxRule & { fyStart: string; isDefault: boolean; monthsLeft: number })[];
+    if (!rules.length) return null;
+    return { component: component as { code: string; name: string }, rules, fyStart: rules[0].fyStart, monthsLeft: rules[0].monthsLeft };
+  }
+
+  /** Replaces the income tax line with this month's share of the year's tax. */
+  private async withTax(
+    tx: Tx,
+    tax: NonNullable<Awaited<ReturnType<PayrollService['taxSetup']>>>,
+    staffId: string,
+    month: string,
+    r: ReturnType<typeof computePayslip>,
+    fullMonth: number,
+  ) {
+    const d = (
+      await tx.query(
+        `select regime, other_income::float8 as "otherIncome", previous_income::float8 as "previousIncome", previous_tds::float8 as "previousTds", items
+           from pay.tax_declarations where staff_id = $1 and fy_start = $2`,
+        [staffId, tax.fyStart],
+      )
+    ).rows[0] as Declaration | undefined;
+    const rule = tax.rules.find((x) => x.regime === d?.regime) ?? tax.rules.find((x) => x.isDefault);
+    if (!rule) return r;
+    const code = tax.component.code.toUpperCase();
+    const before = (
+      await tx.query(
+        `select coalesce(sum(p.gross), 0)::float8 as paid,
+                coalesce(sum((select sum((l ->> 'amount')::numeric) from jsonb_array_elements(p.lines) l where upper(l ->> 'code') = $4 and l ->> 'kind' = 'deduction')), 0)::float8 as tds
+           from pay.payslips p join pay.runs x on x.id = p.run_id and x.status = 'finalised'
+          where p.staff_id = $1 and x.month >= $2::date and x.month < $3::date`,
+        [staffId, tax.fyStart, month, code],
+      )
+    ).rows[0] as { paid: number; tds: number };
+    const t = monthlyTds({
+      rule,
+      declaration: d && d.regime === rule.regime ? d : d ? { ...d, items: [] } : null,
+      paidSoFar: before.paid,
+      tdsSoFar: before.tds,
+      thisMonth: r.gross,
+      fullMonth,
+      monthsLeft: tax.monthsLeft,
+    });
+    const line: PayLine = {
+      code: tax.component.code,
+      name: tax.component.name,
+      kind: 'deduction',
+      amount: t.amount,
+      basis: `${rule.regime === 'new' ? 'New' : 'Old'} regime ${tax.fyStart.slice(0, 4)}-${String(Number(tax.fyStart.slice(2, 4)) + 1).padStart(2, '0')}: ${inr(t.year)} on ${inr(t.taxable)} taxable, ${inr(before.tds)} deducted so far, over ${tax.monthsLeft} month${tax.monthsLeft === 1 ? '' : 's'}`,
+    };
+    const lines = r.lines.filter((l) => !(l.kind === 'deduction' && l.code.toUpperCase() === code));
+    if (t.amount > 0 || r.lines.length !== lines.length) lines.push(line);
+    const deductions = lines.filter((l) => l.kind === 'deduction').reduce((x, l) => x + l.amount, 0);
+    return { lines, gross: r.gross, deductions, net: r.gross - deductions };
   }
 
   private async detail(tx: Tx, access: AccessContext, id: string) {

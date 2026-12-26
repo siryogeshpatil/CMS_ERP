@@ -82,7 +82,9 @@ function Deduction({ label, all, value, onChange }: { label: string; all: Statut
   );
 }
 
-function StatutoryForm({ institutionId, s, onSaved }: { institutionId: string; s: Statutory; onSaved: () => void }) {
+function StatutoryForm({ institutionId, s }: { institutionId: string; s: Statutory }) {
+  // Kept here, so saving does not reload the form and lose its message.
+  const [version, setVersion] = useState(s.version);
   const init = () => ({
     pfEstablishmentCode: str(s.pfEstablishmentCode),
     pfWageCodes: s.pfWageCodes,
@@ -106,8 +108,8 @@ function StatutoryForm({ institutionId, s, onSaved }: { institutionId: string; s
     setBusy(true);
     setMsg(null);
     try {
-      await api('PUT', '/payroll/statutory', {
-        ifMatch: s.version,
+      const saved = await api<{ version: number }>('PUT', '/payroll/statutory', {
+        ifMatch: version,
         body: {
           institutionId,
           pfEstablishmentCode: v.pfEstablishmentCode.trim() || null,
@@ -124,8 +126,8 @@ function StatutoryForm({ institutionId, s, onSaved }: { institutionId: string; s
           tdsCode: v.tdsCode || null,
         },
       });
+      setVersion(saved.version);
       setMsg({ tone: 'success', text: 'Saved.' });
-      onSaved();
     } catch (err) {
       setMsg({ tone: 'error', text: errorText(err) });
     } finally {
@@ -196,7 +198,7 @@ export default function PayrollStatutoryPage() {
         <InstitutionPicker list={list} value={institutionId} onChange={setChosen} />
       </div>
       {s.error ? <Alert>{errorText(s.error)}</Alert> : null}
-      {institutionId && s.data ? <StatutoryForm key={`${institutionId}-${s.data.version}`} institutionId={institutionId} s={s.data} onSaved={s.reload} /> : null}
+      {institutionId && s.data ? <StatutoryForm key={institutionId} institutionId={institutionId} s={s.data} /> : null}
       {institutionId && accounts.data ? (
         <section aria-label="Staff numbers and bank accounts" className="rounded-lg border border-line bg-white">
           <h2 className="border-b border-line px-4 py-3 font-semibold text-navy">Staff numbers and bank accounts</h2>

@@ -143,9 +143,14 @@ export default function PayrollPage() {
         <div className="w-full max-w-md">
           <InstitutionPicker list={list} value={institutionId} onChange={setChosen} />
         </div>
-        <Link href="/payroll/statutory" className="text-sm text-brand underline">
-          PF, ESI, tax and bank details
-        </Link>
+        <span className="flex gap-4 text-sm">
+          <Link href="/payroll/statutory" className="text-brand underline">
+            PF, ESI, tax and bank details
+          </Link>
+          <Link href="/payroll/tax" className="text-brand underline">
+            Income tax rules
+          </Link>
+        </span>
       </div>
       {comps.error ? <Alert>{errorText(comps.error)}</Alert> : null}
       {institutionId && comps.data ? (
