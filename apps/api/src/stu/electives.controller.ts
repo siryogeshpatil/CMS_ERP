@@ -46,6 +46,16 @@ export class ElectiveWindowsController {
     return strip(await this.s.updateWindow(a, parseId(id), parseIfMatch(m), parse(S.windowUpdate, b)));
   }
 
+  @Post(':id/withdraw-subject') @HttpCode(200) @RequirePermission('stu.enrolment.manage')
+  async withdrawSubject(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
+    return strip(await this.s.withdrawSubject(a, parseId(id), parse(S.subjectWithdrawPost, b)));
+  }
+
+  @Post(':id/subjects/:sid/reoffer') @HttpCode(200) @RequirePermission('stu.enrolment.manage')
+  async reoffer(@Access() a: AccessContext, @Param('id') id: string, @Param('sid') sid: string) {
+    return strip(await this.s.reofferSubject(a, parseId(id), parseId(sid)));
+  }
+
   @Post(':id/registrations') @HttpCode(200) @RequirePermission('stu.enrolment.manage')
   async register(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
     return strip(await this.s.registerStudent(a, parseId(id), parse(S.officeRegisterPost, b)));
