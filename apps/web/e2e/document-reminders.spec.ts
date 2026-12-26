@@ -4,7 +4,7 @@ import pg from 'pg';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. The college asks for a reminder 30 days before a domicile certificate expires.
+// Runs after the document expiry stories. The college asks for a reminder 30 days before a domicile certificate expires.
 // Tanvi's, verified in the expiry stories, is moved to run out in ten days; the office sends the
 // due reminders and Tanvi sees the reminder and the "Expires soon" mark on her phone.
 test.describe.configure({ mode: 'serial' });
