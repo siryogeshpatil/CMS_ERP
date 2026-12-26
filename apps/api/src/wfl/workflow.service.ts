@@ -44,12 +44,25 @@ const step = z.strictObject({
     .refine((v) => new Set(v).size === v.length, 'each leave type once')
     .nullable()
     .default(null),
-}).refine((s) => s.minAmount === null || (s.minDays === null && s.leaveTypeIds === null), {
-  path: ['minAmount'],
-  message: 'a step applies either from an amount or to some leave, not both',
-});
+  /** The step applies only to students of these reservation categories; null for every request. */
+  categoryIds: z
+    .array(uuid)
+    .min(1)
+    .max(20)
+    .refine((v) => new Set(v).size === v.length, 'each category once')
+    .nullable()
+    .default(null),
+})
+  .refine((s) => s.minAmount === null || (s.minDays === null && s.leaveTypeIds === null), {
+    path: ['minAmount'],
+    message: 'a step applies either from an amount or to some leave, not both',
+  })
+  .refine((s) => s.categoryIds === null || (s.minDays === null && s.leaveTypeIds === null), {
+    path: ['categoryIds'],
+    message: 'a step applies either to some students’ categories or to some leave, not both',
+  });
 /** A step with no condition applies to every request. */
-const plain = (s: z.infer<typeof step>) => s.minAmount === null && s.minDays === null && s.leaveTypeIds === null;
+const plain = (s: z.infer<typeof step>) => s.minAmount === null && s.minDays === null && s.leaveTypeIds === null && s.categoryIds === null;
 const workflowBase = z.strictObject({
   name: z.string().trim().min(3).max(120),
   description: z.string().trim().max(1000).default(''),
@@ -123,7 +136,9 @@ const WORKFLOW = `
          coalesce((select jsonb_agg(jsonb_build_object('seq', s.seq, 'name', s.name, 'roleId', s.role_id, 'roleName', r.name, 'scope', s.scope, 'slaHours', s.sla_hours,
                                             'minAmount', s.min_amount::float8, 'escalateRoleId', s.escalate_role_id, 'escalateRoleName', er.name,
                                             'minDays', s.min_days::float8, 'leaveTypeIds', s.leave_type_ids,
-                                            'leaveTypeNames', (select jsonb_agg(lt.name order by lt.name) from hrm.leave_types lt where lt.id = any (s.leave_type_ids)))
+                                            'leaveTypeNames', (select jsonb_agg(lt.name order by lt.name) from hrm.leave_types lt where lt.id = any (s.leave_type_ids)),
+                                            'categoryIds', s.category_ids,
+                                            'categoryNames', (select jsonb_agg(c.name order by c.name) from stu.reservation_categories c where c.id = any (s.category_ids)))
                                  order by s.seq)
                      from wfl.steps s join iam.roles r on r.id = s.role_id left join iam.roles er on er.id = s.escalate_role_id
                     where s.workflow_id = w.id), '[]') as steps,
@@ -229,7 +244,7 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
       ]);
       if (!u.rowCount) throw precondition();
       if ((cur.requestTypes as number) > 0 && !input.steps.some(plain)) {
-        throw invalid('Request types use this workflow, and their requests carry no amount and are not leave: keep at least one step that applies to every request');
+        throw invalid('Request types use this workflow, and their requests carry no amount and are not leave: keep at least one step with no condition');
       }
       // Requests already raised keep the steps they started with.
       await tx.query('delete from wfl.steps where workflow_id = $1', [id]);
@@ -241,11 +256,12 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
   private async writeSteps(tx: Tx, workflowId: string, t: Target & { groupId: string }, steps: z.infer<typeof step>[]) {
     for (const [i, s] of steps.entries()) {
       await tx.query(
-        `insert into wfl.steps (group_id, institution_id, workflow_id, seq, name, role_id, scope, sla_hours, min_amount, escalate_role_id, min_days, leave_type_ids)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        `insert into wfl.steps (group_id, institution_id, workflow_id, seq, name, role_id, scope, sla_hours, min_amount, escalate_role_id, min_days, leave_type_ids,
+                                category_ids)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
           t.groupId, t.institutionId, workflowId, i + 1, s.name, s.roleId, s.scope, s.slaHours,
-          s.minAmount === null ? null : s.minAmount.toFixed(2), s.escalateRoleId, s.minDays, s.leaveTypeIds,
+          s.minAmount === null ? null : s.minAmount.toFixed(2), s.escalateRoleId, s.minDays, s.leaveTypeIds, s.categoryIds,
         ],
       );
     }
@@ -255,11 +271,11 @@ export class WorkflowService implements OnModuleInit, OnModuleDestroy {
 
   /** Requests raised from a type carry no amount, so its workflow needs a step that applies to every request. */
   private async checkTypeWorkflow(tx: Tx, workflowId: string) {
-    const { rows } = await tx.query('select count(*) filter (where min_amount is null and min_days is null and leave_type_ids is null)::int as plain, count(*)::int as n from wfl.steps where workflow_id = $1', [
+    const { rows } = await tx.query('select count(*) filter (where min_amount is null and min_days is null and leave_type_ids is null and category_ids is null)::int as plain, count(*)::int as n from wfl.steps where workflow_id = $1', [
       workflowId,
     ]);
     if (rows[0].n > 0 && rows[0].plain === 0) {
-      throw invalid('Every step of this workflow applies only from an amount or to some leave, and requests of this type are neither: add a step that applies to every request');
+      throw invalid('Every step of this workflow applies only from an amount, to some leave or to some students’ categories: add a step that applies to every request of this type');
     }
   }
 

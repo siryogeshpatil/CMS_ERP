@@ -26,6 +26,9 @@ export interface Step {
   /** The step applies only to these leave types. */
   leaveTypeIds?: string[] | null;
   leaveTypeNames?: string[] | null;
+  /** The step applies only to students of these reservation categories. */
+  categoryIds?: string[] | null;
+  categoryNames?: string[] | null;
 }
 export interface RequestRow {
   id: string;
@@ -212,6 +215,7 @@ export function RequestDetail({ id }: { id: string }) {
                 {s.minAmount ? `, from ${rupees(s.minAmount)}` : ''}
                 {s.minDays ? `, for leave of ${s.minDays} day${s.minDays === 1 ? '' : 's'} or more` : ''}
                 {s.leaveTypeNames?.length ? `, for ${s.leaveTypeNames.join(', ')}` : ''}
+                {s.categoryNames?.length ? `, for students in ${s.categoryNames.join(', ')}` : ''}
                 {s.escalateRoleName ? `, then ${s.escalateRoleName} if overdue` : ''})
                 {current ? (
                   <span className="block pl-5 text-xs text-muted">
