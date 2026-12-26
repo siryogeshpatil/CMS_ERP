@@ -8,9 +8,13 @@ export interface AdmissionDocument {
   code: string;
   label: string;
   required: boolean;
-  file: { id: string; name: string; sizeBytes: number; status: 'uploaded' | 'accepted' | 'rejected'; note: string | null; uploadedAt: string; uploadedVia: string } | null;
+  file: { id: string; name: string; sizeBytes: number; status: 'uploaded' | 'accepted' | 'rejected'; note: string | null; uploadedAt: string; uploadedVia: string;
+    /** Student records: the date a verified document of an expiring type is valid until. */
+    validUntil?: string | null; expired?: boolean; expiresSoon?: boolean } | null;
   /** Student records: whether the student may upload this one. */
   studentUpload?: boolean;
+  /** Student records: verifying it needs a valid-until date. */
+  expires?: boolean;
 }
 export interface DocumentRule {
   code: string;
@@ -43,7 +47,7 @@ export function DocumentList({
   canUpload: boolean;
   upload: (code: string, file: File) => Promise<unknown>;
   href: (fileId: string) => string;
-  review?: { accept: (fileId: string) => Promise<unknown>; reject: (fileId: string, note: string) => Promise<unknown> };
+  review?: { accept: (fileId: string, validUntil?: string) => Promise<unknown>; reject: (fileId: string, note: string) => Promise<unknown> };
   statusText?: Record<'uploaded' | 'accepted' | 'rejected', string>;
   viaText?: Record<string, string>;
   rejectNote?: string;
@@ -56,6 +60,7 @@ export function DocumentList({
   const [busy, setBusy] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<AdmissionDocument | null>(null);
   const [note, setNote] = useState('');
+  const [until, setUntil] = useState<Record<string, string>>({});
   const pickers = useRef<Record<string, HTMLInputElement | null>>({});
 
   const run = async (key: string, fn: () => Promise<unknown>) => {
@@ -79,7 +84,7 @@ export function DocumentList({
       <ul className="divide-y divide-line">
         {docs.map((d) => {
           const f = d.file;
-          const replaceable = canUpload && (canUploadDoc?.(d) ?? true) && f?.status !== 'accepted';
+          const replaceable = canUpload && (canUploadDoc?.(d) ?? true) && (f?.status !== 'accepted' || !!f.expired);
           return (
             <li key={d.code} aria-label={d.label} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
               <div className="min-w-0">
@@ -98,12 +103,42 @@ export function DocumentList({
                   <p className="text-muted">Not uploaded yet</p>
                 )}
                 {f?.status === 'rejected' && f.note ? <p className="text-danger">Reason: {f.note}</p> : null}
+                {f?.status === 'accepted' && f.validUntil ? (
+                  <p className={f.expired ? 'text-danger' : 'text-muted'}>
+                    {f.expired ? 'Expired on ' : 'Valid until '}
+                    {new Date(`${f.validUntil}T00:00:00`).toLocaleDateString('en-IN', { dateStyle: 'medium' })}
+                    {f.expired ? '. Upload a current one.' : ''}
+                  </p>
+                ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {f ? <Badge tone={tone[f.status]}>{statusText[f.status]}</Badge> : <Badge tone={d.required ? 'warn' : 'neutral'}>Missing</Badge>}
+                {f?.expired ? (
+                  <Badge tone="bad">Expired</Badge>
+                ) : f ? (
+                  <Badge tone={tone[f.status]}>{statusText[f.status]}</Badge>
+                ) : (
+                  <Badge tone={d.required ? 'warn' : 'neutral'}>Missing</Badge>
+                )}
+                {f?.expiresSoon ? <Badge tone="warn">Expires soon</Badge> : null}
                 {review && f?.status === 'uploaded' ? (
                   <>
-                    <Button busy={busy === `a:${d.code}`} onClick={() => void run(`a:${d.code}`, () => review.accept(f.id))}>
+                    {d.expires ? (
+                      <label className="flex items-center gap-1">
+                        Valid until
+                        <input
+                          type="date"
+                          aria-label={`${d.label} valid until`}
+                          className="rounded border border-line px-1 py-0.5"
+                          value={until[d.code] ?? ''}
+                          onChange={(e) => setUntil({ ...until, [d.code]: e.target.value })}
+                        />
+                      </label>
+                    ) : null}
+                    <Button
+                      busy={busy === `a:${d.code}`}
+                      disabled={d.expires && !until[d.code]}
+                      onClick={() => void run(`a:${d.code}`, () => review.accept(f.id, d.expires ? until[d.code] : undefined))}
+                    >
                       {acceptLabel}
                     </Button>
                     <Button

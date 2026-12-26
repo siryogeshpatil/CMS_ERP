@@ -13,18 +13,22 @@ export const typeCreate = z.strictObject({
   label: z.string().trim().min(2).max(100),
   required: z.boolean().default(false),
   studentUpload: z.boolean().default(true),
+  /** The office gives a valid-until date when it verifies one. */
+  expires: z.boolean().default(false),
 });
 export const typePatch = z.strictObject({
   label: z.string().trim().min(2).max(100).optional(),
   required: z.boolean().optional(),
   studentUpload: z.boolean().optional(),
+  expires: z.boolean().optional(),
   active: z.boolean().optional(),
 });
 export const institutionQuery = z.object({ institutionId: uuid });
 export const uploadQuery = z.object({ typeId: uuid });
+export const acceptPost = z.strictObject({ validUntil: z.iso.date().nullable().default(null) });
 export const rejectPost = z.strictObject({ note: z.string().trim().min(3).max(500) });
 
-const TYPE_COLS = `id, version, institution_id as "institutionId", code, label, required, student_upload as "studentUpload", active`;
+const TYPE_COLS = `id, version, institution_id as "institutionId", code, label, required, student_upload as "studentUpload", expires, active`;
 
 /** Documents on student records: the types each institution keeps, office uploads and verification, and the student's own uploads. */
 @Injectable()
@@ -50,9 +54,9 @@ export class StudentDocumentsService {
       access.assert('stu.document.manage', t);
       try {
         const { rows } = await tx.query(
-          `insert into stu.document_types (group_id, institution_id, code, label, required, student_upload, created_by, updated_by)
-           values ($1, $2, $3, $4, $5, $6, $7, $7) returning ${TYPE_COLS}`,
-          [t.groupId, t.institutionId, input.code, input.label, input.required, input.studentUpload, access.user.id],
+          `insert into stu.document_types (group_id, institution_id, code, label, required, student_upload, expires, created_by, updated_by)
+           values ($1, $2, $3, $4, $5, $6, $8, $7, $7) returning ${TYPE_COLS}`,
+          [t.groupId, t.institutionId, input.code, input.label, input.required, input.studentUpload, access.user.id, input.expires],
         );
         return rows[0];
       } catch (e) {
@@ -67,7 +71,7 @@ export class StudentDocumentsService {
       const cur = (await tx.query('select group_id as "groupId", institution_id as "institutionId" from stu.document_types where id = $1', [id])).rows[0] as Target | undefined;
       if (!cur) throw notFound('Document type');
       access.assert('stu.document.manage', cur);
-      const cols: Record<string, string> = { label: 'label', required: 'required', studentUpload: 'student_upload', active: 'active' };
+      const cols: Record<string, string> = { label: 'label', required: 'required', studentUpload: 'student_upload', expires: 'expires', active: 'active' };
       const entries = Object.entries(input).filter(([, v]) => v !== undefined);
       const sets = [...entries.map(([k], i) => `${cols[k]} = $${i + 3}`), `updated_by = app.current_user_id()`];
       const { rows } = await tx.query(`update stu.document_types set ${sets.join(', ')} where id = $1 and version = $2 returning ${TYPE_COLS}`, [
@@ -115,13 +119,20 @@ export class StudentDocumentsService {
     });
   }
 
-  decide(access: AccessContext, documentId: string, version: number, decision: 'accepted' | 'rejected', note: string | null) {
+  decide(access: AccessContext, documentId: string, version: number, decision: 'accepted' | 'rejected', note: string | null, validUntil: string | null = null) {
     return this.db.tx(access, async (tx) => {
       const d = await this.document(tx, access, documentId, 'stu.document.manage');
       if (d.status !== 'uploaded') throw conflict(`This document is ${d.status === 'replaced' ? 'replaced by a newer upload' : d.status === 'accepted' ? 'already verified' : 'already turned down'}`);
-      const u = await tx.query('update stu.student_documents set status = $3, note = $4, updated_by = app.current_user_id() where id = $1 and version = $2', [
-        documentId, version, decision, note,
-      ]);
+      let u;
+      try {
+        u = await tx.query(
+          'update stu.student_documents set status = $3, note = $4, valid_until = $5, updated_by = app.current_user_id() where id = $1 and version = $2',
+          [documentId, version, decision, note, validUntil],
+        );
+      } catch (e) {
+        if ((e as { code?: string }).code === '22023') throw new Problem(422, 'validation', 'Validation failed', ((e as Error).message ?? '').replace(/^./, (c) => c.toUpperCase()));
+        throw e;
+      }
       if (!u.rowCount) throw new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
       return this.listIn(tx, access, d.student_id);
     });
@@ -136,14 +147,16 @@ export class StudentDocumentsService {
         `select s.id as "studentId", s.student_no as "studentNo", concat_ws(' ', s.first_name, s.middle_name, s.last_name) as name,
                 (select string_agg(e.enrolment_no::text, ', ') from stu.enrolments e where e.student_id = s.id and e.institution_id = $1
                     and e.status in ('admitted', 'active', 'detained')) as "enrolmentNo",
-                coalesce(jsonb_agg(jsonb_build_object('label', ty.label, 'status', coalesce(d.status::text, 'missing')) order by ty.label)
-                  filter (where d.id is null and ty.required or d.status in ('uploaded', 'rejected')), '[]') as documents
+                coalesce(jsonb_agg(jsonb_build_object('label', ty.label,
+                                                      'status', case when d.status = 'accepted' then 'expired' else coalesce(d.status::text, 'missing') end)
+                                   order by ty.label)
+                  filter (where d.id is null and ty.required or d.status in ('uploaded', 'rejected') or d.valid_until < stu.today_at($1)), '[]') as documents
            from stu.students s
            join stu.document_types ty on ty.institution_id = $1 and ty.active
            left join stu.student_documents d on d.student_id = s.id and d.type_id = ty.id and d.status <> 'replaced'
           where exists (select 1 from stu.enrolments e where e.student_id = s.id and e.institution_id = $1 and e.status in ('admitted', 'active', 'detained'))
           group by s.id
-         having count(*) filter (where d.id is null and ty.required or d.status in ('uploaded', 'rejected')) > 0
+         having count(*) filter (where d.id is null and ty.required or d.status in ('uploaded', 'rejected') or d.valid_until < stu.today_at($1)) > 0
           order by s.student_no`,
         [institutionId],
       );

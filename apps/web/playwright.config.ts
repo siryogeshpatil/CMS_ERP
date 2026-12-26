@@ -85,6 +85,7 @@ export default defineConfig({
     { name: 'placement-sessions', testMatch: 'placement-sessions.spec.ts', dependencies: ['online-gifts'] },
     { name: 'category-approvals', testMatch: 'category-approvals.spec.ts', dependencies: ['placement-sessions'] },
     { name: 'announcement-files', testMatch: 'announcement-files.spec.ts', dependencies: ['category-approvals'] },
+    { name: 'document-expiry', testMatch: 'document-expiry.spec.ts', dependencies: ['announcement-files'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

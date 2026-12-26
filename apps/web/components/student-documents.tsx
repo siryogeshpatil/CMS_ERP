@@ -55,7 +55,7 @@ export function StudentDocuments({ studentId }: { studentId: string }) {
               review={
                 p.canManage
                   ? {
-                      accept: (id) => api<{ data: Place[] }>('POST', `/student-documents/${id}/accept`, { body: {}, ifMatch: version(id) }).then(apply),
+                      accept: (id, validUntil) => api<{ data: Place[] }>('POST', `/student-documents/${id}/accept`, { body: { validUntil: validUntil ?? null }, ifMatch: version(id) }).then(apply),
                       reject: (id, note) => api<{ data: Place[] }>('POST', `/student-documents/${id}/reject`, { body: { note }, ifMatch: version(id) }).then(apply),
                     }
                   : undefined
