@@ -4,6 +4,8 @@ import type { AccessContext } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
 import { forbidden, notFound, Problem } from '../common/problem';
 import { updateOf, uuid } from '../common/validation';
+import { checkDocument } from '../files/document-file';
+import { FileStore } from '../files/file-store';
 import { IamService } from '../iam/iam.service';
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
@@ -140,6 +142,7 @@ export const leaveTypeFields = z.strictObject({
   carryForward: z.enum(['none', 'all', 'limit']).default('none'),
   carryForwardMax: days.min(0.5).max(365).nullable().default(null),
   prorateJoiners: z.boolean().default(false),
+  documentAfterDays: days.min(0).max(365).nullable().default(null),
 }).refine((t) => (t.carryForward === 'limit') === (t.carryForwardMax !== null), { path: ['carryForwardMax'], message: 'A limit goes with carrying forward up to a limit' });
 export const leaveTypeUpdate = z.strictObject({
   name: z.string().trim().min(2).max(80).optional(),
@@ -151,6 +154,7 @@ export const leaveTypeUpdate = z.strictObject({
   carryForward: z.enum(['none', 'all', 'limit']).optional(),
   carryForwardMax: days.min(0.5).max(365).nullable().optional(),
   prorateJoiners: z.boolean().optional(),
+  documentAfterDays: days.min(0).max(365).nullable().optional(),
   active: z.boolean().optional(),
 });
 export const yearEndQuery = z.object({ institutionId: uuid, leaveYear: z.coerce.number().int().min(2000).max(2100) });
@@ -231,7 +235,8 @@ const LEAVE = `
          r.from_date::text as "fromDate", r.to_date::text as "toDate", r.half, r.days::float8 as days, r.reason, r.status,
          dc.display_name as "decidedBy", r.decided_at as "decidedAt", r.decision_note as "decisionNote", r.cancelled_at as "cancelledAt",
          r.cancel_reason as "cancelReason", r.created_at as "appliedAt", r.workflow_request_id as "workflowRequestId", wq.status as "workflowStatus",
-         case when wq.status = 'in_progress' then wq.steps -> (wq.current_seq - 1) ->> 'name' end as "workflowStep"
+         case when wq.status = 'in_progress' then wq.steps -> (wq.current_seq - 1) ->> 'name' end as "workflowStep",
+         case when r.file_name is not null then jsonb_build_object('name', r.file_name, 'sizeBytes', r.file_size, 'uploadedAt', r.file_uploaded_at) end as file, (t.document_after_days is not null and r.days > t.document_after_days) as "documentNeeded"
     from hrm.leave_requests r join hrm.staff s on s.id = r.staff_id join iam.users u on u.id = s.user_id
     join hrm.leave_types t on t.id = r.leave_type_id left join org.departments d on d.id = s.department_id
     left join iam.users dc on dc.id = r.decided_by left join wfl.requests wq on wq.id = r.workflow_request_id`;
@@ -239,7 +244,8 @@ const LEAVE_TYPE = `
   select t.id, t.version, t.group_id as "groupId", t.institution_id as "institutionId", t.code::text as code, t.name,
          t.annual_quota::float8 as "annualQuota", t.half_day_allowed as "halfDayAllowed", t.max_days_at_once::float8 as "maxDaysAtOnce",
          t.min_notice_days as "minNoticeDays", t.for_category as "forCategory", t.carry_forward as "carryForward",
-         t.carry_forward_max::float8 as "carryForwardMax", t.prorate_joiners as "prorateJoiners", t.active
+         t.carry_forward_max::float8 as "carryForwardMax", t.prorate_joiners as "prorateJoiners",
+         t.document_after_days::float8 as "documentAfterDays", t.active
     from hrm.leave_types t`;
 const CYCLE = `
   select c.id, c.version, c.group_id as "groupId", c.institution_id as "institutionId", c.title, c.period_from::text as "periodFrom",
@@ -259,7 +265,8 @@ const recordSql = (k: RecordKind) => {
     .map(([js, col]) => (col === 'amount' ? `x.amount::float8 as amount` : /date$/.test(col) ? `x.${col}::text as "${js}"` : `x.${col} as "${js}"`))
     .join(', ');
   const extra = k === 'development' ? ', x.days' : '';
-  return `select x.id, x.version, x.staff_id as "staffId", ${cols}${extra}, x.verified_at as "verifiedAt", vb.display_name as "verifiedBy"
+  return `select x.id, x.version, x.staff_id as "staffId", ${cols}${extra}, x.verified_at as "verifiedAt", vb.display_name as "verifiedBy",
+                 case when x.file_name is not null then jsonb_build_object('name', x.file_name, 'sizeBytes', x.file_size, 'uploadedAt', x.file_uploaded_at) end as file
             from ${RECORDS[k].table} x left join iam.users vb on vb.id = x.verified_by`;
 };
 
@@ -269,6 +276,7 @@ export class HrService {
   constructor(
     private readonly db: DbService,
     private readonly iam: IamService,
+    private readonly store: FileStore,
   ) {}
 
   // ------------------------------------------------------------ settings
@@ -511,9 +519,89 @@ export class HrService {
     return this.db.tx(access, async (tx) => {
       const rec = await this.recordOwner(tx, access, kind, id, self);
       if (self && rec.verifiedAt) throw conflict('A verified entry can only be removed by HR');
-      const r = await tx.query(`delete from ${RECORDS[kind].table} where id = $1 and version = $2`, [id, version]);
+      const r = await tx.query(`delete from ${RECORDS[kind].table} where id = $1 and version = $2 returning file_storage_key as key`, [id, version]);
       if (!r.rowCount) throw precondition();
+      return r.rows[0].key as string | null;
+    }).then((key) => this.discard(key));
+  }
+
+  /** Attaches a certificate or other evidence to an entry, replacing any before; a verified entry needs verifying again. */
+  async attachRecordFile(access: AccessContext, kind: RecordKind, id: string, version: number, content: unknown, rawName: string | undefined, self: boolean) {
+    const f = checkDocument(content, rawName);
+    const key = await this.store.put(f.content);
+    let old: string | null = null;
+    try {
+      const out = await this.db.tx(access, async (tx) => {
+        await this.recordOwner(tx, access, kind, id, self);
+        const r = await tx.query(
+          `update ${RECORDS[kind].table} x set file_name = $3, file_kind = $4, file_media_type = $5, file_size = $6, file_sha256 = $7, file_storage_key = $8,
+                  file_uploaded_at = now(), updated_by = $9
+            from (select file_storage_key as old from ${RECORDS[kind].table} where id = $1) o
+            where x.id = $1 and x.version = $2 returning o.old`,
+          [id, version, f.name, f.kind, f.mediaType, f.size, f.sha, key, access.user.id],
+        );
+        if (!r.rowCount) throw precondition();
+        old = r.rows[0].old;
+        return this.record(tx, kind, id);
+      });
+      await this.discard(old);
+      return out;
+    } catch (e) {
+      await this.store.discard(key);
+      throw e;
+    }
+  }
+
+  recordFile(access: AccessContext, kind: RecordKind, id: string, self: boolean) {
+    return this.db.tx(access, async (tx) => {
+      await this.recordOwner(tx, access, kind, id, self, true);
+      const r = (await tx.query(`select file_storage_key as key, file_media_type as "mediaType", file_name as name from ${RECORDS[kind].table} where id = $1`, [id])).rows[0];
+      if (!r?.key) throw notFound('File');
+      return { name: r.name as string, mediaType: r.mediaType as string, content: await this.store.read(r.key) };
     });
+  }
+
+  /** Attaches a document (such as a medical certificate) to pending or approved leave: the staff member's own, or by HR. */
+  async attachLeaveFile(access: AccessContext, id: string, content: unknown, rawName: string | undefined, self: boolean) {
+    const f = checkDocument(content, rawName);
+    const key = await this.store.put(f.content);
+    let old: string | null = null;
+    try {
+      const out = await this.run(access, 'Leave request', async (tx) => {
+        if (!self) {
+          const r = await this.leave(tx, id);
+          if (!this.canSeeLeave(access, r)) throw notFound('Leave request');
+          access.assert('hrm.staff.manage', target(r));
+        }
+        old = (await tx.query('select hrm.attach_leave_file($1, $2, $3, $4, $5, $6, $7, $8) as old', [id, self, f.name, f.kind, f.mediaType, f.size, f.sha, key])).rows[0].old;
+        const r = await this.leave(tx, id);
+        delete r.userId;
+        return r;
+      });
+      await this.discard(old);
+      return out;
+    } catch (e) {
+      await this.store.discard(key);
+      throw e;
+    }
+  }
+
+  leaveFile(access: AccessContext, id: string, self: boolean) {
+    return this.db.tx(access, async (tx) => {
+      const f = (await tx.query('select storage_key as key, media_type as "mediaType", name, staff_user as "staffUser" from hrm.leave_file($1)', [id])).rows[0];
+      if (!f) throw notFound('File');
+      if (self) {
+        if (f.staffUser !== access.user.id) throw notFound('File');
+      } else {
+        const r = await this.leave(tx, id);
+        if (!this.canSeeLeave(access, r)) throw notFound('File');
+      }
+      return { name: f.name as string, mediaType: f.mediaType as string, content: await this.store.read(f.key) };
+    });
+  }
+
+  private async discard(key: string | null) {
+    if (key) await this.store.discard(key).catch(() => undefined);
   }
 
   verifyRecord(access: AccessContext, kind: RecordKind, id: string, version: number, verified: boolean) {
@@ -544,10 +632,10 @@ export class HrService {
       access.assert('hrm.staff.manage', { groupId, institutionId: input.institutionId });
       const { rows } = await tx.query(
         `insert into hrm.leave_types (group_id, institution_id, code, name, annual_quota, half_day_allowed, max_days_at_once, min_notice_days, for_category,
-                                      carry_forward, carry_forward_max, prorate_joiners, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13) returning id`,
+                                      carry_forward, carry_forward_max, prorate_joiners, document_after_days, created_by, updated_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14) returning id`,
         [groupId, input.institutionId, input.code, input.name, input.annualQuota, input.halfDayAllowed, input.maxDaysAtOnce, input.minNoticeDays, input.forCategory,
-          input.carryForward, input.carryForwardMax, input.prorateJoiners, access.user.id],
+          input.carryForward, input.carryForwardMax, input.prorateJoiners, input.documentAfterDays, access.user.id],
       ).catch((e) => {
         if ((e as { code?: string }).code === '23505') throw conflict(`There is already a leave type ${input.code}`);
         throw e;
@@ -563,7 +651,7 @@ export class HrService {
       access.assert('hrm.staff.manage', target(t));
       const map = {
         name: 'name', annualQuota: 'annual_quota', halfDayAllowed: 'half_day_allowed', maxDaysAtOnce: 'max_days_at_once', minNoticeDays: 'min_notice_days',
-        forCategory: 'for_category', carryForward: 'carry_forward', carryForwardMax: 'carry_forward_max', prorateJoiners: 'prorate_joiners', active: 'active',
+        forCategory: 'for_category', carryForward: 'carry_forward', carryForwardMax: 'carry_forward_max', prorateJoiners: 'prorate_joiners', documentAfterDays: 'document_after_days', active: 'active',
       };
       if (input.carryForward !== undefined || input.carryForwardMax !== undefined) {
         const mode = input.carryForward ?? t.carryForward;
@@ -1003,15 +1091,17 @@ export class HrService {
   }
 
   /** The record with its staff member, checked: own (unverified edits allowed) or HR. */
-  private async recordOwner(tx: Tx, access: AccessContext, kind: RecordKind, id: string, self: boolean) {
+  private async recordOwner(tx: Tx, access: AccessContext, kind: RecordKind, id: string, self: boolean, read = false) {
     const rec = await this.record(tx, kind, id);
     if (!rec) throw notFound(RECORDS[kind].label);
-    if (self) await this.ownStaff(tx, access, rec.staffId);
+    if (self && read) {
+      if (!(await tx.query('select 1 from hrm.staff where id = $1 and user_id = $2', [rec.staffId, access.user.id])).rowCount) throw notFound(RECORDS[kind].label);
+    } else if (self) await this.ownStaff(tx, access, rec.staffId);
     else {
       const s = await this.staff(tx, access, rec.staffId).catch(() => {
         throw notFound(RECORDS[kind].label);
       });
-      access.assert('hrm.staff.manage', target(s));
+      if (!read) access.assert('hrm.staff.manage', target(s));
     }
     return rec as Row;
   }

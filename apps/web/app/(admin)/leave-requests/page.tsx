@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
-import { LEAVE_STATUS, leaveDates, type LeaveRow, Status } from '@/components/hr';
+import { FileLink, LEAVE_STATUS, leaveDates, type LeaveRow, Status } from '@/components/hr';
 import { Alert, Button, Dialog, EmptyState, Field, PageHeader, Select, Textarea } from '@/components/ui';
 import { api, query } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -73,7 +73,11 @@ export default function LeaveRequestsPage() {
                     <p className="text-muted">{leaveDates(l)}</p>
                     {l.available !== undefined && l.available !== null ? <p className="text-muted">{l.available} left after this</p> : null}
                   </td>
-                  <td className="px-4 py-2">{l.reason}</td>
+                  <td className="px-4 py-2">
+                    {l.reason}
+                    {l.file ? <FileLink href={`/api/v1/leave-requests/${l.id}/file`} file={l.file} /> : null}
+                    {l.documentNeeded && !l.file ? <p className="text-amber-800">No supporting document yet</p> : null}
+                  </td>
                   <td className="px-4 py-2">
                     <Status map={LEAVE_STATUS} status={l.status} />
                     {l.decidedBy ? <p className="text-muted">{l.decidedBy}{l.decisionNote ? `: ${l.decisionNote}` : ''}</p> : null}

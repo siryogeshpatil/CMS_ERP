@@ -6,11 +6,11 @@ import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import {
   type Balance, BalancesTable, CATEGORY, EMPLOYMENT, type HrRecord, LEAVE_STATUS, LeaveDialog, leaveDates, type LeaveRow, type RecordKind, RecordDialog,
-  type Records, RecordsView, Status,
+  type Records, RecordsView, Status, FileLink, UploadButton,
 } from '@/components/hr';
 import { type Staff, StaffDialog } from '@/components/staff-dialog';
 import { Alert, Button, Dialog, Field, Input, PageHeader, Select } from '@/components/ui';
-import { api, post } from '@/lib/api';
+import { api, post, upload } from '@/lib/api';
 
 type Detail = Staff &
   Records & {
@@ -124,6 +124,15 @@ export default function StaffDetailPage() {
                   {l.decisionNote ? ` · ${l.decidedBy}: ${l.decisionNote}` : ''}
                   {l.cancelReason ? ` · ${l.cancelReason}` : ''}
                 </p>
+                {l.file ? <FileLink href={`/api/v1/leave-requests/${l.id}/file`} file={l.file} /> : null}
+                {l.documentNeeded && !l.file ? <p className="text-amber-800">No supporting document yet.</p> : null}
+                {manage && ['pending', 'approved'].includes(l.status) ? (
+                  <UploadButton
+                    label={`${l.file ? 'Replace' : 'Attach'} document for ${l.typeName} ${l.fromDate}`}
+                    text={l.file ? 'Replace document' : 'Attach document'}
+                    onFile={(f) => act(() => upload(`/leave-requests/${l.id}/file`, f), 'Document attached.')}
+                  />
+                ) : null}
               </li>
             ))}
           </ul>
@@ -140,6 +149,8 @@ export default function StaffDetailPage() {
             ? (kind, rec) => void act(() => api('POST', `/staff-records/${kind}/${rec.id}/verify`, { body: { verified: !rec.verifiedAt }, ifMatch: rec.version }), rec.verifiedAt ? 'Verification removed.' : 'Verified.')
             : undefined
         }
+        fileHref={(kind, rec) => `/api/v1/staff-records/${kind}/${rec.id}/file`}
+        onUpload={manage ? (kind, rec, f) => act(() => upload(`/staff-records/${kind}/${rec.id}/file`, f, rec.version), 'File attached.') : undefined}
       />
       <p className="text-sm">
         <Link className="text-brand underline" href="/staff">

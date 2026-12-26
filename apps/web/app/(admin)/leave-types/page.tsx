@@ -22,6 +22,7 @@ interface LeaveType {
   carryForward: 'none' | 'all' | 'limit';
   carryForwardMax: number | null;
   prorateJoiners: boolean;
+  documentAfterDays: number | null;
   active: boolean;
 }
 interface Settings {
@@ -85,6 +86,7 @@ export default function LeaveTypesPage() {
                       t.forCategory ? `${CATEGORY[t.forCategory].toLowerCase()} staff only` : null,
                       t.carryForward === 'all' ? 'unused days carry forward' : t.carryForward === 'limit' ? `up to ${t.carryForwardMax} unused days carry forward` : null,
                       t.prorateJoiners ? 'pro-rated for new joiners' : null,
+                      t.documentAfterDays !== null ? `a document for more than ${t.documentAfterDays} ${t.documentAfterDays === 1 ? 'day' : 'days'}` : null,
                     ]
                       .filter(Boolean)
                       .join(' · ')}
@@ -197,7 +199,7 @@ function SettingsForm({ s, saved, onSaved }: { s: Settings; saved: boolean; onSa
 function TypeDialog({ institutionId, existing, open, onClose, onDone }: { institutionId: string; existing: LeaveType | null; open: boolean; onClose: () => void; onDone: () => void }) {
   const blank = {
     code: '', name: '', annualQuota: '', halfDayAllowed: true, maxDaysAtOnce: '', minNoticeDays: '0', forCategory: '', active: true,
-    carryForward: 'none' as LeaveType['carryForward'], carryForwardMax: '', prorateJoiners: false,
+    carryForward: 'none' as LeaveType['carryForward'], carryForwardMax: '', prorateJoiners: false, documentAfterDays: '',
   };
   const [v, setV] = useState(blank);
   const [last, setLast] = useState(false);
@@ -214,6 +216,7 @@ function TypeDialog({ institutionId, existing, open, onClose, onDone }: { instit
               maxDaysAtOnce: existing.maxDaysAtOnce === null ? '' : String(existing.maxDaysAtOnce), minNoticeDays: String(existing.minNoticeDays),
               forCategory: existing.forCategory ?? '', active: existing.active, carryForward: existing.carryForward,
               carryForwardMax: existing.carryForwardMax === null ? '' : String(existing.carryForwardMax), prorateJoiners: existing.prorateJoiners,
+              documentAfterDays: existing.documentAfterDays === null ? '' : String(existing.documentAfterDays),
             }
           : blank,
       );
@@ -228,6 +231,7 @@ function TypeDialog({ institutionId, existing, open, onClose, onDone }: { instit
       name: v.name.trim(), annualQuota: n(v.annualQuota), halfDayAllowed: v.halfDayAllowed, maxDaysAtOnce: n(v.maxDaysAtOnce), minNoticeDays: Number(v.minNoticeDays || 0),
       forCategory: v.forCategory || null,
       carryForward: v.carryForward, carryForwardMax: v.carryForward === 'limit' ? n(v.carryForwardMax) : null, prorateJoiners: v.prorateJoiners,
+      documentAfterDays: n(v.documentAfterDays),
     };
     try {
       if (existing) await api('PATCH', `/leave-types/${existing.id}`, { body: { ...body, active: v.active }, ifMatch: existing.version });
@@ -239,7 +243,7 @@ function TypeDialog({ institutionId, existing, open, onClose, onDone }: { instit
       setBusy(false);
     }
   };
-  const text = (k: 'code' | 'name' | 'annualQuota' | 'maxDaysAtOnce' | 'minNoticeDays' | 'carryForwardMax', label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, hint?: string) => (
+  const text = (k: 'code' | 'name' | 'annualQuota' | 'maxDaysAtOnce' | 'minNoticeDays' | 'carryForwardMax' | 'documentAfterDays', label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, hint?: string) => (
     <Field label={label} required={props.required} hint={hint}>
       {(id) => <Input id={id} value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} {...props} />}
     </Field>
@@ -254,6 +258,7 @@ function TypeDialog({ institutionId, existing, open, onClose, onDone }: { instit
           {text('annualQuota', 'Days a year', { type: 'number', min: 0, max: 365, step: '0.5' }, 'Empty for no limit, such as duty leave')}
           {text('maxDaysAtOnce', 'Most days at a time', { type: 'number', min: 0.5, max: 365, step: '0.5' })}
           {text('minNoticeDays', "Days' notice", { type: 'number', min: 0, max: 90 })}
+          {text('documentAfterDays', 'Document needed for more than (days)', { type: 'number', min: 0, max: 365, step: '0.5' }, 'Such as a medical certificate. Empty if none is needed.')}
           <Field label="At the year end">
             {(id) => (
               <Select id={id} value={v.carryForward} onChange={(e) => setV({ ...v, carryForward: e.target.value as LeaveType['carryForward'] })}>
