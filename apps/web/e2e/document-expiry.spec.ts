@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. The college adds a domicile certificate that expires, Tanvi uploads hers on her
+// Runs after the announcement file stories. The college adds a domicile certificate that expires, Tanvi uploads hers on her
 // phone, the office verifies it with a valid-until date, and Tanvi sees the date on the portal.
 test.describe.configure({ mode: 'serial' });
 

@@ -58,6 +58,12 @@ export class StudentDocumentController {
     return this.s.pending(a, parse(S.institutionQuery, q).institutionId);
   }
 
+  /** Sends the institution's due expiry reminders now. */
+  @Post('send-reminders') @HttpCode(200) @RequirePermission('stu.document.manage')
+  remind(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.remindNow(a, parse(S.institutionQuery, q).institutionId);
+  }
+
   @Get(':id/file') @RequirePermission('stu.document.view')
   async file(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
     return download(res, await this.s.file(a, parseId(id)));

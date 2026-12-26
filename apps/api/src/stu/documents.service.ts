@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccessContext, Target } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
@@ -15,12 +15,15 @@ export const typeCreate = z.strictObject({
   studentUpload: z.boolean().default(true),
   /** The office gives a valid-until date when it verifies one. */
   expires: z.boolean().default(false),
+  /** Days before the valid-until date the student is reminded; null sends no reminder. */
+  remindDays: z.number().int().min(1).max(180).nullable().default(null),
 });
 export const typePatch = z.strictObject({
   label: z.string().trim().min(2).max(100).optional(),
   required: z.boolean().optional(),
   studentUpload: z.boolean().optional(),
   expires: z.boolean().optional(),
+  remindDays: z.number().int().min(1).max(180).nullable().optional(),
   active: z.boolean().optional(),
 });
 export const institutionQuery = z.object({ institutionId: uuid });
@@ -28,15 +31,43 @@ export const uploadQuery = z.object({ typeId: uuid });
 export const acceptPost = z.strictObject({ validUntil: z.iso.date().nullable().default(null) });
 export const rejectPost = z.strictObject({ note: z.string().trim().min(3).max(500) });
 
-const TYPE_COLS = `id, version, institution_id as "institutionId", code, label, required, student_upload as "studentUpload", expires, active`;
+const TYPE_COLS = `id, version, institution_id as "institutionId", code, label, required, student_upload as "studentUpload", expires, remind_days as "remindDays", active`;
+/** How often the server sends expiry reminders that are due. */
+const REMIND_EVERY_MS = 60 * 60_000;
 
 /** Documents on student records: the types each institution keeps, office uploads and verification, and the student's own uploads. */
 @Injectable()
-export class StudentDocumentsService {
+export class StudentDocumentsService implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger('StudentDocuments');
+  private timer?: NodeJS.Timeout;
+
   constructor(
     private readonly db: DbService,
     private readonly store: FileStore,
   ) {}
+
+  onModuleInit() {
+    this.timer = setInterval(() => void this.remindDue().catch((e) => this.log.error(`Document expiry reminders failed: ${(e as Error).message}`)), REMIND_EVERY_MS);
+    this.timer.unref();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.timer);
+  }
+
+  /** Sends every institution's due expiry reminders; returns how many students were told. */
+  remindDue(): Promise<number> {
+    return this.db.authTx(async (tx) => (await tx.query('select stu.send_expiry_reminders(null) as n')).rows[0].n as number);
+  }
+
+  /** Sends this institution's due expiry reminders now, instead of waiting for the hourly run. */
+  remindNow(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      const t = await this.institution(tx, institutionId);
+      access.assert('stu.document.manage', t);
+      return { reminded: (await tx.query('select stu.send_expiry_reminders($1) as n', [institutionId])).rows[0].n as number };
+    });
+  }
 
   // ------------------------------------------------------------ document types
 
@@ -54,9 +85,9 @@ export class StudentDocumentsService {
       access.assert('stu.document.manage', t);
       try {
         const { rows } = await tx.query(
-          `insert into stu.document_types (group_id, institution_id, code, label, required, student_upload, expires, created_by, updated_by)
-           values ($1, $2, $3, $4, $5, $6, $8, $7, $7) returning ${TYPE_COLS}`,
-          [t.groupId, t.institutionId, input.code, input.label, input.required, input.studentUpload, access.user.id, input.expires],
+          `insert into stu.document_types (group_id, institution_id, code, label, required, student_upload, expires, remind_days, created_by, updated_by)
+           values ($1, $2, $3, $4, $5, $6, $8, $9, $7, $7) returning ${TYPE_COLS}`,
+          [t.groupId, t.institutionId, input.code, input.label, input.required, input.studentUpload, access.user.id, input.expires, input.remindDays],
         );
         return rows[0];
       } catch (e) {
@@ -71,7 +102,7 @@ export class StudentDocumentsService {
       const cur = (await tx.query('select group_id as "groupId", institution_id as "institutionId" from stu.document_types where id = $1', [id])).rows[0] as Target | undefined;
       if (!cur) throw notFound('Document type');
       access.assert('stu.document.manage', cur);
-      const cols: Record<string, string> = { label: 'label', required: 'required', studentUpload: 'student_upload', expires: 'expires', active: 'active' };
+      const cols: Record<string, string> = { label: 'label', required: 'required', studentUpload: 'student_upload', expires: 'expires', remindDays: 'remind_days', active: 'active' };
       const entries = Object.entries(input).filter(([, v]) => v !== undefined);
       const sets = [...entries.map(([k], i) => `${cols[k]} = $${i + 3}`), `updated_by = app.current_user_id()`];
       const { rows } = await tx.query(`update stu.document_types set ${sets.join(', ')} where id = $1 and version = $2 returning ${TYPE_COLS}`, [
