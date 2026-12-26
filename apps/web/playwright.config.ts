@@ -77,6 +77,7 @@ export default defineConfig({
     { name: 'claim-recovery', testMatch: 'claim-recovery.spec.ts', dependencies: ['elective-waitlist'] },
     { name: 'salary-recovery', testMatch: 'salary-recovery.spec.ts', dependencies: ['claim-recovery'] },
     { name: 'elective-minimums', testMatch: 'elective-minimums.spec.ts', dependencies: ['salary-recovery'] },
+    { name: 'plan-copy', testMatch: 'plan-copy.spec.ts', dependencies: ['elective-minimums'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

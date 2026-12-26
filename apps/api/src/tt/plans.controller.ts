@@ -28,6 +28,11 @@ export class PlansController {
     return this.s.create(a, parseId(id));
   }
 
+  @Post('teaching-assignments/:id/plan/copy') @HttpCode(200) @RequirePermission(OWN)
+  copy(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
+    return this.s.copyFrom(a, parseId(id), parse(S.planCopy, b).fromPlanId);
+  }
+
   @Post('teaching-plans/:id/items') @RequirePermission(OWN)
   addItem(@Access() a: AccessContext, @Param('id') id: string, @Body() b: unknown) {
     return this.s.addItem(a, parseId(id), parse(S.itemCreate, b));

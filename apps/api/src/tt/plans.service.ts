@@ -73,6 +73,47 @@ export class PlansService {
     });
   }
 
+  /**
+   * Starts this class's plan from another class's plan of the same subject (usually last year's):
+   * the entries, topics, lectures, methods and notes, with each date moved by the gap between the
+   * two terms' first days and kept within this term. Only into a plan with no entries yet.
+   */
+  copyFrom(access: AccessContext, assignmentId: string, fromPlanId: string) {
+    return this.db.tx(access, async (tx) => {
+      const a = await this.tt.assignmentView(tx, assignmentId);
+      this.assertOwns(access, a);
+      if (a.status !== 'active') throw conflict('The teaching assignment is not active');
+      const src = (
+        await tx.query(
+          `select p.id, sa.subject_id as "subjectId", sa.id as "assignmentId", t.start_date::text as "startDate"
+             from tt.teaching_plans p join tt.teaching_assignments sa on sa.id = p.assignment_id join acad.academic_terms t on t.id = sa.term_id
+            where p.id = $1 and p.institution_id = $2`,
+          [fromPlanId, a.institutionId],
+        )
+      ).rows[0];
+      if (!src) throw notFound('Teaching plan');
+      if (src.subjectId !== a.subjectId) throw unprocessable('Copy a plan of the same subject', [{ path: 'fromPlanId', message: 'is a plan for another subject' }]);
+      if (src.assignmentId === a.id) throw unprocessable('Choose another class’s plan', [{ path: 'fromPlanId', message: 'is this class’s own plan' }]);
+      await tx.query(
+        'insert into tt.teaching_plans (group_id, institution_id, assignment_id, created_by, updated_by) values ($1, $2, $3, $4, $4) on conflict (assignment_id) do nothing',
+        [a.groupId, a.institutionId, a.id, access.user.id],
+      );
+      const target = (await tx.query('select id, status, (select count(*)::int from tt.plan_items i where i.plan_id = p.id) as n from tt.teaching_plans p where assignment_id = $1', [a.id])).rows[0];
+      if (target.status !== 'draft' && target.status !== 'returned') throw conflict(`The plan is ${target.status}`);
+      if (target.n > 0) throw conflict('This plan already has entries; copy into a plan that has none');
+      await tx.query(
+        `insert into tt.plan_items (group_id, institution_id, plan_id, seq, topic_id, title, planned_on, lectures, method, notes, created_by, updated_by)
+         select $2, $3, $4, i.seq, i.topic_id, i.title,
+                least(greatest(i.planned_on + (t.start_date - $5::date), t.start_date), t.end_date), i.lectures, i.method, i.notes, $6, $6
+           from tt.plan_items i, acad.academic_terms t
+          where i.plan_id = $1 and t.id = $7
+          order by i.seq`,
+        [src.id, a.groupId, a.institutionId, target.id, src.startDate, access.user.id, a.termId],
+      );
+      return this.detail(tx, access, a);
+    });
+  }
+
   addItem(access: AccessContext, planId: string, input: S.ItemCreate) {
     return this.db.tx(access, async (tx) => {
       const { a } = await this.ownPlan(tx, access, planId);
@@ -212,6 +253,22 @@ export class PlansService {
             and not exists (select 1 from tt.plan_items i where i.plan_id = $2 and i.topic_id is not null and i.topic_id = l.topic_id)`, [a.id, plan.id])).rows[0].n
       : 0;
     const own = a.facultyUserId === access.user.id;
+    const canEdit = own && access.has('tt.plan.own', targetOf(a)) && (!plan || plan.status === 'draft' || plan.status === 'returned');
+    // Other classes' plans of the subject this one could start from, newest term first.
+    const copySources =
+      canEdit && !items.length
+        ? (
+            await tx.query(
+              `select p.id, t.label as term, to_char(t.start_date, 'YYYY-MM-DD') as "termStartDate", b.code::text as batch, u.display_name as teacher,
+                      p.status, (select count(*)::int from tt.plan_items i where i.plan_id = p.id) as entries
+                 from tt.teaching_plans p join tt.teaching_assignments sa on sa.id = p.assignment_id join acad.academic_terms t on t.id = sa.term_id
+                 join acad.batches b on b.id = sa.batch_id left join iam.users u on u.id = sa.faculty_user_id
+                where sa.subject_id = $1 and sa.institution_id = $2 and sa.id <> $3 and exists (select 1 from tt.plan_items i where i.plan_id = p.id)
+                order by t.start_date desc, b.code limit 20`,
+              [a.subjectId, a.institutionId, a.id],
+            )
+          ).rows
+        : [];
     const { groupId: _g, departmentId: _d, ...assignment } = a;
     return {
       assignment: { ...assignment, termStartDate: term.startDate, termEndDate: term.endDate },
@@ -219,7 +276,8 @@ export class PlansService {
       items,
       progress: progress ? { ...progress, unplannedLectures: unplanned } : null,
       syllabus,
-      canEdit: own && access.has('tt.plan.own', targetOf(a)) && (!plan || plan.status === 'draft' || plan.status === 'returned'),
+      copySources,
+      canEdit,
       canSubmit: own && !!plan && (plan.status === 'draft' || plan.status === 'returned') && items.length > 0,
       canRevise: own && plan?.status === 'approved',
       canApprove: !own && plan?.status === 'submitted' && access.has('tt.plan.approve', targetOf(a)),
