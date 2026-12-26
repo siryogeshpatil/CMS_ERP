@@ -105,6 +105,7 @@ function SendDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
   const [title, setTitle] = useState('');
   const [opensAt, setOpensAt] = useState(local(0));
   const [closesAt, setClosesAt] = useState(local(72));
+  const [remindHours, setRemindHours] = useState('24');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const published = (forms.data?.data ?? []).filter((f) => f.publishedVersion && f.kind !== 'lecture');
@@ -122,6 +123,7 @@ function SendDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
           facultyUserId: t?.facultyUserId ?? null,
           opensAt: new Date(opensAt).toISOString(),
           closesAt: new Date(closesAt).toISOString(),
+          remindHours: remindHours ? Number(remindHours) : null,
         }),
       );
     } catch (err) {
@@ -184,6 +186,9 @@ function SendDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
           </Field>
           <Field label="Closes at" required>
             {(id) => <Input id={id} type="datetime-local" required value={closesAt} onChange={(e) => setClosesAt(e.target.value)} />}
+          </Field>
+          <Field label="Remind students (hours before closing)" hint="Students who have not answered by then are reminded. Leave empty for no automatic reminder.">
+            {(id) => <Input id={id} type="number" min={1} max={168} step={1} value={remindHours} onChange={(e) => setRemindHours(e.target.value)} />}
           </Field>
         </div>
         <div className="flex justify-end gap-2">

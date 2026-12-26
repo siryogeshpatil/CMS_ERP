@@ -62,6 +62,7 @@ test('the admin builds an end-of-term form, previews, publishes and sends it to 
   await s.getByRole('button', { name: 'Send' }).click();
   await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Details' })).toContainText('0 of 1');
+  await expect(page.getByRole('region', { name: 'Details' })).toContainText('Automatic, 24 hours before closing');
   await expect(page.getByRole('region', { name: 'Results' })).toContainText('0 of 1 students have answered');
   // A reminder goes to whoever has not answered; the office sees only how many.
   await page.getByRole('button', { name: 'Remind students who have not answered' }).click();

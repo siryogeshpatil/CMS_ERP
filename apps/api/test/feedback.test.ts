@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { FeedbackService } from '../src/fbk/feedback.service';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 
 let t: TestApp;
@@ -280,6 +281,27 @@ describe('sending a form by hand, and new versions', () => {
     expect((await students.s1.post(`/me/enrolments/${ids.s1}/feedback/${ids.sent}`, { answers: { S1: 1, S2: 'no' } })).body.detail).toMatch(/closed/);
     await owner((c) => c.query(`delete from fbk.reminders where instance_id = $1`, [ids.sent]));
     expect((await instA.post(`/feedback/instances/${ids.sent}/remind`)).body.detail).toMatch(/has closed/);
+  });
+
+  it('reminds students automatically before feedback closes, if asked to', async () => {
+    const remindDue = () => t.app.get(FeedbackService).remindDue();
+    const base = { formId: ids.subjectForm, batchId: ids.batch, subjectId: ids.COM101, facultyUserId: w.users.facultyA.id, title: 'COM101 mid-term check', opensAt: at(-1) };
+    expect((await instA.post('/feedback/instances', { ...base, closesAt: at(48), remindHours: 200 })).status).toBe(422);
+    const later = await instA.post('/feedback/instances', { ...base, closesAt: at(48), remindHours: 2 });
+    expect(later.body).toMatchObject({ remindHours: 2 });
+    const soon = await instA.post('/feedback/instances', { ...base, title: 'COM101 quick check', closesAt: at(1), remindHours: 2 });
+    expect(soon.status, JSON.stringify(soon.body)).toBe(201);
+    await remindDue();
+    await remindDue();
+    expect((await instA.get(`/feedback/instances/${later.body.id}`)).body.reminders).toEqual([]);
+    const detail = (await instA.get(`/feedback/instances/${soon.body.id}`)).body;
+    expect(detail.reminders).toEqual([expect.objectContaining({ students: 3, automatic: true, sentBy: null })]);
+    const told = await owner(async (c) =>
+      (await c.query(`select count(*)::int as n from ntf.notifications where kind = 'feedback.reminder' and link = $1`, [`/portal/feedback/${soon.body.id}`])).rows[0].n,
+    );
+    expect(told).toBe(3);
+    // The office cannot add another within the day.
+    expect((await instA.post(`/feedback/instances/${soon.body.id}/remind`)).body.detail).toMatch(/less than a day ago/);
   });
 
   it('changes a published form only through a new version; sent feedback keeps its version', async () => {
