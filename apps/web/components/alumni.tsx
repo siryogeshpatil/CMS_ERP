@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { errorText } from '@/components/academics';
+import { errorText, useResource } from '@/components/academics';
 import { useInstitutionChoice } from '@/components/library';
 import { localInput } from '@/components/placements';
 import { Alert, Button, Dialog, Field, Input, Select, Textarea } from '@/components/ui';
@@ -71,6 +71,8 @@ export interface AlumniEvent {
   registerUntil: string;
   yearFrom: number | null;
   yearTo: number | null;
+  chapterId: string | null;
+  chapterName: string | null;
   status: string;
   cancelReason: string | null;
   registered: number;
@@ -124,12 +126,14 @@ export function EventDialog({ existing, open, onClose, onDone }: { existing: Alu
     return {
       title: '', description: '', kind: 'reunion', startsAt: localInput(d), endsAt: localInput(new Date(d.getTime() + 3 * 3600000)),
       registerUntil: localInput(new Date(d.getTime() - 86400000)), venue: '', onlineUrl: '', capacity: '', maxGuests: '0', yearFrom: '', yearTo: '',
+      chapterId: '',
     };
   };
   const [v, setV] = useState(blank);
   const [last, setLast] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const chapters = useResource<{ data: { id: string; name: string; active: boolean }[] }>(open && institutionId ? `/alumni-chapters?institutionId=${institutionId}` : null);
   if (open !== last) {
     setLast(open);
     if (open) {
@@ -140,7 +144,7 @@ export function EventDialog({ existing, open, onClose, onDone }: { existing: Alu
               title: existing.title, description: existing.description, kind: existing.kind, startsAt: localInput(new Date(existing.startsAt)),
               endsAt: localInput(new Date(existing.endsAt)), registerUntil: localInput(new Date(existing.registerUntil)), venue: existing.venue ?? '',
               onlineUrl: existing.onlineUrl ?? '', capacity: str(existing.capacity), maxGuests: String(existing.maxGuests), yearFrom: str(existing.yearFrom),
-              yearTo: str(existing.yearTo),
+              yearTo: str(existing.yearTo), chapterId: existing.chapterId ?? '',
             }
           : blank(),
       );
@@ -155,7 +159,7 @@ export function EventDialog({ existing, open, onClose, onDone }: { existing: Alu
       title: v.title.trim(), description: v.description.trim(), startsAt: new Date(v.startsAt).toISOString(), endsAt: new Date(v.endsAt).toISOString(),
       registerUntil: new Date(v.registerUntil).toISOString(), venue: v.venue.trim() || null, onlineUrl: v.onlineUrl.trim() || null, capacity: num(v.capacity),
     };
-    if (!fixed) Object.assign(body, { kind: v.kind, maxGuests: Number(v.maxGuests), yearFrom: num(v.yearFrom), yearTo: num(v.yearTo) });
+    if (!fixed) Object.assign(body, { kind: v.kind, maxGuests: Number(v.maxGuests), yearFrom: num(v.yearFrom), yearTo: num(v.yearTo), chapterId: v.chapterId || null });
     try {
       const ev = existing
         ? await api<AlumniEvent>('PATCH', `/alumni-events/${existing.id}`, { body, ifMatch: existing.version })
@@ -208,6 +212,22 @@ export function EventDialog({ existing, open, onClose, onDone }: { existing: Alu
           {input('yearFrom', 'Open from graduation year', { type: 'number', min: 1950, max: 2200, disabled: fixed }, 'Empty for no limit')}
           {input('yearTo', 'Open up to graduation year', { type: 'number', min: 1950, max: 2200, disabled: fixed })}
         </div>
+        {chapters.data?.data.length ? (
+          <Field label="For chapter" hint="Only the chapter's members are told, see it and can register">
+            {(id, desc) => (
+              <Select id={id} aria-describedby={desc} disabled={fixed} value={v.chapterId} onChange={(e) => setV({ ...v, chapterId: e.target.value })}>
+                <option value="">All alumni it is open to</option>
+                {chapters.data!.data
+                  .filter((c) => c.active || c.id === v.chapterId)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+              </Select>
+            )}
+          </Field>
+        ) : null}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel

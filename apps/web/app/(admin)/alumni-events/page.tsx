@@ -67,7 +67,10 @@ export default function AlumniEventsPage() {
                     </p>
                   </td>
                   <td className="px-4 py-2">{fmtDateTime(e.startsAt)}</td>
-                  <td className="px-4 py-2">{yearsText(e.yearFrom, e.yearTo)}</td>
+                  <td className="px-4 py-2">
+                    {yearsText(e.yearFrom, e.yearTo)}
+                    {e.chapterName ? <span className="block text-muted">{e.chapterName} only</span> : null}
+                  </td>
                   <td className="px-4 py-2">
                     {e.headcount}
                     {e.capacity !== null ? ` of ${e.capacity}` : ''}
