@@ -1,6 +1,8 @@
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { inWords, rupeesInWords } from '../src/alumni/receipt-pdf';
+import { NewslettersService } from '../src/alumni/newsletters.service';
+import { Transport } from '../src/ntf/transport';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 
 let t: TestApp;
@@ -545,5 +547,85 @@ describe('mentoring', () => {
     expect((await people.s4.get(`/me/enrolments/${ids.s1}/mentoring`)).status).toBe(404);
     const after = await owner(async (c) => (await c.query(`select after from ops.audit_logs where entity_type = 'alu.mentorships' and action = 'insert' limit 1`)).rows[0].after);
     expect(after).not.toHaveProperty('note');
+  });
+});
+
+describe('newsletters', () => {
+  it('emails a newsletter only to alumni who agreed to be contacted, with a link that withdraws that consent', async () => {
+    const transport = t.app.get(Transport);
+    const sender = t.app.get(NewslettersService);
+    // Bala agrees to be contacted but keeps no email; Chitra never agreed; Asha agreed with her work email.
+    const bala = await mine('s2');
+    expect((await putMine('s2', bala.id, bala.version, { ...profile, email: null, contactConsent: true })).status).toBe(200);
+    await owner((c) => c.query('update alu.alumni set email = null where id = $1', [ids.alu_s2]));
+
+    const draft = { institutionId: w.institutions.a, subject: 'Campus news', body: 'The new library wing opens in March.', years: [YEAR] };
+    expect((await faculty.post('/alumni-newsletters', draft)).status).toBe(403);
+    expect((await instC.post('/alumni-newsletters', draft)).status).toBe(404);
+    expect((await instA.post('/alumni-newsletters', { ...draft, chapterId: w.institutions.a })).status).toBe(422);
+    const n = await instA.post('/alumni-newsletters', draft);
+    expect(n.status, JSON.stringify(n.body)).toBe(201);
+    expect(n.body).toMatchObject({ status: 'draft', years: [YEAR], audience: { reach: 1, noConsent: 1, noEmail: 1 } });
+    const edited = await instA.patch(`/alumni-newsletters/${n.body.id}`, { ...draft, institutionId: undefined, subject: 'Campus news for March' }, n.body.version);
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    expect((await instA.get(`/alumni-newsletters/${n.body.id}`)).body.subject).toBe('Campus news for March');
+    expect((await instC.get(`/alumni-newsletters/${n.body.id}`)).status).toBe(404);
+    expect((await faculty.post(`/alumni-newsletters/${n.body.id}/send`)).status).toBe(403);
+
+    const spare = await instA.post('/alumni-newsletters', { ...draft, subject: 'Spare draft' });
+    expect((await instA.del(`/alumni-newsletters/${spare.body.id}`)).status).toBe(204);
+    expect((await instA.get(`/alumni-newsletters/${spare.body.id}`)).status).toBe(404);
+
+    const sent = await instA.post(`/alumni-newsletters/${n.body.id}/send`);
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    expect(sent.body).toMatchObject({ status: 'sent', queued: 1, mails: { total: 1, queued: 1 } });
+    expect((await instA.post(`/alumni-newsletters/${n.body.id}/send`)).status).toBe(409);
+    expect((await instA.patch(`/alumni-newsletters/${n.body.id}`, { ...draft, institutionId: undefined }, sent.body.version)).status).toBe(409);
+    expect((await instA.del(`/alumni-newsletters/${n.body.id}`)).status).toBe(409);
+
+    transport.outbox.length = 0;
+    expect(await sender.dispatch()).toEqual({ sent: 1, failed: 0 });
+    const mail = transport.outbox.find((m) => m.to === 'asha.work@example.test');
+    expect(mail?.subject).toMatch(/: Campus news for March$/);
+    expect(mail?.body).toContain('Dear Asha Rao,');
+    expect(mail?.body).toContain('The new library wing opens in March.');
+    const token = /unsubscribe\?token=([0-9a-f]{48})/.exec(mail?.body ?? '')?.[1] as string;
+    expect(mail?.headers?.['List-Unsubscribe']).toContain(token);
+    expect(transport.outbox).toHaveLength(1);
+    const after = (await instA.get(`/alumni-newsletters/${n.body.id}`)).body;
+    expect(after.mails).toMatchObject({ total: 1, sent: 1 });
+    expect(after.log).toEqual([expect.objectContaining({ name: 'Asha Rao', to: 'a***@example.test', status: 'sent' })]);
+    const list = (await instA.get(`/alumni-newsletters?institutionId=${w.institutions.a}`)).body.data;
+    expect(list[0]).toMatchObject({ subject: 'Campus news for March', status: 'sent' });
+
+    // Consent is checked again just before an email leaves.
+    const second = await instA.post('/alumni-newsletters', { ...draft, subject: 'Reunion dates', years: null });
+    await instA.post(`/alumni-newsletters/${second.body.id}/send`);
+    let asha = await mine('s1');
+    await putMine('s1', asha.id, asha.version, { ...profile, email: asha.email, contactConsent: false, directoryConsent: asha.directoryConsent });
+    transport.outbox.length = 0;
+    await sender.dispatch();
+    expect(transport.outbox).toHaveLength(0);
+    expect((await instA.get(`/alumni-newsletters/${second.body.id}`)).body.log[0]).toMatchObject({ status: 'skipped', skipReason: 'no longer agrees to be contacted' });
+
+    // She agrees again, then uses the link in the first email; it needs no sign-in.
+    asha = await mine('s1');
+    await putMine('s1', asha.id, asha.version, { ...profile, email: asha.email, contactConsent: true, directoryConsent: asha.directoryConsent });
+    const anon = request(t.http);
+    expect((await anon.post('/api/v1/public/alumni-unsubscribe').send({ token: 'nope' })).status).toBe(422);
+    expect((await anon.post('/api/v1/public/alumni-unsubscribe').send({ token: 'a'.repeat(48) })).status).toBe(404);
+    const out = await anon.post('/api/v1/public/alumni-unsubscribe').send({ token });
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
+    expect(out.body.institution).toBeTruthy();
+    expect((await anon.post('/api/v1/public/alumni-unsubscribe').send({ token })).status).toBe(200);
+    expect((await mine('s1')).contactConsent).toBe(false);
+    expect((await instA.get(`/alumni-newsletters/${n.body.id}`)).body.mails.unsubscribed).toBe(1);
+
+    const third = await instA.post('/alumni-newsletters', { ...draft, subject: 'Nobody left' });
+    expect(third.body.audience.reach).toBe(0);
+    expect((await instA.post(`/alumni-newsletters/${third.body.id}/send`)).status).toBe(409);
+
+    const audit = await owner(async (c) => (await c.query(`select after from ops.audit_logs where entity_type = 'alu.newsletters' and action = 'insert' limit 1`)).rows[0].after);
+    expect(audit).not.toHaveProperty('body');
   });
 });

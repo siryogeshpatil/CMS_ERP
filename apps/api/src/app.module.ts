@@ -102,6 +102,8 @@ import { MyPayslipsController, MyTaxController, PayrollController, PayrollFiling
 import { PayrollTaxService } from './pay/tax.service';
 import { PayrollService } from './pay/payroll.service';
 import { HrService } from './hr/hr.service';
+import { AlumniNewslettersController, PublicNewslettersController } from './alumni/newsletters.controller';
+import { NewslettersService } from './alumni/newsletters.service';
 import { AlumniChaptersController, AlumniMentorshipsController, AlumniReceiptSettingsController, AlumniContributionsController, AlumniController, AlumniEventsController, MyAlumniController, MyMentoringController } from './alumni/alumni.controller';
 import { AlumniService } from './alumni/alumni.service';
 import { AttainmentController } from './obe/attainment.controller';
@@ -261,6 +263,8 @@ export class AppModule {
         AlumniReceiptSettingsController,
         AlumniMentorshipsController,
         MyMentoringController,
+        AlumniNewslettersController,
+        PublicNewslettersController,
         MyAlumniController,
         AttainmentController,
         AccreditationController,
@@ -343,6 +347,7 @@ export class AppModule {
         PayrollFilingsService,
         PayrollTaxService,
         AlumniService,
+        NewslettersService,
         AttainmentService,
         AccreditationService,
         EarlyWarningService,
