@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
-import { api, post } from '@/lib/api';
+import { useRef, useState } from 'react';
+import { api, post, upload } from '@/lib/api';
 import { errorText, useResource } from './academics';
 import { rupees } from './fees';
 import { when } from './exams';
@@ -51,6 +51,8 @@ interface Detail extends RequestRow {
   canAct: boolean;
   canWithdraw: boolean;
   canComment: boolean;
+  files: { id: string; name: string; kind: string; sizeBytes: number; at: string }[];
+  canAttach: boolean;
 }
 
 const LABEL: Record<RequestStatus, [string, 'warn' | 'good' | 'bad' | 'neutral']> = {
@@ -112,9 +114,24 @@ export function RequestDetail({ id }: { id: string }) {
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
   if (r.error) return <Alert>{errorText(r.error)}</Alert>;
   if (!r.data) return <p className="text-sm text-muted">Loading…</p>;
   const d = r.data;
+
+  const attach = async (list: FileList | null) => {
+    if (!list?.length) return;
+    setBusy('attach');
+    setError('');
+    try {
+      for (const f of Array.from(list)) r.setData(await upload<Detail>(`/requests/${d.id}/files`, f));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy('');
+      if (fileInput.current) fileInput.current.value = '';
+    }
+  };
 
   const act = async (action: 'approve' | 'reject' | 'comment' | 'withdraw') => {
     setBusy(action);
@@ -154,6 +171,26 @@ export function RequestDetail({ id }: { id: string }) {
             <a className="font-medium text-brand underline" href={`/api/v1/requests/${d.id}/letter`} download>
               Download {d.letter.title}
             </a>
+          </div>
+        ) : null}
+        {d.files?.length ? (
+          <ul aria-label="Files" className="mt-3 space-y-1 text-sm">
+            {d.files.map((f) => (
+              <li key={f.id}>
+                <a className="text-brand hover:underline" href={`/api/v1/requests/${d.id}/files/${f.id}`}>
+                  {f.name}
+                </a>{' '}
+                <span className="text-muted">{f.sizeBytes >= 1048576 ? `${(f.sizeBytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.sizeBytes / 1024))} KB`}</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {d.canAttach ? (
+          <div className="mt-3">
+            <Field label="Add a file" hint="A document the approvers need, such as a passport copy or a receipt: PDF, Word, Excel, PNG, JPEG, text or zip; 5 at most.">
+              {(fid) => <input ref={fileInput} id={fid} type="file" disabled={busy === 'attach'} onChange={(ev) => void attach(ev.target.files)} className="block w-full text-sm" />}
+            </Field>
+            {busy === 'attach' ? <p className="text-sm text-muted">Uploading…</p> : null}
           </div>
         ) : null}
       </div>
