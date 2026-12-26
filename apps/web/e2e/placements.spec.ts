@@ -75,6 +75,16 @@ test('the placement office sets the rules, adds an employer and publishes a driv
   await expect(page.getByRole('region', { name: 'Drive details' })).toContainText('Open');
 });
 
+test('Rohan adds his resume on his phone', async ({ page }) => {
+  await asRohan(page);
+  const box = page.getByRole('region', { name: 'My resumes' });
+  await box.getByLabel('Name for this resume').fill('Agri roles');
+  await box.getByLabel('Resume file').setInputFiles({ name: 'Rohan Deshmukh resume.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n') });
+  await box.getByRole('button', { name: 'Add resume' }).click();
+  await expect(box).toContainText('Resume added.');
+  await expect(box.getByRole('listitem', { name: 'Agri roles' })).toContainText('Rohan Deshmukh resume.pdf');
+});
+
 test('Rohan applies on his phone after agreeing to share his details', async ({ page }) => {
   await asRohan(page);
   await expect(page.getByRole('region', { name: 'My record' })).toContainText('CGPA');
@@ -83,11 +93,14 @@ test('Rohan applies on his phone after agreeing to share his details', async ({ 
   await expect(drive).toContainText('Group discussion → Interview');
   const apply = drive.getByRole('button', { name: 'Apply' });
   await expect(apply).toBeDisabled();
+  await drive.getByLabel(`Resume for ${DRIVE}`).selectOption({ label: 'Agri roles' });
+  await expect(drive).toContainText('and my resume with');
   await drive.getByRole('checkbox').check();
   await apply.click();
   await expect(page.getByText(`Applied to ${DRIVE}.`)).toBeVisible();
   await expect(drive).toContainText('Applied');
   await expect(drive.getByRole('button', { name: 'Withdraw' })).toBeVisible();
+  await expect(drive.getByLabel(`Resume for ${DRIVE}`)).toHaveValue(/.+/);
 });
 
 // Three days ahead at 10:30, as the browser's own clock reads it.
@@ -132,6 +145,9 @@ test('the office records both rounds and makes Rohan an offer', async ({ page })
   await asAdmin(page);
   await openDrive(page);
   await expect(page.getByRole('row', { name: 'Rohan Deshmukh' })).toContainText('Applied');
+  const dl = page.waitForEvent('download');
+  await page.getByRole('row', { name: 'Rohan Deshmukh' }).getByRole('link', { name: 'Resume (Agri roles)' }).click();
+  expect((await dl).suggestedFilename()).toBe('Rohan Deshmukh resume.pdf');
   await page.getByRole('button', { name: 'Close applications' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Close applications' }).click();
   await expect(page.getByRole('region', { name: 'Drive details' })).toContainText('Applications closed');

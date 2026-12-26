@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
-import type { Response } from 'express';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Req, Res, StreamableFile } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { Access, RequirePermission } from '../auth/decorators';
@@ -11,6 +11,13 @@ import { PlacementsService } from './placements.service';
 const VIEW = ['plc.drive.view', 'plc.drive.manage', 'plc.selection.manage'];
 const MANAGE = 'plc.drive.manage';
 const SELECT = 'plc.selection.manage';
+
+function download(res: Response, f: { mediaType: string; name: string; content: Buffer }) {
+  res.setHeader('Content-Type', f.mediaType);
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  return new StreamableFile(f.content);
+}
 
 @Controller('placements')
 export class PlacementsController {
@@ -162,6 +169,12 @@ export class PlacementSlotsController {
 export class PlacementApplicationsController {
   constructor(private readonly s: PlacementsService) {}
 
+  /** The resume the student applied with. */
+  @Get(':id/resume') @RequirePermission(...VIEW)
+  async resume(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return download(res, await this.s.applicationResume(a, parseId(id)));
+  }
+
   @Delete(':id/interviews/:n') @HttpCode(200) @RequirePermission(SELECT)
   cancelInterview(@Access() a: AccessContext, @Param('id') id: string, @Param('n') n: string) {
     return this.s.cancelInterview(a, parseId(id), parse(z.coerce.number().int().min(1).max(10), n));
@@ -216,7 +229,35 @@ export class MyPlacementsController {
 
   @Post('drives/:did/apply') @RequirePermission('portal.self.view')
   apply(@Access() a: AccessContext, @Param('id') id: string, @Param('did') did: string, @Body() b: unknown) {
-    return this.s.apply(a, parseId(id), parseId(did), parse(z.strictObject({ consent: z.literal(true) }), b).consent);
+    const v = parse(z.strictObject({ consent: z.literal(true), resumeId: uuid.nullable().default(null) }), b);
+    return this.s.apply(a, parseId(id), parseId(did), v.consent, v.resumeId);
+  }
+
+  @Get('resumes') @RequirePermission('portal.self.view')
+  resumes(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.myResumes(a, parseId(id));
+  }
+
+  /** The body is the file itself; X-File-Name and X-Resume-Label carry its URL-encoded name and label. */
+  @Post('resumes') @RequirePermission('portal.self.view')
+  addResume(@Access() a: AccessContext, @Param('id') id: string, @Req() req: Request, @Headers('x-file-name') name: string | undefined, @Headers('x-resume-label') label: string | undefined) {
+    return this.s.addResume(a, parseId(id), req.body, name, label);
+  }
+
+  @Delete('resumes/:rid') @HttpCode(200) @RequirePermission('portal.self.view')
+  removeResume(@Access() a: AccessContext, @Param('id') id: string, @Param('rid') rid: string) {
+    return this.s.removeResume(a, parseId(id), parseId(rid));
+  }
+
+  @Get('resumes/:rid/file') @RequirePermission('portal.self.view')
+  async resumeFile(@Access() a: AccessContext, @Param('id') id: string, @Param('rid') rid: string, @Res({ passthrough: true }) res: Response) {
+    return download(res, await this.s.myResumeFile(a, parseId(id), parseId(rid)));
+  }
+
+  @Put('applications/:aid/resume') @RequirePermission('portal.self.view')
+  setResume(@Access() a: AccessContext, @Param('id') id: string, @Param('aid') aid: string, @Body() b: unknown) {
+    const v = parse(z.strictObject({ resumeId: uuid.nullable(), consent: z.boolean().default(false) }), b);
+    return this.s.setResume(a, parseId(id), parseId(aid), v.resumeId, v.consent);
   }
 
   @Post('applications/:aid/withdraw') @HttpCode(200) @RequirePermission('portal.self.view')
