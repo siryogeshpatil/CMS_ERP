@@ -8,6 +8,7 @@ import { conflict, notFound, Problem, unprocessable } from '../common/problem';
 import { uuid } from '../common/validation';
 import { targetOf } from '../acad/acad.service';
 import { StudentsService } from '../stu/students.service';
+import { type ReceiptData, receiptPdf } from './receipt-pdf';
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
 const invalid = (detail: string) => new Problem(422, 'validation', 'Validation failed', detail);
@@ -126,6 +127,24 @@ export const chapterUpdate = z.strictObject({
   description: z.string().trim().max(2000).optional(),
   active: z.boolean().optional(),
 });
+const optText = (min: number, max: number) => z.string().trim().min(min).max(max).nullable().default(null);
+export const receiptSettingsPut = z
+  .strictObject({
+    institutionId: uuid,
+    legalName: optText(2, 200),
+    address: optText(5, 500),
+    pan: z.string().trim().toUpperCase().regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/, 'a PAN such as AAATR1234C').nullable().default(null),
+    registrationNo: optText(5, 100),
+    registrationFrom: z.iso.date().nullable().default(null),
+    registrationUntil: z.iso.date().nullable().default(null),
+    signatory: z.string().trim().min(2).max(120).default('Authorised signatory'),
+    note: z.string().trim().max(1000).default(''),
+  })
+  .refine((v) => !v.registrationFrom || !v.registrationUntil || v.registrationUntil >= v.registrationFrom, {
+    path: ['registrationUntil'],
+    message: 'must be on or after the start',
+  })
+  .refine((v) => v.registrationNo || (!v.registrationFrom && !v.registrationUntil), { path: ['registrationNo'], message: 'give the registration number for its dates' });
 export const attendancePut = z.strictObject({ alumniIds: z.array(uuid).max(10_000) });
 
 const contributionShape = {
@@ -708,6 +727,74 @@ export class AlumniService {
       if (!r.rowCount) throw precondition();
       return this.contribution(tx, access, id);
     });
+  }
+
+  // ------------------------------------------------------------ donation receipts
+
+  getReceiptSettings(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      const t = { groupId: await this.groupOf(tx, institutionId), institutionId };
+      if (!VIEW.some((p) => access.has(p, t))) throw notFound('Institution');
+      const s = (
+        await tx.query(
+          `select version, legal_name as "legalName", address, pan, registration_no as "registrationNo", registration_from::text as "registrationFrom",
+                  registration_until::text as "registrationUntil", signatory, note
+             from alu.receipt_settings where institution_id = $1`,
+          [institutionId],
+        )
+      ).rows[0];
+      return s
+        ? { institutionId, ...s }
+        : { institutionId, version: null, legalName: null, address: null, pan: null, registrationNo: null, registrationFrom: null, registrationUntil: null, signatory: 'Authorised signatory', note: '' };
+    });
+  }
+
+  putReceiptSettings(access: AccessContext, version: number | null, input: z.infer<typeof receiptSettingsPut>) {
+    return this.db
+      .tx(access, async (tx) => {
+        const groupId = await this.groupOf(tx, input.institutionId);
+        access.assert('alu.contribution.manage', { groupId, institutionId: input.institutionId });
+        const cur = (await tx.query('select version from alu.receipt_settings where institution_id = $1', [input.institutionId])).rows[0];
+        const v = [input.legalName, input.address, input.pan, input.registrationNo, input.registrationFrom, input.registrationUntil, input.signatory, input.note];
+        if (!cur) {
+          await tx.query(
+            `insert into alu.receipt_settings (institution_id, group_id, legal_name, address, pan, registration_no, registration_from, registration_until, signatory, note,
+                                               created_by, updated_by)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)`,
+            [input.institutionId, groupId, ...v, access.user.id],
+          );
+        } else {
+          if (version === null) throw new Problem(428, 'precondition-required', 'If-Match required', 'Send the version you are changing');
+          const r = await tx.query(
+            `update alu.receipt_settings set legal_name = $3, address = $4, pan = $5, registration_no = $6, registration_from = $7, registration_until = $8,
+                    signatory = $9, note = $10, updated_by = $11
+              where institution_id = $1 and version = $2`,
+            [input.institutionId, version, ...v, access.user.id],
+          );
+          if (!r.rowCount) throw precondition();
+        }
+      })
+      .then(() => this.getReceiptSettings(access, input.institutionId));
+  }
+
+  /** The receipt of a received contribution, for those who can see contributions. */
+  receipt(access: AccessContext, id: string) {
+    return this.db.tx(access, async (tx) => {
+      const c = await this.contribution(tx, access, id);
+      if (c.status !== 'received') throw notFound('Receipt');
+      return this.receiptFile((await tx.query('select alu.receipt_data($1) as x', [id])).rows[0].x);
+    });
+  }
+
+  /** The alumnus's own receipt. */
+  myReceipt(access: AccessContext, alumniId: string, contributionId: string) {
+    return this.run(access, 'Receipt', async (tx) =>
+      this.receiptFile((await tx.query('select portal.alumni_receipt($1, $2) as x', [alumniId, contributionId])).rows[0].x),
+    );
+  }
+
+  private receiptFile(d: ReceiptData) {
+    return { filename: `${d.receiptNo.replace(/[^A-Za-z0-9-]+/g, '-')}.pdf`, content: receiptPdf(d) };
   }
 
   // ------------------------------------------------------------ chapters

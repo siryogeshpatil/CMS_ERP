@@ -6,6 +6,7 @@ import { ConfirmAction, errorText, useResource } from '@/components/academics';
 import { type Contribution, CONTRIBUTION_KIND, CONTRIBUTION_STATUS, ReceiveDialog } from '@/components/alumni';
 import { rupees } from '@/components/fees';
 import { StatusBadge } from '@/components/placements';
+import { ReceiptSettings } from '@/components/receipt-settings';
 import { Alert, Button, EmptyState, Field, PageHeader, Select } from '@/components/ui';
 import { api, query } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -73,6 +74,11 @@ export default function AlumniContributionsPage() {
                   </td>
                   <td className="px-4 py-2">
                     {c.receiptNo ?? '—'}
+                    {c.status === 'received' ? (
+                      <a className="block text-brand underline" href={`/api/v1/alumni-contributions/${c.id}/receipt`} download>
+                        Download receipt
+                      </a>
+                    ) : null}
                     {c.receivedOn ? <p className="text-muted">{[c.receivedOn, c.paymentMode, c.paymentRef].filter(Boolean).join(' · ')}</p> : null}
                   </td>
                   <td className="px-4 py-2">
@@ -100,6 +106,7 @@ export default function AlumniContributionsPage() {
           </table>
         </div>
       )}
+      <ReceiptSettings canEdit={manage} />
       <ReceiveDialog
         c={receiving}
         open={receiving !== null}

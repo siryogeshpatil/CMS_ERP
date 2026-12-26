@@ -382,6 +382,11 @@ function Contributions({ a, onChange }: { a: MyRecord; onChange: (next: { data: 
               <span>
                 {c.purpose} · {CONTRIBUTION_KIND[c.kind]} {c.amount !== null ? rupees(c.amount) : c.description}
                 {c.receiptNo ? <span className="text-muted"> · Receipt {c.receiptNo} on {c.receivedOn}</span> : null}
+                {c.status === 'received' ? (
+                  <a className="ml-2 text-brand underline" href={`/api/v1/me/alumni/${a.id}/contributions/${c.id}/receipt`} download>
+                    Download receipt
+                  </a>
+                ) : null}
               </span>
               <span className="flex items-center gap-2">
                 <StatusBadge map={CONTRIBUTION_STATUS} status={c.status} />

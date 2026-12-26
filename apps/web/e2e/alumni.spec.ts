@@ -158,3 +158,30 @@ test('the office starts a Pune chapter, Rohan joins it on his phone, and the off
   await row.getByRole('button', { name: 'See members' }).click();
   await expect(page.getByRole('dialog').getByRole('list', { name: 'Members' })).toContainText('Rohan Deshmukh, class of');
 });
+
+test('the office enters the trust’s 80G details, and Rohan downloads his donation receipt on his phone', async ({ page, browser }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Contributions', exact: true }).click();
+  const box = page.getByRole('region', { name: 'Receipt details' });
+  await box.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await box.getByLabel('Legal name of the trust or society').fill('Demo Education Trust');
+  await box.getByLabel('PAN').fill('AAATD1234F');
+  await box.getByLabel('Address').fill('Shivajinagar, Pune 411005');
+  await box.getByLabel('80G registration number').fill('AAATD1234FF20214');
+  await box.getByLabel('Registration valid from').fill('2021-04-01');
+  await box.getByLabel('Registration valid until').fill('2099-03-31');
+  await box.getByLabel('Signed by').fill('Treasurer');
+  await box.getByRole('button', { name: 'Save receipt details' }).click();
+  await expect(box).toContainText('Saved. New downloads of receipts use these details.');
+  await expect(page.getByRole('row', { name: 'Rohan Deshmukh: Scholarship fund' }).getByRole('link', { name: 'Download receipt' })).toBeVisible();
+
+  const phone = await browser.newPage();
+  await asRohan(phone);
+  const gifts = phone.getByRole('region', { name: 'Give back' });
+  const dl = phone.waitForEvent('download');
+  await gifts.getByRole('link', { name: 'Download receipt' }).first().click();
+  const file = readFileSync(await (await dl).path()).toString('latin1');
+  expect(file.startsWith('%PDF')).toBe(true);
+  for (const s of ['Donation receipt', 'Demo Education Trust', 'AAATD1234FF20214', 'Rohan Deshmukh', 'ten thousand']) expect(file).toContain(s);
+  await phone.close();
+});

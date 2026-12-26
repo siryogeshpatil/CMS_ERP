@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
@@ -7,6 +7,13 @@ import { withEtag } from '../common/http';
 import { parse, parseId, parseIfMatch, uuid } from '../common/validation';
 import * as S from './alumni.service';
 import { AlumniService } from './alumni.service';
+
+function pdf(res: Response, f: { filename: string; content: Buffer }) {
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${f.filename}"`);
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  return new StreamableFile(f.content);
+}
 
 const VIEW = ['alu.alumni.view', 'alu.alumni.manage', 'alu.event.manage', 'alu.contribution.manage'];
 const MANAGE = 'alu.alumni.manage';
@@ -134,6 +141,22 @@ export class AlumniChaptersController {
   }
 }
 
+/** What donation receipts print: the trust's legal name, address, PAN and 80G registration. */
+@Controller('alumni-receipt-settings')
+export class AlumniReceiptSettingsController {
+  constructor(private readonly s: AlumniService) {}
+
+  @Get() @RequirePermission(...VIEW)
+  get(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.getReceiptSettings(a, parse(z.object({ institutionId: uuid }), q).institutionId);
+  }
+
+  @Put() @RequirePermission(MONEY)
+  put(@Access() a: AccessContext, @Headers('if-match') m: string | undefined, @Body() b: unknown) {
+    return this.s.putReceiptSettings(a, m ? parseIfMatch(m) : null, parse(S.receiptSettingsPut, b));
+  }
+}
+
 @Controller('alumni-contributions')
 export class AlumniContributionsController {
   constructor(private readonly s: AlumniService) {}
@@ -156,6 +179,12 @@ export class AlumniContributionsController {
   @Post(':id/receive') @RequirePermission(MONEY)
   async receive(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
     return withEtag(res, await this.s.receiveContribution(a, parseId(id), parseIfMatch(m), parse(S.receivePost, b)));
+  }
+
+  /** The receipt of a received contribution, as a PDF. */
+  @Get(':id/receipt') @RequirePermission(...VIEW)
+  async receipt(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return pdf(res, await this.s.receipt(a, parseId(id)));
   }
 
   @Post(':id/cancel') @RequirePermission(MONEY)
@@ -206,6 +235,11 @@ export class MyAlumniController {
   @Post(':id/chapters/:cid/leave') @RequirePermission(SELF)
   leave(@Access() a: AccessContext, @Param('id') id: string, @Param('cid') cid: string) {
     return this.s.leaveChapter(a, parseId(id), parseId(cid));
+  }
+
+  @Get(':id/contributions/:cid/receipt') @RequirePermission(SELF)
+  async receipt(@Access() a: AccessContext, @Param('id') id: string, @Param('cid') cid: string, @Res({ passthrough: true }) res: Response) {
+    return pdf(res, await this.s.myReceipt(a, parseId(id), parseId(cid)));
   }
 
   @Get(':id/directory') @RequirePermission(SELF)
