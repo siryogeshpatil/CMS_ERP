@@ -72,6 +72,7 @@ export default defineConfig({
     { name: 'staff-documents', testMatch: 'staff-documents.spec.ts', dependencies: ['leave-year-end'] },
     { name: 'waiting-reminders', testMatch: 'waiting-reminders.spec.ts', dependencies: ['staff-documents'] },
     { name: 'salary-arrears', testMatch: 'salary-arrears.spec.ts', dependencies: ['waiting-reminders'] },
+    { name: 'scheduled-announcements', testMatch: 'scheduled-announcements.spec.ts', dependencies: ['salary-arrears'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

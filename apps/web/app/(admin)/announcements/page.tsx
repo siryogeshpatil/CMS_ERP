@@ -22,6 +22,9 @@ interface Announcement {
   recipients: number | null;
   readCount: number;
   createdBy: string | null;
+  /** A draft set to go out at this time. */
+  publishAt: string | null;
+  scheduledBy: string | null;
 }
 
 const AUDIENCE: Record<string, string> = { students: 'Students', staff: 'Staff', everyone: 'Students and staff' };
@@ -31,6 +34,16 @@ export default function AnnouncementsPage() {
   const list = useResource<{ data: Announcement[] }>('/announcements');
   const [editing, setEditing] = useState<Announcement | 'new' | null>(null);
   const [confirm, setConfirm] = useState<{ a: Announcement; to: 'publish' | 'withdraw' | 'delete' } | null>(null);
+  const [scheduling, setScheduling] = useState<Announcement | null>(null);
+  const unschedule = async (a: Announcement) => {
+    setError(null);
+    try {
+      await api('POST', `/announcements/${a.id}/schedule`, { body: { publishAt: null }, ifMatch: a.version });
+      list.reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -81,9 +94,15 @@ export default function AnnouncementsPage() {
                     {a.batchCode ? ` of ${a.batchCode}` : ''} · {a.institutionName}
                   </p>
                 </div>
-                <Badge tone={STATUS[a.status][1]}>{STATUS[a.status][0]}</Badge>
+                {a.status === 'draft' && a.publishAt ? <Badge tone="neutral">Scheduled</Badge> : <Badge tone={STATUS[a.status][1]}>{STATUS[a.status][0]}</Badge>}
               </div>
               <p className="whitespace-pre-line">{a.body}</p>
+              {a.status === 'draft' && a.publishAt ? (
+                <p className="mt-2 text-muted">
+                  Goes out {when(a.publishAt)}
+                  {a.scheduledBy ? `, scheduled by ${a.scheduledBy}` : ''}
+                </p>
+              ) : null}
               {a.status !== 'draft' ? (
                 <p className="mt-2 text-muted">
                   Published {when(a.publishedAt)}
@@ -93,7 +112,15 @@ export default function AnnouncementsPage() {
               <div className="mt-3 flex flex-wrap gap-2">
                 {a.status === 'draft' ? (
                   <>
-                    <Button onClick={() => setConfirm({ a, to: 'publish' })}>Publish</Button>
+                    <Button onClick={() => setConfirm({ a, to: 'publish' })}>{a.publishAt ? 'Publish now' : 'Publish'}</Button>
+                    <Button variant="secondary" onClick={() => setScheduling(a)}>
+                      {a.publishAt ? 'Change time' : 'Schedule'}
+                    </Button>
+                    {a.publishAt ? (
+                      <Button variant="secondary" onClick={() => void unschedule(a)}>
+                        Unschedule
+                      </Button>
+                    ) : null}
                     <Button variant="secondary" onClick={() => setEditing(a)}>
                       Edit
                     </Button>
@@ -117,6 +144,14 @@ export default function AnnouncementsPage() {
         onClose={() => setEditing(null)}
         onDone={() => {
           setEditing(null);
+          list.reload();
+        }}
+      />
+      <ScheduleDialog
+        a={scheduling}
+        onClose={() => setScheduling(null)}
+        onDone={() => {
+          setScheduling(null);
           list.reload();
         }}
       />
@@ -239,6 +274,53 @@ function AnnouncementDialog({ existing, open, onClose, onDone }: { existing: Ann
           </Button>
           <Button type="submit" busy={busy}>
             Save draft
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Picks the time a draft goes out, in the browser's own time zone. */
+function ScheduleDialog({ a, onClose, onDone }: { a: Announcement | null; onClose: () => void; onDone: () => void }) {
+  const [value, setValue] = useState('');
+  const [last, setLast] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if ((a?.id ?? null) !== last) {
+    setLast(a?.id ?? null);
+    setError(null);
+    const at = a?.publishAt ? new Date(a.publishAt) : null;
+    setValue(at ? new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : '');
+  }
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!a) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api('POST', `/announcements/${a.id}/schedule`, { body: { publishAt: new Date(value).toISOString() }, ifMatch: a.version });
+      onDone();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={a !== null} title="Schedule the announcement" onClose={onClose}>
+      <form onSubmit={save} className="space-y-4 text-sm">
+        {error ? <Alert>{error}</Alert> : null}
+        <p>It stays a draft until then, and goes to every recipient&apos;s notifications at that time. You can still edit it, publish it at once or take it off the schedule.</p>
+        <Field label="Goes out at" required hint="Your own time zone; up to 90 days ahead">
+          {(id, h) => <Input id={id} aria-describedby={h} type="datetime-local" required value={value} onChange={(e) => setValue(e.target.value)} />}
+        </Field>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" busy={busy}>
+            Schedule
           </Button>
         </div>
       </form>
