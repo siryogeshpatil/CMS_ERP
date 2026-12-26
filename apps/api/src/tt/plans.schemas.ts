@@ -26,3 +26,5 @@ export const planListQuery = z.object({
 
 export type ItemCreate = z.infer<typeof itemCreate>;
 export type ItemUpdate = z.infer<typeof itemUpdate>;
+
+export const planCopy = z.strictObject({ fromPlanId: uuid });

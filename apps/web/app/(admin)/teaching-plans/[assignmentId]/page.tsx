@@ -45,6 +45,8 @@ interface Detail {
   items: Item[];
   progress: (PlanProgress & { unplannedLectures: number }) | null;
   syllabus: { id: string; seqNo: number; title: string; topics: { id: string; seqNo: number; title: string }[] }[];
+  /** Earlier plans of the subject this one can start from, while it has no entries. */
+  copySources: { id: string; term: string; termStartDate: string; batch: string; teacher: string | null; status: PlanStatus; entries: number }[];
   canEdit: boolean;
   canSubmit: boolean;
   canRevise: boolean;
@@ -128,6 +130,24 @@ export default function TeachingPlanPage() {
         </p>
       ) : null}
       {!p ? <EmptyState title={d.canEdit ? 'No plan yet. Start it, then add what you will teach and when.' : 'The teacher has not started a plan for this class yet.'} /> : null}
+      {d.copySources.length ? (
+        <section aria-label="Start from an earlier plan" className="mb-4 rounded-lg border border-line bg-white p-4 text-sm">
+          <h2 className="font-semibold text-navy">Start from an earlier plan</h2>
+          <p className="mb-2 text-muted">Copies its entries, topics, lectures, methods and notes. Each date moves by the gap between the two terms and stays within this term; change anything afterwards.</p>
+          <ul className="divide-y divide-line">
+            {d.copySources.map((src) => (
+              <li key={src.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span>
+                  {src.term} (from {fmt(src.termStartDate)}) · {src.batch} · {src.teacher ?? 'no teacher'} · {src.entries} {src.entries === 1 ? 'entry' : 'entries'}
+                </span>
+                <Button variant="secondary" onClick={() => void act(() => api('POST', `/teaching-assignments/${assignmentId}/plan/copy`, { body: { fromPlanId: src.id } }))}>
+                  Copy this plan
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {p ? (
         <section aria-label="Progress" className="mb-4 rounded-lg border border-line bg-white px-4 py-3 text-sm">
           <p className={d.progress?.behind ? 'font-medium text-danger' : 'font-medium text-navy'}>{progressText(d.progress)}</p>
