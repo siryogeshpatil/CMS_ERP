@@ -74,6 +74,7 @@ beforeAll(async () => {
     const token = t.mailer.outbox[sent].data.token;
     expect((await request(t.http).post('/api/v1/auth/password/reset').send({ token, newPassword: PASSWORD })).status).toBe(204);
     students[k] = await Client.signIn(t, { id: g.body.userId, email: emailOf(k) }, PASSWORD);
+    ids[`${k}User`] = g.body.userId;
   }
 });
 afterAll(() => t.close());
@@ -237,7 +238,21 @@ describe('confidential grievances', () => {
     for (const l of logs.filter((x) => x.after && x.action !== 'grv.identity_revealed')) {
       expect(l.after).not.toHaveProperty('enrolment_id');
       expect(l.after).not.toHaveProperty('raised_by');
+      expect(l.after).not.toHaveProperty('updated_by');
     }
+    // Nor does any entry name the student as the one who made it.
+    const byBala = await owner(async (c) =>
+      (await c.query(`select entity_type, action from ops.audit_logs where actor_id = $1 and entity_type like 'grv.%'`, [ids.s2User])).rows,
+    );
+    expect(byBala).toEqual([]);
+    const raised = await owner(async (c) =>
+      (await c.query(`select actor_id, ip, request_id from ops.audit_logs where entity_id = $1 and action = 'insert'`, [ids.g2])).rows,
+    );
+    expect(raised).toEqual([{ actor_id: null, ip: null, request_id: null }]);
+    // A grievance that is not confidential keeps its actor, and staff actions on this one keep theirs.
+    const open = await owner(async (c) => (await c.query(`select actor_id from ops.audit_logs where entity_id = $1 and action = 'insert'`, [ids.g1])).rows);
+    expect(open).toEqual([{ actor_id: ids.s1User }]);
+    expect(logs.find((l) => l.action === 'grv.identity_revealed')).toBeTruthy();
   });
 
   it('cannot be read around through the database role the API uses', async () => {
@@ -297,6 +312,8 @@ describe('files with a grievance', () => {
     expect((await students.s1.get(`${mine('s1')}/${ids.g2}/files/${fid}`)).status).toBe(404);
     const cols = await owner(async (c) => (await c.query(`select column_name from information_schema.columns where table_schema = 'grv' and table_name = 'files'`)).rows.map((x) => x.column_name));
     expect(cols).not.toEqual(expect.arrayContaining(['uploaded_by']));
+    const fileLog = await owner(async (c) => (await c.query(`select actor_id from ops.audit_logs where entity_type = 'grv.files' and entity_id = $1`, [fid])).rows);
+    expect(fileLog).toEqual([{ actor_id: null }]);
 
     // Five at most.
     for (let i = 0; i < 4; i++) expect((await send(students.s2, 's2', ids.g2, PDF, `more ${i}.pdf`)).status).toBe(201);
