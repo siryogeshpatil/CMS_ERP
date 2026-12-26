@@ -70,9 +70,10 @@ const inr = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 
 /**
  * Works out one month's payslip. Fixed amounts that prorate are scaled by payable days over the
  * days in the month; percentages apply to the earnings already worked out, then their cap.
- * Each line is rounded to the rupee.
+ * Each line is rounded to the rupee. For part of a month (`share` of its days, under one
+ * structure), fixed amounts that do not prorate and caps are that share of the month's.
  */
-export function computePayslip(lines: { component: Component; amount: number | null }[], daysInMonth: number, payableDays: number) {
+export function computePayslip(lines: { component: Component; amount: number | null }[], daysInMonth: number, payableDays: number, share = 1) {
   const factor = Math.max(0, payableDays) / daysInMonth;
   // Earnings: fixed amounts first, as percentages build on them. Deductions only use earnings, so go by order.
   const order = (l: { component: Component }) => (l.component.kind === 'earning' ? [0, l.component.calc === 'fixed' ? 0 : 1, l.component.seq] : [1, 0, l.component.seq]);
@@ -88,11 +89,11 @@ export function computePayslip(lines: { component: Component; amount: number | n
   for (const { component: c, amount } of sorted) {
     let value: number;
     let basis: string | undefined;
-    if (c.calc === 'fixed') value = (amount ?? 0) * (c.prorate ? factor : 1);
+    if (c.calc === 'fixed') value = (amount ?? 0) * (c.prorate ? factor : share);
     else {
       const base = c.baseCodes.reduce((s, code) => s + (earned.get(code.toUpperCase()) ?? 0), 0);
       value = (base * (c.percent ?? 0)) / 100;
-      if (c.cap !== null && value > c.cap) value = c.cap;
+      if (c.cap !== null && value > c.cap * share) value = c.cap * share;
       basis = `${c.percent}% of ${c.baseCodes.join(' + ')}${c.cap !== null ? `, at most ${inr(c.cap)}` : ''}`;
     }
     value = Math.round(value);
@@ -101,6 +102,43 @@ export function computePayslip(lines: { component: Component; amount: number | n
   }
   const gross = out.filter((l) => l.kind === 'earning').reduce((s, l) => s + l.amount, 0);
   const deductions = out.filter((l) => l.kind === 'deduction').reduce((s, l) => s + l.amount, 0);
+  return { lines: out, gross, deductions, net: gross - deductions };
+}
+
+/** One part of a month paid on one structure. */
+export interface Period {
+  structureId: string;
+  from: string;
+  to: string;
+  payableDays: number;
+}
+
+const dayLabel = (from: string, to: string) => `${Number(from.slice(8))}–${Number(to.slice(8))} ${MONTH_NAMES[Number(from.slice(5, 7)) - 1]}`;
+
+/**
+ * A month paid in parts, each on the structure in effect for those days: each part is worked out
+ * for its share of the month, and the lines are added up, with each part's amount in the basis.
+ */
+export function computeSplit(parts: { period: Period; lines: { component: Component; amount: number | null }[] }[], daysInMonth: number) {
+  if (parts.length === 1) return computePayslip(parts[0].lines, daysInMonth, parts[0].period.payableDays);
+  const merged = new Map<string, PayLine & { pieces: string[] }>();
+  for (const { period, lines } of parts) {
+    const span = Number(period.to.slice(8)) - Number(period.from.slice(8)) + 1;
+    const one = computePayslip(lines, daysInMonth, period.payableDays, span / daysInMonth);
+    for (const l of one.lines) {
+      const key = `${l.kind}:${l.code.toUpperCase()}`;
+      const at = merged.get(key);
+      const piece = `${inr(l.amount)} for ${dayLabel(period.from, period.to)}`;
+      if (at) {
+        at.amount += l.amount;
+        at.pieces.push(piece);
+        if (l.basis) at.basis = l.basis;
+      } else merged.set(key, { ...l, pieces: [piece] });
+    }
+  }
+  const out: PayLine[] = [...merged.values()].map(({ pieces, ...l }) => ({ ...l, basis: [l.basis, pieces.join(' + ')].filter(Boolean).join('; ') }));
+  const gross = out.filter((l) => l.kind === 'earning').reduce((x, l) => x + l.amount, 0);
+  const deductions = out.filter((l) => l.kind === 'deduction').reduce((x, l) => x + l.amount, 0);
   return { lines: out, gross, deductions, net: gross - deductions };
 }
 
@@ -457,17 +495,59 @@ export class PayrollService {
       const to = s.relievedOn && s.relievedOn < end ? s.relievedOn : end;
       const serviceDays = Number(to.slice(8)) - Number(from.slice(8)) + 1;
       const payable = Math.max(0, serviceDays - s.lop);
-      const lines = await this.structureLines(tx, s.structureId);
-      let r = computePayslip(lines, daysInMonth, payable);
+      const parts = await this.monthParts(tx, s.id, start, end, s.joinedOn, s.relievedOn);
+      const periods = parts.map((p) => p.period);
+      const lines = parts[parts.length - 1].lines;
+      let r = computeSplit(parts, daysInMonth);
       let arrears = await this.arrears(tx, s.id, start, tax?.component.code ?? null);
       if (arrears.length) ({ r, arrears } = settleArrears(r, arrears));
       if (tax) r = await this.withTax(tx, tax, s.id, start, r, computePayslip(lines, daysInMonth, daysInMonth).gross);
       await tx.query(
-        `insert into pay.payslips (group_id, institution_id, run_id, staff_id, structure_id, days_in_month, service_days, lop_days, payable_days, gross, deductions, net, lines, arrears)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-        [s.groupId, run.institutionId, runId, s.id, s.structureId, daysInMonth, serviceDays, s.lop, payable, r.gross, r.deductions, r.net, JSON.stringify(r.lines), JSON.stringify(arrears)],
+        `insert into pay.payslips (group_id, institution_id, run_id, staff_id, structure_id, days_in_month, service_days, lop_days, payable_days, gross, deductions, net, lines, arrears, periods)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        [s.groupId, run.institutionId, runId, s.id, s.structureId, daysInMonth, serviceDays, s.lop, payable, r.gross, r.deductions, r.net, JSON.stringify(r.lines), JSON.stringify(arrears), JSON.stringify(periods)],
       );
     }
+  }
+
+  /**
+   * The parts of a month by the structures in effect: the one in effect on the 1st (or, for a
+   * first structure that starts later in the month, that one from the 1st) and each that starts
+   * later in the month, with the payable days of each part after loss of pay.
+   */
+  private async monthParts(tx: Tx, staffId: string, start: string, end: string, joinedOn: string, relievedOn: string | null) {
+    const rows = (
+      await tx.query(
+        `select id, effective_from::text as "from" from pay.structures
+          where staff_id = $1 and effective_from <= $3
+            and (effective_from > $2 or effective_from = (select max(effective_from) from pay.structures where staff_id = $1 and effective_from <= $2)
+                 or not exists (select 1 from pay.structures where staff_id = $1 and effective_from <= $2))
+          order by effective_from`,
+        [staffId, start, end],
+      )
+    ).rows as { id: string; from: string }[];
+    // Without a structure on the 1st, the first one covers the month from the 1st.
+    const starts = rows.map((r, i) => (i === 0 || r.from < start ? start : r.from));
+    const dayBefore = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+    const parts: { period: Period; lines: Awaited<ReturnType<PayrollService['structureLines']>> }[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const from = starts[i];
+      const to = i + 1 < rows.length ? dayBefore(starts[i + 1]) : end;
+      const a = joinedOn > from ? joinedOn : from;
+      const b = relievedOn && relievedOn < to ? relievedOn : to;
+      let payableDays = 0;
+      if (a <= b) {
+        const lop = (
+          await tx.query(
+            `select coalesce(sum(case status when 'absent' then 1 when 'half_day' then 0.5 else 0 end), 0)::float8 as n from hrm.attendance where staff_id = $1 and on_date between $2 and $3`,
+            [staffId, a, b],
+          )
+        ).rows[0].n as number;
+        payableDays = Math.max(0, Number(b.slice(8)) - Number(a.slice(8)) + 1 - lop);
+      }
+      parts.push({ period: { structureId: rows[i].id, from, to, payableDays }, lines: await this.structureLines(tx, rows[i].id) });
+    }
+    return parts;
   }
 
   private async structureLines(tx: Tx, structureId: string) {
@@ -495,15 +575,30 @@ export class PayrollService {
            from pay.payslips p join pay.runs x on x.id = p.run_id and x.status = 'finalised'
            join lateral (select y.id from pay.structures y where y.staff_id = p.staff_id and y.effective_from <= (x.month + interval '1 month - 1 day')::date
                           order by y.effective_from desc limit 1) now on true
-          where p.staff_id = $1 and x.month < $2::date and now.id <> p.structure_id
+          where p.staff_id = $1 and x.month < $2::date
+            and (now.id <> p.structure_id
+                 -- A structure added afterwards from a date inside the month, before its last one.
+                 or exists (select 1 from pay.structures y where y.staff_id = p.staff_id and y.created_at > x.finalised_at
+                             and y.effective_from between x.month and (x.month + interval '1 month - 1 day')::date))
           order by x.month`,
         [staffId, month],
       )
     ).rows as { month: string; daysInMonth: number; payableDays: number; gross: number; lines: PayLine[]; own: Arrear[]; structureId: string; settled: Arrear[] }[];
+    const staff = (await tx.query('select joined_on::text as "joinedOn", relieved_on::text as "relievedOn" from hrm.staff where id = $1', [staffId])).rows[0] as {
+      joinedOn: string;
+      relievedOn: string | null;
+    };
     const out: Arrear[] = [];
     const tax = taxCode?.toUpperCase();
     for (const m of paid) {
-      const revised = computePayslip(await this.structureLines(tx, m.structureId), m.daysInMonth, m.payableDays);
+      const start = `${m.month}-01`;
+      const end = `${m.month}-${String(m.daysInMonth).padStart(2, '0')}`;
+      const parts = await this.monthParts(tx, staffId, start, end, staff.joinedOn, staff.relievedOn);
+      // The same payable days as were paid: if attendance has changed since, the last part takes the difference.
+      const counted = parts.reduce((x, q) => x + q.period.payableDays, 0);
+      const last = parts[parts.length - 1].period;
+      last.payableDays = Math.max(0, last.payableDays + m.payableDays - counted);
+      const revised = computeSplit(parts, m.daysInMonth);
       // What the month's own payslip paid for that month, leaving out arrears it paid for earlier ones.
       const ownEarnings = m.gross - m.own.reduce((x, a) => x + a.earnings, 0);
       const earnings = round2(revised.gross - ownEarnings - m.settled.reduce((x, a) => x + a.earnings, 0));

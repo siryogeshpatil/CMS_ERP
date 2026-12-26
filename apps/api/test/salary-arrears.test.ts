@@ -71,12 +71,18 @@ describe('arrears after a revision from an earlier date', () => {
     expect((await structure(34000, `${M2}-01`)).status).toBe(400 + 9); // same date: one structure per date
     expect((await structure(34000, `${M2}-02`)).status).toBe(201);
     const s = await payroll(M0, false);
-    // M2: 51,000 - 45,000 paid - 4,500 settled = 1,500; M1: 51,000 - 49,500 paid = 1,500.
-    expect(line(s.lines, 'ARREARS')).toMatchObject({ amount: 3000 });
-    expect(line(s.lines, 'PF')).toMatchObject({ amount: 4080 + 120 + 120 });
+    // M2 is now paid in two parts: its 1st on 33,000 and the rest on 34,000, less 45,000 paid and
+    // 4,500 settled; M1: 51,000 - 49,500 paid = 1,500.
+    const days = new Date(Date.UTC(Number(M2.slice(0, 4)), Number(M2.slice(5, 7)), 0)).getUTCDate();
+    const b1 = Math.round(33000 / days);
+    const b2 = Math.round((34000 * (days - 1)) / days);
+    const m2 = b1 + Math.round(b1 / 2) + b2 + Math.round(b2 / 2) - 45000 - 4500;
+    const pf2 = Math.round(b1 * 0.12) + Math.round(b2 * 0.12) - 3600 - 360;
+    expect(line(s.lines, 'ARREARS')).toMatchObject({ amount: m2 + 1500 });
+    expect(line(s.lines, 'PF')).toMatchObject({ amount: 4080 + pf2 + 120 });
     // A draft settles nothing: recalculating gives the same again.
     const run = (await instA.get(`/payroll/runs?institutionId=${w.institutions.a}`)).body.data.find((r: { month: string }) => r.month === M0);
     const re = await instA.postIf(`/payroll/runs/${run.id}/recalculate`, run.version);
-    expect(line(re.body.payslips.find((p: { staffId: string }) => p.staffId === ids.staff).lines, 'ARREARS')).toMatchObject({ amount: 3000 });
+    expect(line(re.body.payslips.find((p: { staffId: string }) => p.staffId === ids.staff).lines, 'ARREARS')).toMatchObject({ amount: line(s.lines, 'ARREARS')!.amount });
   });
 });
