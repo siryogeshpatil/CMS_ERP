@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
-import { notFound, Problem } from '../common/problem';
+import { cleanName, detect } from '../files/detect';
+import { FileStore } from '../files/file-store';
+import { notFound, Problem, unprocessable } from '../common/problem';
 import { uuid } from '../common/validation';
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
@@ -160,7 +163,10 @@ const INTERNSHIP = `
 /** PLC-01: employers, drives with eligibility rules, applications, selection rounds, offers, internships and statistics. */
 @Injectable()
 export class PlacementsService {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly store: FileStore,
+  ) {}
 
   // ------------------------------------------------------------ settings and employers
 
@@ -590,9 +596,77 @@ export class PlacementsService {
     return this.run(access, 'Enrolment', async (tx) => (await tx.query('select portal.my_placements($1) as x', [enrolmentId])).rows[0].x);
   }
 
-  apply(access: AccessContext, enrolmentId: string, driveId: string, consent: boolean) {
+  // ------------------------------------------------------------ resumes
+
+  myResumes(access: AccessContext, enrolmentId: string) {
+    return this.run(access, 'Enrolment', async (tx) => (await tx.query('select portal.my_resumes($1) as x', [enrolmentId])).rows[0].x);
+  }
+
+  /** The body is the file itself; X-File-Name and X-Resume-Label carry its URL-encoded name and label. */
+  async addResume(access: AccessContext, enrolmentId: string, content: unknown, rawName: string | undefined, rawLabel: string | undefined) {
+    if (!Buffer.isBuffer(content) || content.length === 0) throw unprocessable('No file', [{ path: 'file', message: 'send the file contents as the request body' }]);
+    let label = '';
+    try {
+      label = decodeURIComponent(rawLabel ?? '').trim();
+    } catch {
+      label = '';
+    }
+    if (label.length < 2 || label.length > 80) throw unprocessable('Name the resume', [{ path: 'label', message: 'give the resume a name of 2 to 80 characters' }]);
+    const found = detect(content);
+    if (!found || !['pdf', 'docx'].includes(found.kind)) throw unprocessable('Unknown file type', [{ path: 'file', message: 'a resume must be a PDF or a Word (.docx) file' }]);
+    const name = cleanName(rawName, found.kind);
+    const sha = createHash('sha256').update(content).digest('hex');
+    const key = await this.store.put(content);
+    try {
+      return await this.run(access, 'Enrolment', async (tx) => {
+        await tx.query('select portal.add_resume($1, $2, $3, $4, $5, $6, $7, $8)', [enrolmentId, label, name, found.kind, found.mediaType, content.length, sha, key]);
+        return (await tx.query('select portal.my_resumes($1) as x', [enrolmentId])).rows[0].x;
+      });
+    } catch (e) {
+      await this.store.discard(key);
+      throw e;
+    }
+  }
+
+  removeResume(access: AccessContext, enrolmentId: string, resumeId: string) {
+    return this.run(access, 'Resume', async (tx) => {
+      await tx.query('select portal.remove_resume($1, $2)', [enrolmentId, resumeId]);
+      return (await tx.query('select portal.my_resumes($1) as x', [enrolmentId])).rows[0].x;
+    });
+  }
+
+  myResumeFile(access: AccessContext, enrolmentId: string, resumeId: string) {
+    return this.run(access, 'Resume', async (tx) => {
+      const r = (await tx.query('select * from portal.my_resume_file($1, $2)', [enrolmentId, resumeId])).rows[0];
+      if (!r) throw notFound('Resume');
+      return { mediaType: r.media_type as string, name: r.original_name as string, content: await this.store.read(r.storage_key) };
+    });
+  }
+
+  setResume(access: AccessContext, enrolmentId: string, applicationId: string, resumeId: string | null, consent: boolean) {
+    return this.run(access, 'Application', async (tx) => {
+      await tx.query('select portal.placement_set_resume($1, $2, $3, $4)', [enrolmentId, applicationId, resumeId, consent]);
+      return (await tx.query('select portal.my_resumes($1) as x', [enrolmentId])).rows[0].x;
+    });
+  }
+
+  /** The resume on an application, for those who see the drive. */
+  applicationResume(access: AccessContext, applicationId: string) {
+    return this.db.tx(access, async (tx) => {
+      const a = (await tx.query('select drive_id, resume_id from plc.applications where id = $1', [applicationId])).rows[0];
+      if (!a) throw notFound('Application');
+      await this.drive(tx, access, a.drive_id);
+      const r = a.resume_id
+        ? (await tx.query('select storage_key, media_type, original_name from plc.resumes where id = $1', [a.resume_id])).rows[0]
+        : null;
+      if (!r) throw notFound('Resume');
+      return { mediaType: r.media_type as string, name: r.original_name as string, content: await this.store.read(r.storage_key) };
+    });
+  }
+
+  apply(access: AccessContext, enrolmentId: string, driveId: string, consent: boolean, resumeId: string | null = null) {
     return this.run(access, 'Drive', async (tx) => {
-      await tx.query('select portal.placement_apply($1, $2, $3)', [enrolmentId, driveId, consent]);
+      await tx.query('select portal.placement_apply($1, $2, $3, $4)', [enrolmentId, driveId, consent, resumeId]);
       return (await tx.query('select portal.my_placements($1) as x', [enrolmentId])).rows[0].x;
     });
   }
@@ -659,6 +733,18 @@ export class PlacementsService {
   }
 
   private async applicantRows(tx: Tx, driveId: string) {
+    const resumes = new Map(
+      (
+        await tx.query(
+          `select a.id, r.label, r.original_name as name, r.kind from plc.applications a join plc.resumes r on r.id = a.resume_id where a.drive_id = $1`,
+          [driveId],
+        )
+      ).rows.map((r) => [r.id as string, { label: r.label, name: r.name, kind: r.kind }]),
+    );
+    return (await this.applicantBase(tx, driveId)).map((r) => ({ ...r, resume: resumes.get(r.id) ?? null }));
+  }
+
+  private async applicantBase(tx: Tx, driveId: string) {
     return (
       await tx.query(
         `select application_id as id, version, enrolment_id as "enrolmentId", enrolment_no as "enrolmentNo", student_name as "studentName", email, mobile, programme,
@@ -685,7 +771,7 @@ export class PlacementsService {
         const code = (e as { code?: string }).code;
         const msg = (e as Error).message ?? '';
         if (code === 'P0002') {
-          const names: Record<string, string> = { enrolment: 'Enrolment', drive: 'Drive', application: 'Application', offer: 'Offer', slot: 'Slot' };
+          const names: Record<string, string> = { enrolment: 'Enrolment', drive: 'Drive', application: 'Application', offer: 'Offer', slot: 'Slot', resume: 'Resume' };
           throw notFound(names[msg.split(' ')[0]] ?? what);
         }
         if (code === '22023') throw invalid(msg.charAt(0).toUpperCase() + msg.slice(1));

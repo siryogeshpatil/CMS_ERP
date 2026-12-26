@@ -4,8 +4,9 @@ import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { useEnrolment } from '@/components/portal';
 import { APP_STATUS, fmtDateTime, INTERNSHIP_STATUS, OFFER_STATUS, pay, rulesText, StatusBadge } from '@/components/placements';
-import { Alert, Badge, Button } from '@/components/ui';
-import { post } from '@/lib/api';
+import { type MyResumes, Resumes } from '@/components/resumes';
+import { Alert, Badge, Button, Select } from '@/components/ui';
+import { api, post } from '@/lib/api';
 
 interface MyDrive {
   id: string;
@@ -47,6 +48,20 @@ export default function PortalPlacements() {
   const e = useEnrolment()!;
   const base = `/me/enrolments/${e.enrolmentId}/placements`;
   const mine = useResource<Mine>(base);
+  const resumes = useResource<MyResumes>(`${base}/resumes`);
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const changeResume = async (applicationId: string, resumeId: string) => {
+    setBusy(`r${applicationId}`);
+    setMessage(null);
+    try {
+      resumes.setData(await api<MyResumes>('PUT', `${base}/applications/${applicationId}/resume`, { body: { resumeId: resumeId || null, consent: !!resumeId } }));
+      setMessage({ tone: 'success', text: resumeId ? 'Resume changed for this application.' : 'Resume taken off this application.' });
+    } catch (err) {
+      setMessage({ tone: 'error', text: errorText(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
   const [busy, setBusy] = useState<string | null>(null);
   const [consent, setConsent] = useState<Record<string, boolean>>({});
   const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
@@ -85,6 +100,7 @@ export default function PortalPlacements() {
             </p>
             <p className="mt-1 text-muted">From your latest published result and your admission record. If something is wrong, tell the placement office.</p>
           </section>
+          {resumes.data ? <Resumes base={base} data={resumes.data} onChange={resumes.setData} /> : null}
           <section aria-label="Drives" className="space-y-3">
             <h2 className="font-semibold text-navy">Drives</h2>
             {!d.drives.length ? <p className="text-sm text-muted">No drives are open for your batch right now.</p> : null}
@@ -124,6 +140,32 @@ export default function PortalPlacements() {
                             </li>
                           ))}
                         </ol>
+                      ) : null}
+                      {resumes.data && (resumes.data.applications[app.id] || resumes.data.resumes.length) ? (
+                        (app.status === 'applied' || app.status === 'in_process') && v.status !== 'cancelled' ? (
+                          <label className="flex flex-wrap items-center gap-2">
+                            <span>Resume sent:</span>
+                            <Select
+                              className="w-auto"
+                              aria-label={`Resume for ${v.title}`}
+                              disabled={busy === `r${app.id}`}
+                              value={resumes.data.applications[app.id]?.resumeId ?? ''}
+                              onChange={(ev) => void changeResume(app.id, ev.target.value)}
+                            >
+                              <option value="">None</option>
+                              {resumes.data.applications[app.id] && !resumes.data.resumes.some((r) => r.id === resumes.data!.applications[app.id].resumeId) ? (
+                                <option value={resumes.data.applications[app.id].resumeId}>{resumes.data.applications[app.id].label} (removed)</option>
+                              ) : null}
+                              {resumes.data.resumes.map((r) => (
+                                <option key={r.id} value={r.id}>
+                                  {r.label}
+                                </option>
+                              ))}
+                            </Select>
+                          </label>
+                        ) : resumes.data.applications[app.id] ? (
+                          <p>Resume sent: {resumes.data.applications[app.id].label}</p>
+                        ) : null
                       ) : null}
                       {app.interviews?.length ? (
                         <ul aria-label="Your interviews" className="space-y-1">
@@ -170,14 +212,29 @@ export default function PortalPlacements() {
                   ) : v.canApply ? (
                     v.eligibility.eligible ? (
                       <div className="mt-3 space-y-2">
+                        {resumes.data?.resumes.length ? (
+                          <label className="flex flex-wrap items-center gap-2">
+                            <span>Send this resume:</span>
+                            <Select className="w-auto" aria-label={`Resume for ${v.title}`} value={chosen[v.id] ?? ''} onChange={(ev) => setChosen({ ...chosen, [v.id]: ev.target.value })}>
+                              <option value="">No resume</option>
+                              {resumes.data.resumes.map((r) => (
+                                <option key={r.id} value={r.id}>
+                                  {r.label}
+                                </option>
+                              ))}
+                            </Select>
+                          </label>
+                        ) : null}
                         <label className="flex items-start gap-2">
                           <input type="checkbox" className="mt-1" checked={!!consent[v.id]} onChange={(ev) => setConsent({ ...consent, [v.id]: ev.target.checked })} />
                           <span>
                             I agree that the placement office may share my name, enrolment number, programme, email, mobile, CGPA, backlogs and Class 10 and 12 percentages
-                            with {v.employer} for this drive.
+                            {chosen[v.id] ? ' and my resume' : ''} with {v.employer} for this drive.
                           </span>
                         </label>
-                        <Button disabled={!consent[v.id]} busy={busy === v.id} onClick={() => void run(v.id, `drives/${v.id}/apply`, { consent: true }, `Applied to ${v.title}.`)}>
+                        <Button disabled={!consent[v.id]} busy={busy === v.id} onClick={() =>
+                            void run(v.id, `drives/${v.id}/apply`, { consent: true, resumeId: chosen[v.id] || null }, `Applied to ${v.title}.`).then(() => resumes.reload())
+                          }>
                           Apply
                         </Button>
                       </div>

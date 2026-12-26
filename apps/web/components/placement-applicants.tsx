@@ -28,6 +28,8 @@ export interface Applicant {
   offerStatus: string | null;
   offerPay: number | null;
   offerVersion: number | null;
+  /** The resume the student applied with, if any. */
+  resume?: { label: string; name: string; kind: string } | null;
 }
 
 interface EligibleRow {
@@ -132,6 +134,11 @@ export function ApplicantsPanel({ drive, rows, error, onChanged }: { drive: Driv
                       <p className="text-muted">
                         {a.enrolmentNo} · {a.batchCode}
                       </p>
+                      {a.resume ? (
+                        <a className="text-brand underline" href={`/api/v1/placement-applications/${a.id}/resume`} download>
+                          Resume ({a.resume.label})
+                        </a>
+                      ) : null}
                     </td>
                     <td className="px-4 py-2">
                       {a.cgpa ?? '—'}

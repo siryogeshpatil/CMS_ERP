@@ -412,3 +412,64 @@ describe('statistics and safeguards', () => {
     expect(audited).toEqual(expect.arrayContaining(['plc.applications', 'plc.drives', 'plc.employers', 'plc.internships', 'plc.offers', 'plc.round_results', 'plc.settings']));
   });
 });
+
+describe('resumes', () => {
+  it('keeps a student’s resumes, sends the chosen one with an application, and shows it only through the application', async () => {
+    const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+    const base = `/me/enrolments/${ids.s3}/placements`;
+    const upload = (c: Client, body: Buffer, label: string, name = 'resume.pdf', enrolment = ids.s3) =>
+      c.agent
+        .post(`/api/v1/me/enrolments/${enrolment}/placements/resumes`)
+        .set('X-CSRF-Token', c.csrf)
+        .set('Content-Type', 'application/octet-stream')
+        .set('X-File-Name', encodeURIComponent(name))
+        .set('X-Resume-Label', encodeURIComponent(label))
+        .send(body);
+    const chitra = students.s3;
+    expect((await chitra.get(`${base}/resumes`)).body).toEqual({ resumes: [], applications: {} });
+    expect((await upload(chitra, Buffer.from('just some words'), 'Plain text')).status).toBe(422);
+    expect((await upload(chitra, PDF, 'x')).status).toBe(422);
+    expect((await upload(students.s1, PDF, 'Not mine')).status).toBe(404);
+    const up = await upload(chitra, PDF, 'Software roles', 'Chitra Nair CV.pdf');
+    expect(up.status, JSON.stringify(up.body)).toBe(201);
+    expect(up.body.resumes).toEqual([expect.objectContaining({ label: 'Software roles', name: 'Chitra Nair CV.pdf', kind: 'pdf' })]);
+    const cv = up.body.resumes[0].id;
+    await upload(chitra, PDF, 'Second');
+    await upload(chitra, PDF, 'Third');
+    expect((await upload(chitra, PDF, 'Fourth')).status).toBe(409);
+    const third = (await chitra.get(`${base}/resumes`)).body.resumes.find((r: { label: string }) => r.label === 'Third').id;
+    expect((await chitra.del(`${base}/resumes/${third}`)).status).toBe(200);
+    expect((await chitra.get(`${base}/resumes/${cv}/file`)).body.toString()).toContain('%PDF');
+    expect((await students.s1.get(`/me/enrolments/${ids.s1}/placements/resumes/${cv}/file`)).status).toBe(404);
+
+    const d = await drive(officer, { kind: 'internship', title: 'Summer intern', rounds: ['Interview'] });
+    expect((await officer.postIf(`/placement-drives/${d.body.id}/publish`, d.body.version)).status).toBe(200);
+    // Someone else's resume cannot go with Chitra's application.
+    const asha = (await upload(students.s1, PDF, 'Asha CV', 'asha.pdf', ids.s1)).body.resumes[0].id;
+    expect((await chitra.post(`${base}/drives/${d.body.id}/apply`, { consent: true, resumeId: asha })).status).toBe(404);
+    const applied = await chitra.post(`${base}/drives/${d.body.id}/apply`, { consent: true, resumeId: cv });
+    expect(applied.status, JSON.stringify(applied.body)).toBe(201);
+    const appId = applied.body.drives.find((x: { id: string }) => x.id === d.body.id).application.id;
+    expect((await chitra.get(`${base}/resumes`)).body.applications[appId]).toEqual({ resumeId: cv, label: 'Software roles' });
+    const consentText = await owner(async (c) => (await c.query('select consent_text from plc.applications where id = $1', [appId])).rows[0].consent_text);
+    expect(consentText).toContain('percentages and my resume with');
+
+    const list = (await officer.get(`/placement-drives/${d.body.id}/applicants`)).body.data;
+    expect(list.find((x: { id: string }) => x.id === appId).resume).toEqual({ label: 'Software roles', name: 'Chitra Nair CV.pdf', kind: 'pdf' });
+    const file = await officer.get(`/placement-applications/${appId}/resume`);
+    expect(file.status).toBe(200);
+    expect(file.headers['content-disposition']).toContain('Chitra%20Nair%20CV.pdf');
+    expect((await faculty.get(`/placement-applications/${appId}/resume`)).status).toBe(403);
+    expect((await instC.get(`/placement-applications/${appId}/resume`)).status).toBe(404);
+
+    // Removing the resume keeps it with the application; she can change or drop it while waiting.
+    expect((await chitra.del(`${base}/resumes/${cv}`)).status).toBe(200);
+    expect((await officer.get(`/placement-applications/${appId}/resume`)).status).toBe(200);
+    const second = (await chitra.get(`${base}/resumes`)).body.resumes.find((r: { label: string }) => r.label === 'Second').id;
+    expect((await chitra.put(`${base}/applications/${appId}/resume`, { resumeId: second })).status).toBe(422);
+    expect((await chitra.put(`${base}/applications/${appId}/resume`, { resumeId: cv, consent: true })).status).toBe(404);
+    expect((await chitra.put(`${base}/applications/${appId}/resume`, { resumeId: second, consent: true })).body.applications[appId].label).toBe('Second');
+    expect((await chitra.put(`${base}/applications/${appId}/resume`, { resumeId: null })).body.applications[appId]).toBeUndefined();
+    expect((await officer.get(`/placement-applications/${appId}/resume`)).status).toBe(404);
+  });
+});
