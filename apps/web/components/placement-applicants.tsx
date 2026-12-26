@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { errorText } from '@/components/academics';
 import { APP_STATUS, type Drive, OFFER_STATUS, pay, StatusBadge } from '@/components/placements';
 import { Alert, Button, Dialog, EmptyState, Field, Input, Select, Textarea } from '@/components/ui';
-import { api, get, post } from '@/lib/api';
+import { api, get, post, upload } from '@/lib/api';
 import { useSession } from '@/lib/session';
 
 export interface Applicant {
@@ -30,6 +30,8 @@ export interface Applicant {
   offerVersion: number | null;
   /** The resume the student applied with, if any. */
   resume?: { label: string; name: string; kind: string } | null;
+  /** The current offer letter, if one is attached. */
+  offerLetter?: { name: string; uploadedAt: string } | null;
 }
 
 interface EligibleRow {
@@ -92,9 +94,24 @@ export function ApplicantsPanel({ drive, rows, error, onChanged }: { drive: Driv
   const select = can('plc.selection.manage');
   const [offerFor, setOfferFor] = useState<Applicant | null>(null);
   const [deciding, setDeciding] = useState<Applicant | null>(null);
+  const [letterError, setLetterError] = useState<string | null>(null);
+  const [sending, setSending] = useState('');
+  const attach = async (a: Applicant, file: File | undefined) => {
+    if (!file || !a.offerId) return;
+    setSending(a.id);
+    setLetterError(null);
+    try {
+      onChanged((await upload<{ applicants: Applicant[] }>(`/placement-offers/${a.offerId}/letter`, file)).applicants);
+    } catch (err) {
+      setLetterError(errorText(err));
+    } finally {
+      setSending('');
+    }
+  };
   const rounds = drive.funnel?.filter((f) => f.waiting > 0).map((f) => f.round) ?? [];
   return (
     <section aria-label="Applicants" className="space-y-3">
+      {letterError ? <Alert>{letterError}</Alert> : null}
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-semibold text-navy">Applicants</h2>
         {rows?.length ? (
@@ -157,6 +174,27 @@ export function ApplicantsPanel({ drive, rows, error, onChanged }: { drive: Driv
                       {a.offerId ? (
                         <>
                           <StatusBadge map={OFFER_STATUS} status={a.offerStatus ?? ''} /> <span className="text-muted">{pay(drive.kind, a.offerPay)}</span>
+                          {a.offerLetter ? (
+                            <a className="block text-brand underline" href={`/api/v1/placement-offers/${a.offerId}/letter`} download>
+                              Offer letter
+                            </a>
+                          ) : null}
+                          {select && (a.offerStatus === 'offered' || a.offerStatus === 'accepted') ? (
+                            <label className="mt-1 block text-muted">
+                              {sending === a.id ? 'Uploading…' : a.offerLetter ? 'Replace offer letter' : 'Attach offer letter'}
+                              <input
+                                type="file"
+                                className="mt-1 block w-full text-xs"
+                                aria-label={`Offer letter for ${a.studentName}`}
+                                accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                disabled={sending === a.id}
+                                onChange={(e) => {
+                                  void attach(a, e.target.files?.[0]);
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          ) : null}
                           {select && (a.offerStatus === 'offered' || a.offerStatus === 'accepted') ? (
                             <div className="mt-1">
                               <Button variant="secondary" onClick={() => setDeciding(a)}>

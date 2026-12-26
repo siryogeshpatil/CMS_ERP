@@ -49,6 +49,7 @@ export default function PortalPlacements() {
   const base = `/me/enrolments/${e.enrolmentId}/placements`;
   const mine = useResource<Mine>(base);
   const resumes = useResource<MyResumes>(`${base}/resumes`);
+  const letters = useResource<{ data: Record<string, { name: string; uploadedAt: string }> }>(`${base}/offer-letters`);
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const changeResume = async (applicationId: string, resumeId: string) => {
     setBusy(`r${applicationId}`);
@@ -193,6 +194,11 @@ export default function PortalPlacements() {
                             {offer.joiningDate ? ` · from ${offer.joiningDate}` : ''}
                             {offer.endDate ? ` to ${offer.endDate}` : ''}
                           </p>
+                          {letters.data?.data[offer.id] ? (
+                            <a className="text-brand underline" href={`/api/v1${base}/offers/${offer.id}/letter`} download>
+                              Download offer letter
+                            </a>
+                          ) : null}
                           {offer.status === 'offered' ? (
                             <>
                               {offer.respondBy ? <p className="text-muted">Answer by {offer.respondBy}</p> : null}
