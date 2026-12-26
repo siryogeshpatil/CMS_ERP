@@ -31,6 +31,7 @@ interface MyDrive {
     clearedRounds: number;
     appliedAt: string;
     results: { round: string; outcome: string }[];
+    interviews: { round: string; startsAt: string; minutes: number; venue: string; note: string | null }[];
     offer: { id: string; role: string; pay: number; location: string | null; joiningDate: string | null; endDate: string | null; status: string; respondBy: string | null; offerRef: string | null } | null;
   } | null;
 }
@@ -123,6 +124,16 @@ export default function PortalPlacements() {
                             </li>
                           ))}
                         </ol>
+                      ) : null}
+                      {app.interviews?.length ? (
+                        <ul aria-label="Your interviews" className="space-y-1">
+                          {app.interviews.map((i) => (
+                            <li key={i.round} className="rounded bg-surface px-2 py-1">
+                              {i.round}: {fmtDateTime(i.startsAt)} at {i.venue}, {i.minutes} minutes
+                              {i.note ? <span className="block text-muted">{i.note}</span> : null}
+                            </li>
+                          ))}
+                        </ul>
                       ) : null}
                       {(app.status === 'applied' || app.status === 'in_process') && app.clearedRounds === 0 && !app.results.length && v.status !== 'cancelled' ? (
                         <Button variant="secondary" busy={busy === app.id} onClick={() => void run(app.id, `applications/${app.id}/withdraw`, {}, 'Application withdrawn.')}>

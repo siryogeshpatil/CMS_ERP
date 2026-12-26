@@ -95,6 +95,15 @@ export const offerPost = z.strictObject({
   respondBy: z.iso.date().nullable().default(null),
 });
 export const offerDecision = z.strictObject({ status: z.enum(['accepted', 'declined', 'revoked']), note: z.string().trim().min(5).max(500) });
+export const slotFields = z.strictObject({
+  roundNo: z.number().int().min(1).max(10),
+  startsAt: z.iso.datetime({ offset: true }),
+  minutes: z.number().int().min(5).max(480),
+  venue: z.string().trim().min(2).max(200),
+  capacity: z.number().int().min(1).max(500),
+  note: z.string().trim().min(1).max(500).nullable().default(null),
+});
+export const bookingPost = z.strictObject({ applicationIds: z.array(uuid).min(1).max(500) });
 export const reasonPost = z.strictObject({ reason: z.string().trim().min(5).max(500) });
 
 export const internshipFields = z.strictObject({
@@ -356,6 +365,83 @@ export class PlacementsService {
     });
   }
 
+  // ------------------------------------------------------------ interview slots
+
+  /** A drive's interview slots, each with who is booked into it. */
+  slots(access: AccessContext, driveId: string) {
+    return this.db.tx(access, async (tx) => {
+      await this.drive(tx, access, driveId);
+      return { data: await this.slotRows(tx, driveId) };
+    });
+  }
+
+  createSlot(access: AccessContext, driveId: string, input: z.infer<typeof slotFields>) {
+    return this.run(access, 'Drive', async (tx) => {
+      const d = await this.drive(tx, access, driveId);
+      access.assert('plc.selection.manage', target(d));
+      if (input.roundNo > (d.rounds as string[]).length) throw invalid(`This drive has ${(d.rounds as string[]).length} rounds`);
+      if (new Date(input.startsAt) <= new Date()) throw invalid('A slot must start in the future');
+      await tx.query(
+        `insert into plc.interview_slots (group_id, institution_id, drive_id, round_no, starts_at, minutes, venue, capacity, note, created_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [d.groupId, d.institutionId, driveId, input.roundNo, input.startsAt, input.minutes, input.venue, input.capacity, input.note, access.user.id],
+      );
+      return { data: await this.slotRows(tx, driveId) };
+    });
+  }
+
+  removeSlot(access: AccessContext, slotId: string) {
+    return this.run(access, 'Slot', async (tx) => {
+      const slot = await this.slot(tx, access, slotId);
+      await tx.query('delete from plc.interview_slots where id = $1', [slotId]);
+      return { data: await this.slotRows(tx, slot.driveId as string) };
+    });
+  }
+
+  book(access: AccessContext, slotId: string, applicationIds: string[]) {
+    return this.run(access, 'Slot', async (tx) => {
+      const slot = await this.slot(tx, access, slotId);
+      const n = (await tx.query('select plc.book_interviews($1, $2) as n', [slotId, applicationIds])).rows[0].n;
+      return { booked: n, data: await this.slotRows(tx, slot.driveId as string) };
+    });
+  }
+
+  cancelInterview(access: AccessContext, applicationId: string, round: number) {
+    return this.run(access, 'Application', async (tx) => {
+      const { rows } = await tx.query('select a.drive_id as "driveId", a.group_id as "groupId", a.institution_id as "institutionId" from plc.applications a where a.id = $1', [
+        applicationId,
+      ]);
+      if (!rows[0] || !this.canView(access, rows[0])) throw notFound('Application');
+      access.assert('plc.selection.manage', target(rows[0]));
+      if (!(await tx.query('select plc.cancel_interview($1, $2) as ok', [applicationId, round])).rows[0].ok) throw notFound('Interview');
+      return { data: await this.slotRows(tx, rows[0].driveId) };
+    });
+  }
+
+  private async slot(tx: Tx, access: AccessContext, slotId: string) {
+    const { rows } = await tx.query('select id, drive_id as "driveId", group_id as "groupId", institution_id as "institutionId" from plc.interview_slots where id = $1', [slotId]);
+    if (!rows[0] || !this.canView(access, rows[0])) throw notFound('Slot');
+    access.assert('plc.selection.manage', target(rows[0]));
+    return rows[0] as Row;
+  }
+
+  private async slotRows(tx: Tx, driveId: string) {
+    return (
+      await tx.query(
+        `select s.id, s.round_no as "roundNo", d.rounds[s.round_no] as round, s.starts_at as "startsAt", s.minutes, s.venue, s.capacity, s.note,
+                coalesce((select jsonb_agg(jsonb_build_object('applicationId', a.id, 'enrolmentNo', e.enrolment_no,
+                                                              'studentName', concat_ws(' ', st.first_name, st.middle_name, st.last_name),
+                                                              'status', a.status, 'clearedRounds', a.cleared_rounds) order by e.enrolment_no)
+                            from plc.interview_bookings b join plc.applications a on a.id = b.application_id join stu.enrolments e on e.id = a.enrolment_id
+                            join stu.students st on st.id = e.student_id
+                           where b.slot_id = s.id), '[]') as booked
+           from plc.interview_slots s join plc.drives d on d.id = s.drive_id
+          where s.drive_id = $1 order by s.starts_at, s.venue`,
+        [driveId],
+      )
+    ).rows;
+  }
+
   makeOffer(access: AccessContext, applicationId: string, input: z.infer<typeof offerPost>) {
     if (input.joiningDate && input.endDate && input.endDate <= input.joiningDate) throw invalid('The end date must be after the joining date');
     return this.run(access, 'Application', async (tx) => {
@@ -599,7 +685,7 @@ export class PlacementsService {
         const code = (e as { code?: string }).code;
         const msg = (e as Error).message ?? '';
         if (code === 'P0002') {
-          const names: Record<string, string> = { enrolment: 'Enrolment', drive: 'Drive', application: 'Application', offer: 'Offer' };
+          const names: Record<string, string> = { enrolment: 'Enrolment', drive: 'Drive', application: 'Application', offer: 'Offer', slot: 'Slot' };
           throw notFound(names[msg.split(' ')[0]] ?? what);
         }
         if (code === '22023') throw invalid(msg.charAt(0).toUpperCase() + msg.slice(1));

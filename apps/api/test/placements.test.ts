@@ -207,6 +207,87 @@ describe('applying', () => {
   });
 });
 
+describe('interview slots', () => {
+  it('books applicants waiting for a round into slots, keeps to capacity and never double-books a student', async () => {
+    const d = await drive(officer, { employerId: ids.tcs, kind: 'internship', title: 'Graduate Trainee', rounds: ['Group discussion', 'Interview'] });
+    ids.d3 = d.body.id;
+    await officer.postIf(`/placement-drives/${ids.d3}/publish`, d.body.version);
+    for (const k of ['s1', 's2', 's3']) {
+      const a = await students[k].post(`/me/enrolments/${ids[k]}/placements/drives/${ids.d3}/apply`, { consent: true });
+      expect(a.status, JSON.stringify(a.body)).toBe(201);
+    }
+    const apps = Object.fromEntries(
+      (await officer.get(`/placement-drives/${ids.d3}/applicants`)).body.data.map((a: { studentName: string; id: string }) => [a.studentName.split(' ')[0], a.id]),
+    );
+
+    const slot = (b: Record<string, unknown>, c = officer, driveId = ids.d3) =>
+      c.post(`/placement-drives/${driveId}/slots`, { roundNo: 1, startsAt: hours(48), minutes: 60, venue: 'Seminar hall', capacity: 2, ...b });
+    expect((await slot({}, faculty)).status).toBe(403);
+    expect((await slot({}, instC)).status).toBe(404);
+    expect((await slot({ roundNo: 3 })).status).toBe(422);
+    expect((await slot({ startsAt: hours(-1) })).status).toBe(422);
+    expect((await slot({ minutes: 2 })).status).toBe(422);
+    const a = await slot({});
+    expect(a.status, JSON.stringify(a.body)).toBe(201);
+    await slot({ startsAt: hours(50), minutes: 30, venue: 'Room 12' });
+    const all = (await slot({ roundNo: 2, startsAt: hours(72), venue: 'Online: the link comes by email', capacity: 5 })).body.data;
+    expect(all.map((x: { round: string; venue: string }) => [x.round, x.venue])).toEqual([
+      ['Group discussion', 'Seminar hall'], ['Group discussion', 'Room 12'], ['Interview', 'Online: the link comes by email'],
+    ]);
+    const [hall, room, online] = all.map((x: { id: string }) => x.id);
+
+    const book = (slotId: string, names: string[], c = officer) => c.post(`/placement-slots/${slotId}/bookings`, { applicationIds: names.map((n) => apps[n]) });
+    expect((await book(hall, ['Asha'], faculty)).status).toBe(403);
+    expect((await book(hall, ['Asha'], instC)).status).toBe(404);
+    const b1 = await book(hall, ['Asha', 'Bala']);
+    expect(b1.status, JSON.stringify(b1.body)).toBe(200);
+    expect(b1.body.booked).toBe(2);
+    const full = await book(hall, ['Chitra']);
+    expect(full.status).toBe(409);
+    expect(full.body.detail).toBe('This slot takes 2 students');
+    expect((await book(room, ['Chitra'])).status).toBe(200);
+    // Booking again for the same round moves the student.
+    const moved = await book(room, ['Bala']);
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(moved.body.data.map((x: { booked: { studentName: string }[] }) => x.booked.map((s) => s.studentName))).toEqual([['Asha Nair'], ['Bala Nair', 'Chitra Nair'], []]);
+    // Only applicants waiting for the slot's round.
+    const early = await book(online, ['Asha']);
+    expect(early.status).toBe(409);
+    expect(early.body.detail).toBe('An applicant is not waiting for Interview');
+    // Not two interviews at once, even in different drives.
+    const clashSlot = (await slot({ startsAt: hours(48.5), venue: 'Room 3' }, officer, ids.d1)).body.data[0].id;
+    const clash = await officer.post(`/placement-slots/${clashSlot}/bookings`, { applicationIds: [(await officer.get(`/placement-drives/${ids.d1}/applicants`)).body.data[0].id] });
+    expect(clash.status).toBe(409);
+    expect(clash.body.detail).toBe(`${ids.no_s1} already has an interview at that time`);
+    expect((await officer.del(`/placement-slots/${clashSlot}`)).status).toBe(200);
+
+    const told = await inbox(students.s1, 'placement.interview');
+    expect(told).toEqual([expect.objectContaining({ title: 'Interview: Graduate Trainee, Group discussion', link: '/portal/placements' })]);
+    expect(told[0].body).toMatch(/ at Seminar hall \(60 minutes\)$/);
+    expect(await inbox(students.s2, 'placement.interview')).toHaveLength(2);
+    expect((await driveOf('s1', ids.d3)).application.interviews).toEqual([
+      expect.objectContaining({ round: 'Group discussion', venue: 'Seminar hall', minutes: 60, startsAt: expect.any(String) }),
+    ]);
+    expect((await driveOf('s2', ids.d3)).application.interviews).toEqual([expect.objectContaining({ venue: 'Room 12' })]);
+
+    // A slot with students in it cannot be deleted; cancelling tells the student.
+    expect((await officer.del(`/placement-slots/${hall}`)).status).toBe(409);
+    expect((await faculty.del(`/placement-applications/${apps.Asha}/interviews/1`)).status).toBe(403);
+    expect((await officer.del(`/placement-applications/${apps.Asha}/interviews/1`)).status).toBe(200);
+    expect((await officer.del(`/placement-applications/${apps.Asha}/interviews/1`)).status).toBe(404);
+    expect((await inbox(students.s1, 'placement.interview')).map((n: { title: string }) => n.title)).toContain('Interview cancelled: Graduate Trainee, Group discussion');
+    expect((await driveOf('s1', ids.d3)).application.interviews).toEqual([]);
+    const gone = await officer.del(`/placement-slots/${hall}`);
+    expect(gone.status).toBe(200);
+    expect(gone.body.data).toHaveLength(2);
+    expect((await instC.get(`/placement-drives/${ids.d3}/slots`)).status).toBe(404);
+
+    // The slots and bookings are in the audit trail, and are written only through the API.
+    const audited = await owner(async (c) => (await c.query(`select distinct entity_type from ops.audit_logs where entity_type like 'plc.interview%'`)).rows.map((r) => r.entity_type));
+    expect(audited.sort()).toEqual(['plc.interview_bookings', 'plc.interview_slots']);
+  });
+});
+
 describe('selection', () => {
   it('records rounds in order after applications close, then selects, offers and lets the student accept', async () => {
     const applicant = (await officer.get(`/placement-drives/${ids.d1}/applicants`)).body.data[0];
