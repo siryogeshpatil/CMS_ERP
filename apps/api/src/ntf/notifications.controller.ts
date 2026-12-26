@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
-import type { Response } from 'express';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Query, Req, Res, StreamableFile } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { Access, RequirePermission } from '../auth/decorators';
@@ -28,6 +28,11 @@ export class MyNotificationsController {
     await this.s.markAllRead(a);
   }
 
+  @Get(':id/files/:fid')
+  async file(@Access() a: AccessContext, @Param('id') id: string, @Param('fid') fid: string, @Res({ passthrough: true }) res: Response) {
+    return download(res, await this.s.myFile(a, parseId(id), parseId(fid)));
+  }
+
   @Post(':id/read') @HttpCode(204)
   async read(@Access() a: AccessContext, @Param('id') id: string) {
     await this.s.markRead(a, parseId(id));
@@ -35,6 +40,13 @@ export class MyNotificationsController {
 }
 
 const M = 'ntf.announcement.manage';
+
+function download(res: Response, f: { mediaType: string; name: string; content: Buffer }) {
+  res.setHeader('Content-Type', f.mediaType);
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  return new StreamableFile(f.content);
+}
 
 @Controller('announcements')
 export class AnnouncementsController {
@@ -63,6 +75,21 @@ export class AnnouncementsController {
   @Delete(':id') @HttpCode(204) @RequirePermission(M)
   async remove(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string) {
     await this.s.remove(a, parseId(id), parseIfMatch(m));
+  }
+
+  @Post(':id/files') @HttpCode(200) @RequirePermission(M)
+  addFile(@Access() a: AccessContext, @Param('id') id: string, @Req() req: Request, @Headers('x-file-name') name: string | undefined) {
+    return this.s.addFile(a, parseId(id), req.body, name);
+  }
+
+  @Delete(':id/files/:fid') @HttpCode(200) @RequirePermission(M)
+  removeFile(@Access() a: AccessContext, @Param('id') id: string, @Param('fid') fid: string) {
+    return this.s.removeFile(a, parseId(id), parseId(fid));
+  }
+
+  @Get(':id/files/:fid') @RequirePermission(M)
+  async file(@Access() a: AccessContext, @Param('id') id: string, @Param('fid') fid: string, @Res({ passthrough: true }) res: Response) {
+    return download(res, await this.s.file(a, parseId(id), parseId(fid)));
   }
 
   @Post(':id/publish') @HttpCode(200) @RequirePermission(M)

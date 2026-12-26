@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
 import { toPage } from '../common/pagination';
-import { conflict, notFound, Problem } from '../common/problem';
+import { conflict, notFound, Problem, unprocessable } from '../common/problem';
+import { cleanName, detect } from '../files/detect';
+import { FileStore } from '../files/file-store';
 import { updateOf, uuid } from '../common/validation';
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
@@ -24,7 +27,10 @@ const ANNOUNCEMENT = `
   select a.id, a.version, a.group_id as "groupId", a.institution_id as "institutionId", i.name as "institutionName", a.title, a.body,
          a.audience, a.batch_id as "batchId", b.code as "batchCode", a.status, a.published_at as "publishedAt",
          pu.display_name as "publishedBy", a.recipients, a.created_at as "createdAt", cu.display_name as "createdBy",
-         ntf.announcement_reads(a.id) as "readCount", a.publish_at as "publishAt", su.display_name as "scheduledBy"
+         ntf.announcement_reads(a.id) as "readCount", a.publish_at as "publishAt", su.display_name as "scheduledBy",
+         (select coalesce(jsonb_agg(jsonb_build_object('id', f.id, 'name', f.original_name, 'kind', f.kind, 'sizeBytes', f.size_bytes, 'createdAt', f.created_at)
+                                    order by f.created_at), '[]'::jsonb)
+            from ntf.announcement_files f where f.announcement_id = a.id) as files
     from ntf.announcements a left join iam.users su on su.id = a.scheduled_by join org.institutions i on i.id = a.institution_id
     left join acad.batches b on b.id = a.batch_id left join iam.users pu on pu.id = a.published_by left join iam.users cu on cu.id = a.created_by`;
 
@@ -34,7 +40,10 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Announcements');
   private timer?: NodeJS.Timeout;
 
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly store: FileStore,
+  ) {}
 
   onModuleInit() {
     this.timer = setInterval(() => void this.publishDue().catch((e) => this.log.error(`Scheduled announcements failed: ${(e as Error).message}`)), 60_000);
@@ -59,7 +68,89 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
           order by id desc limit $4`,
         [access.user.id, q.unread ?? null, q.cursor ?? null, q.limit + 1],
       );
-      return toPage(rows, q.limit);
+      const page = toPage(rows, q.limit);
+      const ids = page.data.filter((n) => n.kind === 'announcement').map((n) => n.id as string);
+      if (ids.length) {
+        const files = (await tx.query('select ntf.my_announcement_files($1::uuid[]) as x', [ids])).rows[0].x as Record<string, unknown[]>;
+        for (const n of page.data) if (files[n.id as string]) n.files = files[n.id as string];
+      }
+      return page;
+    });
+  }
+
+  /** A file of an announcement in the user's own inbox. */
+  myFile(access: AccessContext, noticeId: string, fileId: string) {
+    return this.db.tx(access, async (tx) => {
+      const { rows } = await tx.query(
+        'select storage_key as "key", media_type as "mediaType", original_name as "name" from ntf.my_announcement_file($1, $2)',
+        [noticeId, fileId],
+      );
+      if (!rows[0]) throw notFound('File');
+      return { mediaType: rows[0].mediaType as string, name: rows[0].name as string, content: await this.store.read(rows[0].key) };
+    });
+  }
+
+  // ------------------------------------------------------------ announcement files
+
+  /** The body is the file itself; X-File-Name carries its URL-encoded name. Only while a draft. */
+  async addFile(access: AccessContext, id: string, content: unknown, rawName: string | undefined) {
+    if (!Buffer.isBuffer(content) || content.length === 0) throw unprocessable('No file', [{ path: 'file', message: 'send the file contents as the request body' }]);
+    const found = detect(content);
+    if (!found) throw unprocessable('Unknown file type', [{ path: 'file', message: 'this is not a PDF, Word, Excel, PowerPoint, OpenDocument text, PNG, JPEG, plain text or zip file' }]);
+    const name = cleanName(rawName, found.kind);
+    const sha = createHash('sha256').update(content).digest('hex');
+    const key = await this.store.put(content);
+    try {
+      return await this.files(access, async (tx) => {
+        const a = await this.managed(tx, access, id);
+        await tx.query(
+          `insert into ntf.announcement_files (group_id, institution_id, announcement_id, original_name, kind, media_type, size_bytes, sha256, storage_key, created_by)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [a.groupId, a.institutionId, id, name, found.kind, found.mediaType, content.length, sha, key, access.user.id],
+        );
+        return this.view(tx, access, id);
+      });
+    } catch (e) {
+      await this.store.discard(key);
+      throw e;
+    }
+  }
+
+  async removeFile(access: AccessContext, id: string, fileId: string) {
+    let key: string | null = null;
+    const out = await this.files(access, async (tx) => {
+      await this.managed(tx, access, id);
+      const { rows } = await tx.query('delete from ntf.announcement_files where announcement_id = $1 and id = $2 returning storage_key', [id, fileId]);
+      if (!rows[0]) throw notFound('File');
+      key = rows[0].storage_key;
+      return this.view(tx, access, id);
+    });
+    if (key) await this.store.discard(key);
+    return out;
+  }
+
+  file(access: AccessContext, id: string, fileId: string) {
+    return this.db.tx(access, async (tx) => {
+      await this.view(tx, access, id);
+      const { rows } = await tx.query(
+        'select storage_key as "key", media_type as "mediaType", original_name as "name" from ntf.announcement_files where announcement_id = $1 and id = $2',
+        [id, fileId],
+      );
+      if (!rows[0]) throw notFound('File');
+      return { mediaType: rows[0].mediaType as string, name: rows[0].name as string, content: await this.store.read(rows[0].key) };
+    });
+  }
+
+  private files<T>(access: AccessContext, fn: (tx: Tx) => Promise<T>) {
+    return this.db.tx(access, async (tx) => {
+      try {
+        return await fn(tx);
+      } catch (e) {
+        const code = (e as { code?: string }).code;
+        const msg = (e as Error).message ?? '';
+        if (code === '55000') throw conflict(msg.charAt(0).toUpperCase() + msg.slice(1));
+        throw e;
+      }
     });
   }
 
@@ -135,8 +226,12 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     return this.db.tx(access, async (tx) => {
       const a = await this.managed(tx, access, id);
       if (a.status !== 'draft') throw conflict('Only a draft can be deleted; withdraw a published announcement instead');
+      const keys = (await tx.query('select storage_key from ntf.announcement_files where announcement_id = $1', [id])).rows.map((x) => x.storage_key as string);
       const r = await tx.query('delete from ntf.announcements where id = $1 and version = $2', [id, version]);
       if (!r.rowCount) throw precondition();
+      return keys;
+    }).then(async (keys) => {
+      for (const k of keys) await this.store.discard(k);
     });
   }
 
