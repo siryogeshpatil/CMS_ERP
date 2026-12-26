@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { errorText } from '@/components/academics';
 import { rupees } from '@/components/fees';
 import { Alert, Badge, Button, Dialog, Field, Input, Select, Textarea } from '@/components/ui';
@@ -42,7 +42,13 @@ export interface HrRecord {
   version: number;
   verifiedAt: string | null;
   verifiedBy: string | null;
+  file: StaffFile | null;
   [k: string]: unknown;
+}
+export interface StaffFile {
+  name: string;
+  sizeBytes: number;
+  uploadedAt: string;
 }
 export interface Records {
   qualifications: HrRecord[];
@@ -88,6 +94,9 @@ export interface LeaveRow {
   workflowRequestId?: string | null;
   workflowStatus?: string | null;
   workflowStep?: string | null;
+  file: StaffFile | null;
+  /** The leave type asks for a document for leave this long. */
+  documentNeeded: boolean;
 }
 export interface Criterion {
   key: string;
@@ -126,6 +135,8 @@ export function RecordsView({
   onDelete,
   onVerify,
   canChange,
+  fileHref,
+  onUpload,
 }: {
   records: Records;
   onAdd?: (kind: RecordKind) => void;
@@ -133,6 +144,9 @@ export function RecordsView({
   onDelete?: (kind: RecordKind, r: HrRecord) => void;
   onVerify?: (kind: RecordKind, r: HrRecord) => void;
   canChange?: (r: HrRecord) => boolean;
+  /** Where the entry's file downloads from. */
+  fileHref?: (kind: RecordKind, r: HrRecord) => string;
+  onUpload?: (kind: RecordKind, r: HrRecord, file: File) => Promise<unknown>;
 }) {
   return (
     <div className="space-y-4">
@@ -160,8 +174,10 @@ export function RecordsView({
                         {d.title} {r.verifiedAt ? <Badge tone="good">Verified</Badge> : <Badge>Not verified</Badge>}
                       </p>
                       <p className="text-muted">{d.detail}</p>
+                      {r.file && fileHref ? <FileLink href={fileHref(kind, r)} file={r.file} /> : null}
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      {onUpload && change ? <UploadButton label={`${r.file ? 'Replace' : 'Attach'} certificate for ${d.title}`} text={r.file ? 'Replace file' : 'Attach file'} onFile={(f) => onUpload(kind, r, f)} /> : null}
                       {onVerify ? (
                         <Button variant="secondary" onClick={() => onVerify(kind, r)}>
                           {r.verifiedAt ? 'Unverify' : 'Verify'}
@@ -527,5 +543,53 @@ export function FactsLine({ f }: { f: Facts }) {
       From the records for this period: {f.research} research entries ({f.indexedResearch} indexed), {f.programmes} development programmes ({f.programmeDays} days),{' '}
       {f.lecturesTaken} lectures taken, {f.leaveDays} days of leave.
     </p>
+  );
+}
+
+/** A link that downloads a staff member's document. */
+export function FileLink({ href, file }: { href: string; file: StaffFile }) {
+  return (
+    <p>
+      <a href={href} className="text-brand hover:underline">
+        {file.name}
+      </a>{' '}
+      <span className="text-muted">({Math.max(1, Math.round(file.sizeBytes / 1024))} KB)</span>
+    </p>
+  );
+}
+
+/** A button that picks a PDF, PNG or JPEG and hands it on; errors show beside it. */
+export function UploadButton({ label, text, onFile }: { label: string; text: string; onFile: (file: File) => Promise<unknown> }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <span className="inline-flex flex-col items-end gap-1">
+      <input
+        ref={input}
+        type="file"
+        aria-label={label}
+        accept="application/pdf,image/png,image/jpeg"
+        className="sr-only"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          setBusy(true);
+          setError(null);
+          try {
+            await onFile(f);
+          } catch (err) {
+            setError(errorText(err));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+      <Button variant="secondary" busy={busy} onClick={() => input.current?.click()}>
+        {text}
+      </Button>
+      {error ? <span role="alert" className="text-xs text-red-700">{error}</span> : null}
+    </span>
   );
 }

@@ -82,12 +82,14 @@ export function query(params: Record<string, string | number | undefined | null>
 }
 
 /** Uploads one file as the request body (the server checks its type from the bytes). */
-export async function upload<T>(path: string, file: File): Promise<T> {
+export async function upload<T>(path: string, file: File, ifMatch?: number): Promise<T> {
   let res: Response;
+  const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': 'application/octet-stream', 'X-CSRF-Token': csrfToken(), 'X-File-Name': encodeURIComponent(file.name) };
+  if (ifMatch !== undefined) headers['If-Match'] = `"${ifMatch}"`;
   try {
     res = await fetch(`/api/v1${path}`, {
       method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/octet-stream', 'X-CSRF-Token': csrfToken(), 'X-File-Name': encodeURIComponent(file.name) },
+      headers,
       credentials: 'same-origin',
       body: file,
     });

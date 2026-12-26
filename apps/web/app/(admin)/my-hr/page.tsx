@@ -5,11 +5,11 @@ import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import {
   APPRAISAL_STATUS, type Balance, BalancesTable, CATEGORY, type Criterion, type Facts, FactsLine, type HrRecord, LEAVE_STATUS, LeaveDialog, leaveDates,
-  type LeaveRow, type RecordKind, RecordDialog, type Records, RecordsView, ScoreTable, Status,
+  FileLink, type LeaveRow, type RecordKind, RecordDialog, type Records, RecordsView, ScoreTable, Status, UploadButton,
 } from '@/components/hr';
 import { MyTax } from '@/components/income-tax';
 import { Alert, Button, Dialog, Field, Input, PageHeader, Textarea } from '@/components/ui';
-import { api, post } from '@/lib/api';
+import { api, post, upload } from '@/lib/api';
 import { type AttendanceCell, type AttendanceDay, type AttendanceTotals, cellText, thisMonth, TotalsText } from '@/components/staff-attendance';
 
 interface Appraisal {
@@ -139,12 +139,27 @@ function Profile({ s, reload }: { s: Mine; reload: () => void }) {
                       {l.decisionNote ? ` · ${l.decidedBy}: ${l.decisionNote}` : ''}
                       {l.cancelReason ? ` · ${l.cancelReason}` : ''}
                     </p>
+                    {l.file ? <FileLink href={`/api/v1/me/hr/leave/${l.id}/file`} file={l.file} /> : null}
+                    {l.documentNeeded && !l.file && ['pending', 'approved'].includes(l.status) ? <p className="text-amber-800">This leave needs a supporting document, such as a medical certificate.</p> : null}
                   </div>
+                  <div className="flex flex-wrap items-start gap-2">
+                  {['pending', 'approved'].includes(l.status) ? (
+                    <UploadButton
+                      label={`${l.file ? 'Replace' : 'Attach'} document for ${l.typeName} ${l.fromDate}`}
+                      text={l.file ? 'Replace document' : 'Attach document'}
+                      onFile={async (f) => {
+                        await upload(`/me/hr/leave/${l.id}/file`, f);
+                        setNotice({ tone: 'success', text: 'Document attached.' });
+                        reload();
+                      }}
+                    />
+                  ) : null}
                   {l.status === 'pending' || (l.status === 'approved' && l.fromDate > new Date().toISOString().slice(0, 10)) ? (
                     <Button variant="secondary" onClick={() => void act(() => post(`/me/hr/leave/${l.id}/withdraw`), l.status === 'pending' ? 'Request withdrawn.' : 'Leave cancelled.')}>
                       {l.status === 'pending' ? 'Withdraw' : 'Cancel leave'}
                     </Button>
                   ) : null}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -162,6 +177,16 @@ function Profile({ s, reload }: { s: Mine; reload: () => void }) {
         onEdit={active ? (kind, existing) => setRecord({ kind, existing }) : undefined}
         onDelete={active ? (kind, rec) => void act(() => api('DELETE', `/me/hr/records/${kind}/${rec.id}`, { ifMatch: rec.version }), 'Removed.') : undefined}
         canChange={() => true}
+        fileHref={(kind, rec) => `/api/v1/me/hr/records/${kind}/${rec.id}/file`}
+        onUpload={
+          active
+            ? async (kind, rec, f) => {
+                await upload(`/me/hr/records/${kind}/${rec.id}/file`, f, rec.version);
+                setNotice({ tone: 'success', text: rec.verifiedAt ? 'File attached. HR will verify the entry again.' : 'File attached. HR will verify it.' });
+                reload();
+              }
+            : undefined
+        }
       />
       <RecordDialog
         kind={record?.kind ?? null}

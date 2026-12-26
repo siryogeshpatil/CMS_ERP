@@ -1,16 +1,11 @@
-import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccessContext, Target } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
-import { conflict, notFound, Problem, unprocessable } from '../common/problem';
+import { conflict, notFound, Problem } from '../common/problem';
 import { uuid } from '../common/validation';
-import { cleanName, detect } from '../files/detect';
+import { checkDocument } from '../files/document-file';
 import { FileStore } from '../files/file-store';
-
-/** Scans and photos: PDF, PNG or JPEG, up to this size. */
-const MAX_BYTES = 5 * 1024 * 1024;
-const KINDS = ['pdf', 'png', 'jpg'];
 
 export const typeCreate = z.strictObject({
   institutionId: uuid,
@@ -226,14 +221,7 @@ export class StudentDocumentsService {
   }
 
   private check(content: unknown, rawName: string | undefined) {
-    if (!Buffer.isBuffer(content) || content.length === 0) throw unprocessable('No file', [{ path: 'file', message: 'send the file contents as the request body' }]);
-    if (content.length > MAX_BYTES) throw unprocessable('File too large', [{ path: 'file', message: 'a document can be at most 5 MB' }]);
-    const found = detect(content);
-    if (!found || !KINDS.includes(found.kind)) throw unprocessable('Unknown file type', [{ path: 'file', message: 'send a PDF, PNG or JPEG file' }]);
-    return {
-      content, kind: found.kind, mediaType: found.mediaType, name: cleanName(rawName, found.kind), size: content.length,
-      sha: createHash('sha256').update(content).digest('hex'),
-    };
+    return checkDocument(content, rawName);
   }
 
   private portal<T>(access: AccessContext, fn: (tx: Tx) => Promise<T>) {

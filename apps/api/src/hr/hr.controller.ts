@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
-import type { Response } from 'express';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Req, Res, StreamableFile } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { Access, RequirePermission } from '../auth/decorators';
@@ -13,6 +13,13 @@ import { HrService } from './hr.service';
 const VIEW = ['hrm.staff.view', 'hrm.staff.manage'];
 const MANAGE = 'hrm.staff.manage';
 const kindOf = (k: string) => parse(S.recordKind, k);
+
+function download(res: Response, f: { content: Buffer; mediaType: string; name: string }) {
+  res.setHeader('Content-Type', f.mediaType);
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  return new StreamableFile(f.content);
+}
 
 @Controller('hr')
 export class HrController {
@@ -92,6 +99,17 @@ export class StaffRecordsController {
   verify(@Access() a: AccessContext, @Param('kind') kind: string, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown) {
     return this.s.verifyRecord(a, kindOf(kind), parseId(id), parseIfMatch(m), parse(z.strictObject({ verified: z.boolean() }), b).verified);
   }
+
+  /** The file is the request body, with its name in X-File-Name. */
+  @Post(':id/file') @HttpCode(200) @RequirePermission(MANAGE)
+  attach(@Access() a: AccessContext, @Param('kind') kind: string, @Param('id') id: string, @Headers('if-match') m: string, @Req() req: Request, @Headers('x-file-name') name?: string) {
+    return this.s.attachRecordFile(a, kindOf(kind), parseId(id), parseIfMatch(m), req.body, name, false);
+  }
+
+  @Get(':id/file') @RequirePermission(...VIEW)
+  async file(@Access() a: AccessContext, @Param('kind') kind: string, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return download(res, await this.s.recordFile(a, kindOf(kind), parseId(id), false));
+  }
 }
 
 @Controller('leave-types')
@@ -164,6 +182,16 @@ export class LeaveRequestsController {
   @Post(':id/cancel') @HttpCode(200) @RequirePermission('hrm.leave.approve', MANAGE)
   cancel(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown) {
     return this.s.cancelLeave(a, parseId(id), parseIfMatch(m), parse(S.reasonPost, b).reason);
+  }
+
+  @Post(':id/file') @HttpCode(200) @RequirePermission(MANAGE)
+  attach(@Access() a: AccessContext, @Param('id') id: string, @Req() req: Request, @Headers('x-file-name') name?: string) {
+    return this.s.attachLeaveFile(a, parseId(id), req.body, name, false);
+  }
+
+  @Get(':id/file') @RequirePermission(...VIEW, 'hrm.leave.approve')
+  async file(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return download(res, await this.s.leaveFile(a, parseId(id), false));
   }
 }
 
@@ -250,6 +278,26 @@ export class MyHrController {
   @Delete('records/:kind/:id') @HttpCode(204)
   async removeRecord(@Access() a: AccessContext, @Param('kind') kind: string, @Param('id') id: string, @Headers('if-match') m: string) {
     await this.s.removeRecord(a, kindOf(kind), parseId(id), parseIfMatch(m), true);
+  }
+
+  @Post('records/:kind/:id/file') @HttpCode(200)
+  attachRecordFile(@Access() a: AccessContext, @Param('kind') kind: string, @Param('id') id: string, @Headers('if-match') m: string, @Req() req: Request, @Headers('x-file-name') name?: string) {
+    return this.s.attachRecordFile(a, kindOf(kind), parseId(id), parseIfMatch(m), req.body, name, true);
+  }
+
+  @Get('records/:kind/:id/file')
+  async recordFile(@Access() a: AccessContext, @Param('kind') kind: string, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return download(res, await this.s.recordFile(a, kindOf(kind), parseId(id), true));
+  }
+
+  @Post('leave/:id/file') @HttpCode(200)
+  attachLeaveFile(@Access() a: AccessContext, @Param('id') id: string, @Req() req: Request, @Headers('x-file-name') name?: string) {
+    return this.s.attachLeaveFile(a, parseId(id), req.body, name, true);
+  }
+
+  @Get('leave/:id/file')
+  async leaveFile(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return download(res, await this.s.leaveFile(a, parseId(id), true));
   }
 
   @Post(':staffId/leave')
