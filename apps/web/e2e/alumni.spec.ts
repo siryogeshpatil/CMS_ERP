@@ -126,3 +126,35 @@ test('Rohan’s gift to the scholarship fund gets a receipt, and the report coun
   await expect(page.getByRole('row', { name: `Class of ${YEAR}` })).toContainText('1');
   await expect(page.getByRole('row', { name: `Received in ${YEAR}` })).toContainText('₹10,000.00');
 });
+
+test('the office starts a Pune chapter, Rohan joins it on his phone, and the office sees him in it', async ({ page, browser }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Chapters', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Alumni chapters' })).toBeVisible();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('button', { name: 'New chapter' }).click();
+  const d = page.getByRole('dialog');
+  await d.getByLabel('Name').fill('Pune chapter');
+  await d.getByLabel('City').fill('Pune');
+  await d.getByLabel('About the chapter').fill('Meets on the first Saturday of the month');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await expect(page.getByRole('row', { name: 'Pune chapter' })).toContainText('Pune');
+
+  const phone = await browser.newPage();
+  await asRohan(phone);
+  const chapter = phone.getByRole('region', { name: 'Chapters' }).getByRole('listitem', { name: 'Pune chapter' });
+  await expect(chapter).toContainText('0 members');
+  await chapter.getByRole('button', { name: 'Join' }).click();
+  await expect(phone.getByText('You joined the Pune chapter.')).toBeVisible();
+  await expect(chapter).toContainText('Member');
+  await expect(chapter).toContainText('1 member');
+  await phone.close();
+
+  await page.reload();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  const row = page.getByRole('row', { name: 'Pune chapter' });
+  await expect(row).toContainText('1');
+  await row.getByRole('button', { name: 'See members' }).click();
+  await expect(page.getByRole('dialog').getByRole('list', { name: 'Members' })).toContainText('Rohan Deshmukh, class of');
+});

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { Access, RequirePermission } from '../auth/decorators';
 import { withEtag } from '../common/http';
-import { parse, parseId, parseIfMatch } from '../common/validation';
+import { parse, parseId, parseIfMatch, uuid } from '../common/validation';
 import * as S from './alumni.service';
 import { AlumniService } from './alumni.service';
 
@@ -109,6 +109,31 @@ export class AlumniEventsController {
   }
 }
 
+@Controller('alumni-chapters')
+export class AlumniChaptersController {
+  constructor(private readonly s: AlumniService) {}
+
+  @Get() @RequirePermission(...VIEW)
+  list(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.listChapters(a, parse(z.object({ institutionId: uuid }), q).institutionId);
+  }
+
+  @Get(':id') @RequirePermission(...VIEW)
+  get(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.getChapter(a, parseId(id));
+  }
+
+  @Post() @RequirePermission(MANAGE)
+  async create(@Access() a: AccessContext, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.createChapter(a, parse(S.chapterFields, b)));
+  }
+
+  @Patch(':id') @RequirePermission(MANAGE)
+  async update(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
+    return withEtag(res, await this.s.updateChapter(a, parseId(id), parseIfMatch(m), parse(S.chapterUpdate, b)));
+  }
+}
+
 @Controller('alumni-contributions')
 export class AlumniContributionsController {
   constructor(private readonly s: AlumniService) {}
@@ -171,6 +196,16 @@ export class MyAlumniController {
   @Post(':id/contributions/:cid/withdraw') @RequirePermission(SELF)
   withdraw(@Access() a: AccessContext, @Param('id') id: string, @Param('cid') cid: string) {
     return this.s.withdrawPledge(a, parseId(id), parseId(cid));
+  }
+
+  @Post(':id/chapters/:cid/join') @RequirePermission(SELF)
+  join(@Access() a: AccessContext, @Param('id') id: string, @Param('cid') cid: string) {
+    return this.s.joinChapter(a, parseId(id), parseId(cid));
+  }
+
+  @Post(':id/chapters/:cid/leave') @RequirePermission(SELF)
+  leave(@Access() a: AccessContext, @Param('id') id: string, @Param('cid') cid: string) {
+    return this.s.leaveChapter(a, parseId(id), parseId(cid));
   }
 
   @Get(':id/directory') @RequirePermission(SELF)

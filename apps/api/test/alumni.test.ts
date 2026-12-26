@@ -348,3 +348,61 @@ describe('contributions', () => {
     expect(r.body.pledged).toEqual({ pledges: 1, amount: 0 });
   });
 });
+
+describe('chapters', () => {
+  it('keeps chapters by city that alumni join themselves, showing fellow members only if they are listed', async () => {
+    const pune = { institutionId: w.institutions.a, name: 'Pune chapter', city: 'Pune', description: 'Meets on the first Saturday' };
+    expect((await faculty.post('/alumni-chapters', pune)).status).toBe(403);
+    const c = await instA.post('/alumni-chapters', pune);
+    expect(c.status, JSON.stringify(c.body)).toBe(201);
+    ids.pune = c.body.id;
+    expect((await instA.post('/alumni-chapters', { ...pune, name: 'PUNE Chapter' })).status).toBe(409);
+    expect((await instC.get(`/alumni-chapters/${ids.pune}`)).status).toBe(404);
+    const blr = await instA.post('/alumni-chapters', { institutionId: w.institutions.a, name: 'Bengaluru chapter', city: 'Bengaluru' });
+    ids.blr = blr.body.id;
+    expect((await instA.patch(`/alumni-chapters/${ids.blr}`, { active: false }, blr.body.version)).body.active).toBe(false);
+    expect((await instA.get(`/alumni-chapters?institutionId=${w.institutions.a}`)).body.data.map((x: { name: string }) => x.name)).toEqual(['Pune chapter', 'Bengaluru chapter']);
+
+    // Only active chapters are offered.
+    expect((await mine('s1')).chapters).toEqual([expect.objectContaining({ name: 'Pune chapter', city: 'Pune', joined: false, members: 0, fellows: null })]);
+    const join = (k: string, chapter: string, id = ids[`alu_${k}`]) => people[k].post(`/me/alumni/${id}/chapters/${chapter}/join`);
+    expect((await join('s1', ids.pune)).status).toBe(201);
+    expect((await join('s1', ids.pune)).status).toBe(201); // joining twice changes nothing
+    expect((await join('s2', ids.blr)).status).toBe(404);
+    expect((await join('s2', ids.pune, ids.alu_s1)).status).toBe(404);
+    const both = await join('s2', ids.pune);
+    expect(both.body.data[0].chapters[0]).toMatchObject({ joined: true, members: 2 });
+    // Asha sees Bala, who is listed in the directory; neither sees contact details.
+    const asha = (await mine('s1')).chapters[0];
+    expect(asha.fellows).toEqual([{ name: 'Bala Rao', graduationYear: YEAR, organisation: null, designation: 'Engineer' }]);
+    // Staff see every member.
+    expect((await instA.get(`/alumni-chapters/${ids.pune}`)).body.memberList.map((m: { name: string }) => m.name)).toEqual(['Asha Rao', 'Bala Rao']);
+
+    // A chapter event is announced to, shown to and open to the chapter's members only.
+    const ev = {
+      institutionId: w.institutions.a, title: 'Pune chapter dinner', kind: 'networking', startsAt: hours(72), endsAt: hours(75), registerUntil: hours(60),
+      venue: 'Hotel Shreyas, Pune', chapterId: ids.pune,
+    };
+    const other = (await instC.post('/alumni-chapters', { institutionId: w.institutions.c, name: 'Nashik chapter', city: 'Nashik' })).body.id;
+    expect((await instA.post('/alumni-events', { ...ev, chapterId: other })).status).toBe(422);
+    const dinner = await instA.post('/alumni-events', ev);
+    expect(dinner.status, JSON.stringify(dinner.body)).toBe(201);
+    expect(dinner.body).toMatchObject({ chapterId: ids.pune, chapterName: 'Pune chapter' });
+    const leave = (k: string) => people[k].post(`/me/alumni/${ids[`alu_${k}`]}/chapters/${ids.pune}/leave`);
+    expect((await leave('s2')).status).toBe(201);
+    expect((await leave('s2')).status).toBe(409);
+    const before = (await inbox(people.s1, 'alumni.event')).length;
+    const pub = await instA.postIf(`/alumni-events/${dinner.body.id}/publish`, dinner.body.version);
+    expect(pub.body.notified).toBe(1);
+    expect(await inbox(people.s1, 'alumni.event')).toHaveLength(before + 1);
+    expect((await instA.patch(`/alumni-events/${dinner.body.id}`, { chapterId: null }, pub.body.event.version)).status).toBe(409);
+    expect((await mine('s2')).events.map((e: { id: string }) => e.id)).not.toContain(dinner.body.id);
+    expect((await people.s2.post(`/me/alumni/${ids.alu_s2}/events/${dinner.body.id}/register`, { guests: 0 })).status).toBe(404);
+    const reg = await people.s1.post(`/me/alumni/${ids.alu_s1}/events/${dinner.body.id}/register`, { guests: 0 });
+    expect(reg.status, JSON.stringify(reg.body)).toBe(201);
+    expect(reg.body.data[0].events.find((e: { id: string }) => e.id === dinner.body.id).chapter).toBe('Pune chapter');
+
+    const audited = await owner(async (c) => (await c.query(`select distinct entity_type from ops.audit_logs where entity_type like 'alu.chapter%'`)).rows.map((r) => r.entity_type));
+    expect(audited.sort()).toEqual(['alu.chapter_members', 'alu.chapters']);
+  });
+});

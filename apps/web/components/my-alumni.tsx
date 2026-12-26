@@ -24,6 +24,17 @@ interface MyEvent {
   placesLeft: number | null;
   canRegister: boolean;
   registration: { status: string; guests: number; registeredAt: string } | null;
+  chapter: string | null;
+}
+interface MyChapter {
+  id: string;
+  name: string;
+  city: string;
+  description: string;
+  active: boolean;
+  members: number;
+  joined: boolean;
+  fellows: { name: string; graduationYear: number; organisation: string | null; designation: string | null }[] | null;
 }
 interface MyRecord {
   id: string;
@@ -46,6 +57,7 @@ interface MyRecord {
   contactConsent: boolean;
   directoryConsent: boolean;
   events: MyEvent[];
+  chapters: MyChapter[];
   contributions: { id: string; kind: string; purpose: string; amount: number | null; description: string | null; status: string; receiptNo: string | null; receivedOn: string | null }[];
 }
 
@@ -86,6 +98,7 @@ export function MyAlumni() {
       </section>
       {notice ? <Alert tone="success">{notice}</Alert> : null}
       <Profile key={`${a.id}-${a.version}`} a={a} onSaved={(next) => apply(next, 'Your details are saved.')} />
+      <Chapters a={a} onChange={apply} />
       <Events a={a} onChange={apply} />
       <Contributions a={a} onChange={apply} />
       <Directory a={a} />
@@ -179,6 +192,73 @@ function Profile({ a, onSaved }: { a: MyRecord; onSaved: (next: { data: MyRecord
   );
 }
 
+function Chapters({ a, onChange }: { a: MyRecord; onChange: (next: { data: MyRecord[] }, message: string) => void }) {
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const act = async (c: MyChapter, join: boolean) => {
+    setBusy(c.id);
+    setError(null);
+    try {
+      onChange(await post<{ data: MyRecord[] }>(`/me/alumni/${a.id}/chapters/${c.id}/${join ? 'join' : 'leave'}`, {}), join ? `You joined the ${c.name}.` : `You left the ${c.name}.`);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy('');
+    }
+  };
+  if (!a.chapters?.length) return null;
+  return (
+    <section aria-label="Chapters">
+      <h2 className="mb-1 font-semibold text-navy">Chapters</h2>
+      <p className="mb-2 text-sm text-muted">
+        Join the chapter where you live to hear of its meet-ups. Members see each other&apos;s names only if they are listed in the alumni directory.
+      </p>
+      {error ? (
+        <div className="mb-2">
+          <Alert>{error}</Alert>
+        </div>
+      ) : null}
+      <ul className="space-y-3">
+        {a.chapters.map((c) => (
+          <li key={c.id} aria-label={c.name} className="rounded-lg border border-line bg-white p-4 text-sm">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="font-medium">
+                  {c.name} {c.joined ? <Badge tone="good">Member</Badge> : null}
+                </p>
+                <p className="text-muted">
+                  {c.city} · {c.members} {c.members === 1 ? 'member' : 'members'}
+                  {c.active ? '' : ' · No longer active'}
+                </p>
+              </div>
+              {c.joined ? (
+                <Button variant="secondary" busy={busy === c.id} onClick={() => void act(c, false)}>
+                  Leave
+                </Button>
+              ) : c.active ? (
+                <Button busy={busy === c.id} onClick={() => void act(c, true)}>
+                  Join
+                </Button>
+              ) : null}
+            </div>
+            {c.description ? <p className="mt-2 whitespace-pre-line">{c.description}</p> : null}
+            {c.fellows?.length ? (
+              <ul aria-label="Fellow members" className="mt-2 list-inside list-disc">
+                {c.fellows.map((f, i) => (
+                  <li key={i}>
+                    {f.name}, class of {f.graduationYear}
+                    {f.designation || f.organisation ? ` · ${[f.designation, f.organisation].filter(Boolean).join(', ')}` : ''}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Events({ a, onChange }: { a: MyRecord; onChange: (next: { data: MyRecord[] }, message: string) => void }) {
   const [guests, setGuests] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -208,7 +288,10 @@ function Events({ a, onChange }: { a: MyRecord; onChange: (next: { data: MyRecor
               <li key={e.id} aria-label={e.title} className="rounded-lg border border-line bg-white p-4 text-sm">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <p className="font-medium">{e.title}</p>
+                    <p className="font-medium">
+                      {e.title}
+                      {e.chapter ? <span className="ml-2 font-normal text-muted">For the {e.chapter}</span> : null}
+                    </p>
                     <p className="text-muted">
                       {EVENT_KIND[e.kind]} · {fmtDateTime(e.startsAt)} · {[e.venue, e.onlineUrl].filter(Boolean).join(' · ')}
                     </p>

@@ -95,6 +95,8 @@ const eventShape = {
   registerUntil: iso,
   yearFrom: year.nullable(),
   yearTo: year.nullable(),
+  /** An event for one chapter is open only to its members. */
+  chapterId: uuid.nullable(),
 };
 export const eventFields = z.strictObject({
   institutionId: uuid,
@@ -106,11 +108,24 @@ export const eventFields = z.strictObject({
   maxGuests: eventShape.maxGuests.default(0),
   yearFrom: eventShape.yearFrom.default(null),
   yearTo: eventShape.yearTo.default(null),
+  chapterId: eventShape.chapterId.default(null),
 });
 export const eventUpdate = z.strictObject(Object.fromEntries(Object.entries(eventShape).map(([k, v]) => [k, v.optional()])) as {
   [K in keyof typeof eventShape]: z.ZodOptional<(typeof eventShape)[K]>;
 });
 export const eventQuery = z.object({ institutionId: uuid.optional(), status: z.enum(['draft', 'published', 'cancelled', 'completed']).optional() });
+export const chapterFields = z.strictObject({
+  institutionId: uuid,
+  name: z.string().trim().min(2).max(120),
+  city: z.string().trim().min(2).max(100),
+  description: z.string().trim().max(2000).default(''),
+});
+export const chapterUpdate = z.strictObject({
+  name: z.string().trim().min(2).max(120).optional(),
+  city: z.string().trim().min(2).max(100).optional(),
+  description: z.string().trim().max(2000).optional(),
+  active: z.boolean().optional(),
+});
 export const attendancePut = z.strictObject({ alumniIds: z.array(uuid).max(10_000) });
 
 const contributionShape = {
@@ -169,11 +184,17 @@ const ALUMNI = `
 const EVENT = `
   select ev.id, ev.version, ev.group_id as "groupId", ev.institution_id as "institutionId", ev.title, ev.description, ev.kind, ev.starts_at as "startsAt",
          ev.ends_at as "endsAt", ev.venue, ev.online_url as "onlineUrl", ev.capacity, ev.max_guests as "maxGuests", ev.register_until as "registerUntil",
-         ev.year_from as "yearFrom", ev.year_to as "yearTo", ev.status, ev.published_at as "publishedAt", ev.cancel_reason as "cancelReason",
+         ev.year_from as "yearFrom", ev.year_to as "yearTo", ev.chapter_id as "chapterId",
+         (select c.name from alu.chapters c where c.id = ev.chapter_id) as "chapterName", ev.status, ev.published_at as "publishedAt", ev.cancel_reason as "cancelReason",
          (select count(*)::int from alu.registrations r where r.event_id = ev.id and r.status <> 'cancelled') as registered,
          alu.headcount(ev.id) as headcount,
          (select count(*)::int from alu.registrations r where r.event_id = ev.id and r.status = 'attended') as attended
     from alu.events ev`;
+
+const CHAPTER = `
+  select c.id, c.version, c.group_id as "groupId", c.institution_id as "institutionId", c.name, c.city, c.description, c.active,
+         (select count(*)::int from alu.chapter_members m where m.chapter_id = c.id) as members
+    from alu.chapters c`;
 
 const CONTRIBUTION = `
   select c.id, c.version, c.group_id as "groupId", c.institution_id as "institutionId", c.alumni_id as "alumniId",
@@ -545,10 +566,10 @@ export class AlumniService {
       access.assert('alu.event.manage', { groupId, institutionId: input.institutionId });
       const { rows } = await tx.query(
         `insert into alu.events (group_id, institution_id, title, description, kind, starts_at, ends_at, venue, online_url, capacity, max_guests, register_until,
-                                 year_from, year_to, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15) returning id`,
+                                 year_from, year_to, created_by, updated_by, chapter_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16) returning id`,
         [groupId, input.institutionId, input.title, input.description, input.kind, input.startsAt, input.endsAt, input.venue, input.onlineUrl, input.capacity,
-          input.maxGuests, input.registerUntil, input.yearFrom, input.yearTo, access.user.id],
+          input.maxGuests, input.registerUntil, input.yearFrom, input.yearTo, access.user.id, input.chapterId],
       );
       return this.eventDetail(tx, access, rows[0].id);
     });
@@ -565,10 +586,10 @@ export class AlumniService {
       }
       const r = await tx.query(
         `update alu.events set title = $3, description = $4, kind = $5, starts_at = $6, ends_at = $7, venue = $8, online_url = $9, capacity = $10,
-                max_guests = $11, register_until = $12, year_from = $13, year_to = $14, updated_by = $15
+                max_guests = $11, register_until = $12, year_from = $13, year_to = $14, updated_by = $15, chapter_id = $16
           where id = $1 and version = $2`,
         [id, version, v.title, v.description, v.kind, v.startsAt, v.endsAt, v.venue, v.onlineUrl, v.capacity, v.maxGuests, v.registerUntil, v.yearFrom,
-          v.yearTo, access.user.id],
+          v.yearTo, access.user.id, v.chapterId],
       );
       if (!r.rowCount) throw precondition();
       return this.eventDetail(tx, access, id);
@@ -689,7 +710,75 @@ export class AlumniService {
     });
   }
 
+  // ------------------------------------------------------------ chapters
+
+  listChapters(access: AccessContext, institutionId: string) {
+    return this.db.tx(access, async (tx) => {
+      const { rows } = await tx.query(`${CHAPTER} where c.institution_id = $1 order by c.active desc, c.city, c.name`, [institutionId]);
+      return { data: rows.filter((r) => this.canView(access, r)) };
+    });
+  }
+
+  getChapter(access: AccessContext, id: string) {
+    return this.db.tx(access, (tx) => this.chapterDetail(tx, access, id));
+  }
+
+  createChapter(access: AccessContext, input: z.infer<typeof chapterFields>) {
+    return this.run(access, 'Chapter', async (tx) => {
+      const groupId = await this.groupOf(tx, input.institutionId);
+      access.assert('alu.alumni.manage', { groupId, institutionId: input.institutionId });
+      const { rows } = await tx.query(
+        `insert into alu.chapters (group_id, institution_id, name, city, description, created_by, updated_by) values ($1, $2, $3, $4, $5, $6, $6) returning id`,
+        [groupId, input.institutionId, input.name, input.city, input.description, access.user.id],
+      );
+      return this.chapterDetail(tx, access, rows[0].id);
+    });
+  }
+
+  updateChapter(access: AccessContext, id: string, version: number, input: z.infer<typeof chapterUpdate>) {
+    return this.run(access, 'Chapter', async (tx) => {
+      const c = await this.chapter(tx, access, id);
+      access.assert('alu.alumni.manage', target(c));
+      const v = { ...c, ...input } as Row;
+      const r = await tx.query(
+        'update alu.chapters set name = $3, city = $4, description = $5, active = $6, updated_by = $7 where id = $1 and version = $2',
+        [id, version, v.name, v.city, v.description, v.active, access.user.id],
+      );
+      if (!r.rowCount) throw precondition();
+      return this.chapterDetail(tx, access, id);
+    });
+  }
+
+  private async chapter(tx: Tx, access: AccessContext, id: string) {
+    const { rows } = await tx.query(`${CHAPTER} where c.id = $1`, [id]);
+    if (!rows[0] || !this.canView(access, rows[0])) throw notFound('Chapter');
+    return rows[0] as Row & { version: number };
+  }
+
+  /** Those who can see alumni records see every member of a chapter. */
+  private async chapterDetail(tx: Tx, access: AccessContext, id: string) {
+    const c = await this.chapter(tx, access, id);
+    c.memberList = (
+      await tx.query(
+        `select a.id as "alumniId", concat_ws(' ', st.first_name, st.middle_name, st.last_name) as name, a.graduation_year as "graduationYear", a.city,
+                a.organisation, m.joined_at as "joinedAt"
+           from alu.chapter_members m join alu.alumni a on a.id = m.alumni_id join stu.students st on st.id = a.student_id
+          where m.chapter_id = $1 order by name`,
+        [id],
+      )
+    ).rows;
+    return c;
+  }
+
   // ------------------------------------------------------------ the alumnus's own record
+
+  joinChapter(access: AccessContext, id: string, chapterId: string) {
+    return this.myCall(access, 'Chapter', 'select portal.alumni_join_chapter($1, $2)', [id, chapterId]);
+  }
+
+  leaveChapter(access: AccessContext, id: string, chapterId: string) {
+    return this.myCall(access, 'Chapter', 'select portal.alumni_leave_chapter($1, $2)', [id, chapterId]);
+  }
 
   mine(access: AccessContext) {
     return this.db.tx(access, async (tx) => ({ data: (await tx.query('select portal.my_alumni() as x')).rows[0].x }));
@@ -846,7 +935,7 @@ export class AlumniService {
         const code = (e as { code?: string }).code;
         const msg = (e as Error).message ?? '';
         if (code === 'P0002') {
-          const names: Record<string, string> = { alumni: 'Alumni record', event: 'Event', contribution: 'Contribution' };
+          const names: Record<string, string> = { alumni: 'Alumni record', event: 'Event', contribution: 'Contribution', chapter: 'Chapter' };
           throw notFound(names[msg.split(' ')[0]] ?? what);
         }
         if (code === '22023') throw invalid(msg.charAt(0).toUpperCase() + msg.slice(1));
