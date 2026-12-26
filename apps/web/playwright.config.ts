@@ -87,6 +87,7 @@ export default defineConfig({
     { name: 'announcement-files', testMatch: 'announcement-files.spec.ts', dependencies: ['category-approvals'] },
     { name: 'document-expiry', testMatch: 'document-expiry.spec.ts', dependencies: ['announcement-files'] },
     { name: 'document-reminders', testMatch: 'document-reminders.spec.ts', dependencies: ['document-expiry'] },
+    { name: 'student-certificates', testMatch: 'student-certificates.spec.ts', dependencies: ['document-reminders'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { ConfirmAction, errorText, useResource } from '@/components/academics';
 import { PortalAccess } from '@/components/portal-access';
 import { EnrolDialog } from '@/components/enrol-dialog';
+import { StudentCertificates } from '@/components/student-certificates';
 import { StudentDocuments } from '@/components/student-documents';
 import { TransferDialog } from '@/components/transfers';
 import { FormDialog, numOrNull, orNull } from '@/components/form-dialog';
@@ -258,6 +259,7 @@ export default function StudentPage() {
       </section>
 
       {can('stu.document.view') && st.enrolments.length ? <StudentDocuments studentId={id} /> : null}
+      {st.enrolments.length ? <StudentCertificates studentId={id} /> : null}
 
       <Section title="Guardians" action={manage ? <Button variant="secondary" onClick={() => setDialog({ kind: 'guardian' })}>Add guardian</Button> : null}>
         {st.guardians.length === 0 ? <Empty>No guardians recorded.</Empty> : null}
