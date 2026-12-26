@@ -83,6 +83,49 @@ export class OnlinePaymentsService {
     return { id: started.id, payUrl: link.url };
   }
 
+  /** An alumnus pays a pledged gift of money; an open link for it is reused. */
+  async startGift(access: AccessContext, alumniId: string, contributionId: string) {
+    const gw = this.gateway.name;
+    if (!gw) throw unavailable();
+    const started = await this.mine(access, async (tx) => {
+      const id = (
+        await tx.query('select portal.alumni_start_online_payment($1, $2, $3, $4) as id', [alumniId, contributionId, gw, this.gateway.linkMinutes])
+      ).rows[0].id as string;
+      const o = (await tx.query(`select amount::float8 as amount, expires_at as "expiresAt", pay_url as "payUrl", purpose from portal.my_online_payment($1)`, [id])).rows[0];
+      const me = ((await tx.query('select portal.my_alumni() as x')).rows[0].x as { id: string; name: string; email: string | null; mobile: string | null }[]).find(
+        (x) => x.id === alumniId,
+      );
+      return { id, ...o, name: me?.name ?? '', email: me?.email ?? null, mobile: me?.mobile ?? null };
+    });
+    if (started.payUrl) return { id: started.id, payUrl: started.payUrl as string };
+    let link: { ref: string; url: string } | null = null;
+    let error: string | null = null;
+    try {
+      link = await this.gateway.createLink({
+        id: started.id,
+        amount: started.amount,
+        description: `Gift: ${started.purpose}`,
+        customer: { name: started.name, email: started.email, contact: started.mobile },
+        callbackUrl: `${this.callbackBase()}/portal/alumni/paid?payment=${started.id}`,
+        expiresAt: new Date(started.expiresAt),
+      });
+    } catch (e) {
+      error = (e as Error).message;
+      this.log.warn(`payment link for ${started.id} failed: ${error}`);
+    }
+    await this.mine(access, (tx) => tx.query('select portal.attach_payment_link($1, $2, $3, $4)', [started.id, link?.ref ?? null, link?.url ?? null, error]));
+    if (!link) throw new Problem(502, 'gateway-error', 'The payment gateway could not be reached', 'Please try again in a few minutes');
+    return { id: started.id, payUrl: link.url };
+  }
+
+  /** Whether the alumnus can pay gifts online, and their online payments. */
+  giftList(access: AccessContext, alumniId: string) {
+    return this.mine(access, async (tx) => {
+      const r = (await tx.query('select portal.alumni_online_payments($1) as x', [alumniId])).rows[0].x;
+      return { enabled: !!this.gateway.name && r.on === true, data: r.data };
+    });
+  }
+
   list(access: AccessContext, enrolmentId: string) {
     return this.mine(access, async (tx) => ({
       /** Whether the student can start a payment: the server has a gateway and the college has turned it on. */
@@ -152,13 +195,14 @@ export class OnlinePaymentsService {
     if (!o) throw notFound('Payment');
     if (o.status !== 'created') throw new Problem(409, 'conflict', 'Conflict', 'This payment is no longer open');
     const r = await this.settle('dev', o.gateway_ref, `devpay_${Date.now()}`, o.amount, 'callback', 'dev', { id });
-    return { ...r, next: `/portal/fees/paid?payment=${id}` };
+    const gift = (await this.db.tx(access, (tx) => tx.query('select contribution_id from portal.my_online_payment($1)', [id]))).rows[0]?.contribution_id;
+    return { ...r, next: gift ? `/portal/alumni/paid?payment=${id}` : `/portal/fees/paid?payment=${id}` };
   }
 
   devDetail(access: AccessContext, id: string) {
     if (this.gateway.name !== 'dev') throw unavailable();
     return this.db.tx(access, async (tx) => {
-      const o = (await tx.query(`select id, amount::float8 as amount, status, invoice_number as "invoiceNumber" from portal.my_online_payment($1)`, [id])).rows[0];
+      const o = (await tx.query(`select id, amount::float8 as amount, status, invoice_number as "invoiceNumber", purpose from portal.my_online_payment($1)`, [id])).rows[0];
       if (!o) throw notFound('Payment');
       return o;
     });
@@ -169,7 +213,8 @@ export class OnlinePaymentsService {
     return this.db.tx(access, async (tx) => {
       const o = (
         await tx.query(
-          `select id, enrolment_id as "enrolmentId", amount::float8 as amount, status, invoice_number as "invoiceNumber", receipt_id as "receiptId", receipt_no as "receiptNo", note
+          `select id, enrolment_id as "enrolmentId", amount::float8 as amount, status, invoice_number as "invoiceNumber", receipt_id as "receiptId", receipt_no as "receiptNo", note,
+                  contribution_id as "contributionId", alumni_id as "alumniId", purpose
              from portal.my_online_payment($1)`,
           [id],
         )
@@ -239,7 +284,9 @@ export class OnlinePaymentsService {
       } catch (e) {
         const code = (e as { code?: string }).code;
         const msg = (e as Error).message ?? '';
-        if (code === 'P0002') throw notFound(msg.startsWith('enrolment') ? 'Enrolment' : msg.startsWith('invoice') ? 'Invoice' : 'Payment');
+        if (code === 'P0002') throw notFound(
+            msg.startsWith('enrolment') ? 'Enrolment' : msg.startsWith('invoice') ? 'Invoice' : msg.startsWith('alumni') ? 'Alumni record' : msg.startsWith('contribution') ? 'Contribution' : 'Payment',
+          );
         if (code === '22023') throw new Problem(422, 'validation', 'Validation failed', msg.charAt(0).toUpperCase() + msg.slice(1));
         throw e;
       }

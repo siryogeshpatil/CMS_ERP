@@ -361,6 +361,18 @@ function Contributions({ a, onChange }: { a: MyRecord; onChange: (next: { data: 
       setBusy(false);
     }
   };
+  const online = useResource<{ enabled: boolean; data: { contributionId: string; status: string }[] }>(`/me/alumni/${a.id}/online-payments`);
+  const [paying, setPaying] = useState('');
+  const payOnline = async (id: string) => {
+    setPaying(id);
+    setError(null);
+    try {
+      window.location.assign((await post<{ payUrl: string }>(`/me/alumni/${a.id}/contributions/${id}/pay`, {})).payUrl);
+    } catch (err) {
+      setError(errorText(err));
+      setPaying('');
+    }
+  };
   const withdraw = async (id: string) => {
     setError(null);
     try {
@@ -392,6 +404,11 @@ function Contributions({ a, onChange }: { a: MyRecord; onChange: (next: { data: 
               </span>
               <span className="flex items-center gap-2">
                 <StatusBadge map={CONTRIBUTION_STATUS} status={c.status} />
+                {c.status === 'pledged' && c.kind === 'monetary' && online.data?.enabled ? (
+                  <Button busy={paying === c.id} onClick={() => void payOnline(c.id)}>
+                    Pay online
+                  </Button>
+                ) : null}
                 {c.status === 'pledged' ? (
                   <Button variant="secondary" onClick={() => withdraw(c.id)}>
                     Withdraw
