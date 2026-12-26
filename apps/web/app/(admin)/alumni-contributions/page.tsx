@@ -67,7 +67,7 @@ export default function AlumniContributionsPage() {
                   </td>
                   <td className="px-4 py-2">
                     {c.purpose}
-                    {c.pledgedBySelf ? <p className="text-muted">Pledged in the alumni portal</p> : null}
+                    {c.startedOnline ? <p className="text-muted">Given online in the alumni portal</p> : c.pledgedBySelf ? <p className="text-muted">Pledged in the alumni portal</p> : null}
                   </td>
                   <td className="px-4 py-2">
                     {CONTRIBUTION_KIND[c.kind]}: {c.amount !== null ? rupees(c.amount) : c.description}

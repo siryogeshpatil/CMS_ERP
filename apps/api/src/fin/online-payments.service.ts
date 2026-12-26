@@ -15,6 +15,14 @@ export const startPost = z.strictObject({
     .refine((v) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6, 'at most two decimals')
     .optional(),
 });
+export const givePost = z.strictObject({
+  purpose: z.string().trim().min(2).max(200),
+  amount: z
+    .number()
+    .min(1)
+    .max(10_000_000)
+    .refine((v) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6, 'at most two decimals'),
+});
 export const callbackPost = z.strictObject({
   razorpay_payment_id: z.string().min(3).max(100),
   razorpay_payment_link_id: z.string().min(3).max(100),
@@ -84,13 +92,24 @@ export class OnlinePaymentsService {
   }
 
   /** An alumnus pays a pledged gift of money; an open link for it is reused. */
-  async startGift(access: AccessContext, alumniId: string, contributionId: string) {
+  startGift(access: AccessContext, alumniId: string, contributionId: string) {
+    return this.gift(access, alumniId, (tx, gw) =>
+      tx.query('select portal.alumni_start_online_payment($1, $2, $3, $4) as id', [alumniId, contributionId, gw, this.gateway.linkMinutes]),
+    );
+  }
+
+  /** An alumnus gives online straight away, without pledging first. */
+  giveOnline(access: AccessContext, alumniId: string, input: z.infer<typeof givePost>) {
+    return this.gift(access, alumniId, (tx, gw) =>
+      tx.query('select portal.alumni_give_online($1, $2, $3, $4, $5) as id', [alumniId, input.purpose, input.amount.toFixed(2), gw, this.gateway.linkMinutes]),
+    );
+  }
+
+  private async gift(access: AccessContext, alumniId: string, begin: (tx: Tx, gateway: string) => Promise<{ rows: { id: string }[] }>) {
     const gw = this.gateway.name;
     if (!gw) throw unavailable();
     const started = await this.mine(access, async (tx) => {
-      const id = (
-        await tx.query('select portal.alumni_start_online_payment($1, $2, $3, $4) as id', [alumniId, contributionId, gw, this.gateway.linkMinutes])
-      ).rows[0].id as string;
+      const id = (await begin(tx, gw)).rows[0].id as string;
       const o = (await tx.query(`select amount::float8 as amount, expires_at as "expiresAt", pay_url as "payUrl", purpose from portal.my_online_payment($1)`, [id])).rows[0];
       const me = ((await tx.query('select portal.my_alumni() as x')).rows[0].x as { id: string; name: string; email: string | null; mobile: string | null }[]).find(
         (x) => x.id === alumniId,

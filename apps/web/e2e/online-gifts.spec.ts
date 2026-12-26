@@ -46,3 +46,30 @@ test('Rohan pledges a gift on his phone, pays it online and gets the receipt, an
   await expect(row).toContainText('Paid online');
   await expect(row).toContainText('online · devpay_');
 });
+
+test('Rohan gives online on his phone without pledging first, and the office sees it was given online', async ({ page, browser }) => {
+  const phone = await browser.newPage();
+  await phone.setViewportSize({ width: 360, height: 740 });
+  await phone.goto('/login');
+  await phone.getByLabel('Email').fill(rohan.email);
+  await phone.getByLabel('Password').fill(rohan.password);
+  await phone.getByRole('button', { name: 'Sign in' }).click();
+  await phone.getByRole('link', { name: 'Alumni', exact: true }).click();
+  const gifts = phone.getByRole('region', { name: 'Give back' });
+  await gifts.getByLabel('Purpose').fill('Hostel renovation');
+  await gifts.getByLabel('Amount (₹)').fill('2000');
+  await gifts.getByRole('button', { name: 'Give online now' }).click();
+  await expect(phone.getByText('Pretend payment gateway')).toBeVisible();
+  await expect(phone.getByText('Gift: Hostel renovation.')).toBeVisible();
+  await phone.getByRole('button', { name: 'Pay now' }).click();
+  await expect(phone.getByRole('status')).toContainText('Thank you. ₹2,000.00 received for Hostel renovation. Receipt');
+  await phone.getByRole('link', { name: 'Back to my alumni record' }).click();
+  await expect(phone.getByRole('region', { name: 'Give back' }).getByRole('listitem').filter({ hasText: 'Hostel renovation' })).toContainText('Received');
+  await phone.close();
+
+  await signIn(page, E2E.admin.email, E2E.admin.password, readFileSync(MFA_FILE, 'utf8').trim());
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Contributions', exact: true }).click();
+  const row = page.getByRole('row', { name: 'Rohan Deshmukh: Hostel renovation' });
+  await expect(row).toContainText('Given online in the alumni portal');
+  await expect(row).toContainText('Paid online');
+});

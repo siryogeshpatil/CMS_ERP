@@ -283,4 +283,34 @@ describe('alumni gifts paid online', () => {
     expect((await instA.get(`/online-payments?institutionId=${w.institutions.a}`)).body.data.some((o: { id: string }) => o.id === started.body.id)).toBe(false);
     expect((await instB.get(`/alumni-contributions?alumniId=${me.id}`)).body.data).toEqual([]);
   });
+  it('lets an alumnus give online without pledging first, and keeps nothing when the college is not taking payments online', async () => {
+    const me = (await asha.get('/me/alumni')).body.data[0];
+    const give = (body: object, who = asha, alumni = me.id) => who.post(`/me/alumni/${alumni}/give`, body);
+    expect((await give({ purpose: 'Scholarship fund', amount: 0 })).status).toBe(422);
+    expect((await give({ purpose: 'Scholarship fund', amount: 10.005 })).status).toBe(422);
+    expect((await give({ purpose: 'Scholarship fund', amount: 500 }, chitra)).status).toBe(403);
+    const count = async () => (await owner((c) => c.query('select count(*)::int as n from alu.contributions where alumni_id = $1', [me.id]))).rows[0].n;
+    const n = await count();
+    await owner((c) => c.query('update fin.settings set online_payments = false where institution_id = $1', [w.institutions.a]));
+    const off = await give({ purpose: 'Scholarship fund', amount: 500 });
+    expect(off.status).toBe(409);
+    expect(await count()).toBe(n);
+    await owner((c) => c.query('update fin.settings set online_payments = true where institution_id = $1', [w.institutions.a]));
+
+    const before = created.length;
+    const started = await give({ purpose: 'Scholarship fund', amount: 3000 });
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    expect(created).toHaveLength(before + 1);
+    expect(created.at(-1)?.body).toMatchObject({ amount: 300000, description: 'Gift: Scholarship fund' });
+    const mine = (await asha.get('/me/alumni')).body.data[0].contributions.find((c: { purpose: string }) => c.purpose === 'Scholarship fund');
+    expect(mine).toMatchObject({ kind: 'monetary', amount: 3000, status: 'pledged', startedOnline: true });
+    // Left half-way: paying later reuses the open link.
+    expect((await asha.post(`/me/alumni/${me.id}/contributions/${mine.id}/pay`, {})).body).toEqual(started.body);
+
+    const l = pay(started.body.payUrl.split('/').at(-1) as string);
+    expect((await hook(webhookOf(l), hmac(webhookOf(l), HOOK_SECRET))).body.outcome).toBe('paid');
+    const office = (await instA.get(`/alumni-contributions?alumniId=${me.id}`)).body.data.find((c: { id: string }) => c.id === mine.id);
+    expect(office).toMatchObject({ status: 'received', paymentMode: 'online', startedOnline: true, pledgedBySelf: true });
+    expect(office.receiptNo).toMatch(/-ALU-\d{4}-\d{5}$/);
+  });
 });
