@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { inWords, rupeesInWords } from '../src/alumni/receipt-pdf';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 
 let t: TestApp;
@@ -404,5 +405,68 @@ describe('chapters', () => {
 
     const audited = await owner(async (c) => (await c.query(`select distinct entity_type from ops.audit_logs where entity_type like 'alu.chapter%'`)).rows.map((r) => r.entity_type));
     expect(audited.sort()).toEqual(['alu.chapter_members', 'alu.chapters']);
+  });
+});
+
+describe('donation receipts', () => {
+  const pdfText = async (c: Client, url: string) => {
+    const r = await c.agent.get(`/api/v1${url}`).buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (d: Buffer) => chunks.push(d));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+    return { status: r.status, type: r.headers['content-type'], text: Buffer.isBuffer(r.body) ? r.body.toString('latin1') : '' };
+  };
+
+  it('writes amounts in words the Indian way', () => {
+    expect(inWords(2512345)).toBe('twenty-five lakh twelve thousand three hundred forty-five');
+    expect(inWords(110000000)).toBe('eleven crore');
+    expect(rupeesInWords(25000.5)).toBe('Rupees twenty-five thousand and fifty paise only');
+  });
+
+  it('prints the trust’s 80G registration on receipts for money received while it was valid', async () => {
+    const settings = { institutionId: w.institutions.a, legalName: 'Demo Education Trust', address: 'Shivajinagar, Pune 411005', pan: 'aaatd1234f',
+      registrationNo: 'AAATD1234FF20214', registrationFrom: '2021-04-01', registrationUntil: '2099-03-31', signatory: 'Treasurer', note: 'Cash gifts above Rs 2,000 do not qualify for a deduction.' };
+    expect((await faculty.get(`/alumni-receipt-settings?institutionId=${w.institutions.a}`)).status).toBe(403);
+    expect((await instC.get(`/alumni-receipt-settings?institutionId=${w.institutions.a}`)).status).toBe(404);
+    expect((await accounts.put('/alumni-receipt-settings', { ...settings, pan: 'ABC' })).status).toBe(422);
+    expect((await accounts.put('/alumni-receipt-settings', { ...settings, registrationUntil: '2020-01-01' })).status).toBe(422);
+    const s = await accounts.put('/alumni-receipt-settings', settings);
+    expect(s.status, JSON.stringify(s.body)).toBe(200);
+    expect(s.body).toMatchObject({ version: 1, pan: 'AAATD1234F', registrationFrom: '2021-04-01' });
+    expect((await accounts.put('/alumni-receipt-settings', settings)).status).toBe(428);
+
+    const received = (await accounts.get(`/alumni-contributions?alumniId=${ids.alu_s1}&status=received`)).body.data;
+    const money = received.find((c: { kind: string }) => c.kind === 'monetary');
+    const time = received.find((c: { kind: string }) => c.kind === 'service');
+    const r = await pdfText(accounts, `/alumni-contributions/${money.id}/receipt`);
+    expect(r.status).toBe(200);
+    expect(r.type).toBe('application/pdf');
+    expect(r.text.startsWith('%PDF')).toBe(true);
+    for (const s of ['Donation receipt', 'Demo Education Trust', money.receiptNo, 'AAATD1234F', 'AAATD1234FF20214', 'twenty-five', 'Treasurer', 'was received while the registration']) {
+      expect(r.text).toContain(s);
+    }
+    expect((await pdfText(accounts, `/alumni-contributions/${time.id}/receipt`)).text).toContain('Acknowledgement of a contribution');
+    const pledged = (await accounts.get(`/alumni-contributions?alumniId=${ids.alu_s2}&status=pledged`)).body.data[0];
+    expect((await pdfText(accounts, `/alumni-contributions/${pledged.id}/receipt`)).status).toBe(404);
+    expect((await pdfText(instC, `/alumni-contributions/${money.id}/receipt`)).status).toBe(404);
+    expect((await pdfText(faculty, `/alumni-contributions/${money.id}/receipt`)).status).toBe(403);
+
+    // The alumnus downloads their own receipt, and only their own.
+    expect((await pdfText(people.s1, `/me/alumni/${ids.alu_s1}/contributions/${money.id}/receipt`)).text).toContain(money.receiptNo);
+    expect((await pdfText(people.s2, `/me/alumni/${ids.alu_s2}/contributions/${money.id}/receipt`)).status).toBe(404);
+    expect((await pdfText(people.s2, `/me/alumni/${ids.alu_s1}/contributions/${money.id}/receipt`)).status).toBe(404);
+
+    // Money received outside the registration's dates gets a receipt that claims nothing.
+    const cur = (await accounts.get(`/alumni-receipt-settings?institutionId=${w.institutions.a}`)).body;
+    const lapsed = await accounts.agent
+      .put('/api/v1/alumni-receipt-settings')
+      .set('X-CSRF-Token', accounts.csrf)
+      .set('If-Match', `"${cur.version}"`)
+      .send({ ...settings, registrationUntil: '2022-03-31' });
+    expect(lapsed.status, JSON.stringify(lapsed.body)).toBe(200);
+    const after = (await pdfText(accounts, `/alumni-contributions/${money.id}/receipt`)).text;
+    expect(after).toContain('does not by itself support');
+    expect(after).not.toContain('was received while the registration');
   });
 });
