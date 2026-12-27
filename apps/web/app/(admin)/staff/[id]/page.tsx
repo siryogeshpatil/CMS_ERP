@@ -86,6 +86,41 @@ export default function StaffDetailPage() {
         {s.bio ? <p className="whitespace-pre-line sm:col-span-3">{s.bio}</p> : null}
       </section>
 
+      <section aria-label="Identity card" className="flex flex-wrap items-center gap-4 rounded-lg border border-line bg-white p-4 text-sm">
+        {s.photoUploadedAt ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={`/api/v1/staff/${s.id}/photo?v=${s.version}`} alt={`Photo of ${s.name}`} className="h-24 w-[4.5rem] rounded border border-line object-cover" />
+        ) : (
+          <div className="flex h-24 w-[4.5rem] items-center justify-center rounded border border-dashed border-line text-center text-xs text-muted">No photo</div>
+        )}
+        <div className="flex-1 space-y-1">
+          <h2 className="font-semibold text-navy">Identity card</h2>
+          <p className="text-muted">
+            {s.photoUploadedAt
+              ? 'The photo below prints on the card.'
+              : 'Without a photo the card has an empty box to paste one in.'}{' '}
+            Anyone can scan the card to check that {s.name} still works here.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            {active ? (
+              <a className="text-sm font-medium text-brand hover:underline" href={`/api/v1/staff/${s.id}/identity-card`} download>
+                Download identity card
+              </a>
+            ) : (
+              <span className="text-muted">No card: no longer working here.</span>
+            )}
+            {manage && active ? (
+              <UploadButton
+                label={`${s.photoUploadedAt ? 'Replace' : 'Upload'} photo of ${s.name}`}
+                text={s.photoUploadedAt ? 'Replace photo' : 'Upload photo'}
+                accept="image/png,image/jpeg"
+                onFile={(f) => act(() => upload(`/staff/${s.id}/photo`, f, s.version), 'Photo saved for the identity card.')}
+              />
+            ) : null}
+          </div>
+        </div>
+      </section>
+
       <section aria-label="Leave" className="rounded-lg border border-line bg-white p-4 text-sm">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold text-navy">Leave</h2>

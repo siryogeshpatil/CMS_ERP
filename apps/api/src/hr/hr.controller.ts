@@ -9,6 +9,7 @@ import * as S from './hr.service';
 import * as A from './attendance.service';
 import { StaffAttendanceService } from './attendance.service';
 import { HrService } from './hr.service';
+import { StaffCardsService } from './staff-cards.service';
 
 const VIEW = ['hrm.staff.view', 'hrm.staff.manage'];
 const MANAGE = 'hrm.staff.manage';
@@ -345,5 +346,52 @@ export class MyStaffAttendanceController {
   @Get()
   get(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
     return this.s.mine(a, parse(A.myQuery, q));
+  }
+}
+
+function pdf(res: Response, f: { filename: string; content: Buffer }) {
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${f.filename}"`);
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.setHeader('Cache-Control', 'no-store');
+  return new StreamableFile(f.content);
+}
+
+/** Staff identity cards and the photo HR keeps for them. */
+@Controller()
+export class StaffCardsController {
+  constructor(private readonly s: StaffCardsService) {}
+
+  /** HR: everyone working at an institution, or one department, one card a page. */
+  @Get('staff-identity-cards') @RequirePermission(...VIEW)
+  async all(@Access() a: AccessContext, @Query() q: Record<string, unknown>, @Res({ passthrough: true }) res: Response) {
+    const { institutionId, departmentId } = parse(z.strictObject({ institutionId: uuid, departmentId: uuid.optional() }), q);
+    return pdf(res, await this.s.forInstitution(a, institutionId, departmentId));
+  }
+
+  @Get('staff/:id/identity-card') @RequirePermission(...VIEW)
+  async one(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return pdf(res, await this.s.forStaff(a, parseId(id)));
+  }
+
+  /** The photo is the request body: a JPEG or PNG. */
+  @Post('staff/:id/photo') @HttpCode(200) @RequirePermission(MANAGE)
+  photo(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Req() req: Request, @Headers('x-file-name') name?: string) {
+    return this.s.setPhoto(a, parseId(id), parseIfMatch(m), req.body, name);
+  }
+
+  @Get('staff/:id/photo') @RequirePermission(...VIEW)
+  async getPhoto(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    const f = await this.s.photo(a, parseId(id));
+    res.setHeader('Content-Type', f.mediaType);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Cache-Control', 'no-store');
+    return new StreamableFile(f.content);
+  }
+
+  /** The staff member's own card. */
+  @Get('me/hr/:staffId/identity-card')
+  async mine(@Access() a: AccessContext, @Param('staffId') id: string, @Res({ passthrough: true }) res: Response) {
+    return pdf(res, await this.s.mine(a, parseId(id)));
   }
 }

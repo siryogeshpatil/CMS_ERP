@@ -7,7 +7,7 @@ import { hallTicketPdf } from '../src/exm/hall-ticket-pdf';
 import { copyLabelsPdf } from '../src/library/label-pdf';
 import { payslipPdf } from '../src/pay/payslip-pdf';
 import { loadIndicFonts, PdfText } from '../src/rpt/pdf-text';
-import { identityCardsPdf } from '../src/stu/identity-card-pdf';
+import { identityCardsPdf, studentCard } from '../src/stu/identity-card-pdf';
 import { letterPdf } from '../src/wfl/letter-pdf';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 import { seedClass } from './seed-class';
@@ -73,7 +73,7 @@ describe('Devanagari in PDFs', () => {
           subjects: [{ code: 'M1', name: 'मराठी साहित्य', credits: 4, total: 70, max: 100, grade: 'A', points: 9, passed: true }] } as never,
       ]),
       hallTicket: hallTicketPdf({ institutionName: inst, sessionName: 'Winter 2026', number: 'H1', name, enrolmentNo: 'E1', programme: 'B.Com.', batch: 'B', instructions: 'वेळेवर या.', papers: [] }),
-      identityCard: identityCardsPdf([{ enrolmentId: 'e', institution: inst, name, enrolmentNo: 'E1', programme: 'B.Com.', batch: 'B', dateOfBirth: '2006-05-01', verifyCode: 'V', photo: null }], 'https://x.test'),
+      identityCard: identityCardsPdf([studentCard({ institution: inst, name, enrolmentNo: 'E1', programme: 'B.Com.', batch: 'B', dateOfBirth: '2006-05-01', verifyCode: 'V' }, null)], 'https://x.test'),
       payslip: payslipPdf({ institutionName: inst, monthName: 'December 2026', status: 'finalised', name, employeeCode: 'S1', designation: 'प्राध्यापक', departmentName: 'मराठी',
         daysInMonth: 31, payableDays: 31, lopDays: 0, gross: 100, deductions: 0, net: 100, lines: [{ name: 'मूळ वेतन', kind: 'earning', amount: 100 }] }),
       labels: copyLabelsPdf([{ institution: inst, callNumber: '891.46', title: 'श्यामची आई', accessionNo: 'A1' } as never]),

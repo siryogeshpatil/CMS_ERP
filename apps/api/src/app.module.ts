@@ -104,8 +104,9 @@ import { MyPlacementSessionsController, PlacementSessionsController } from './pl
 import { PlacementSessionsService } from './placements/sessions.service';
 import {
   AppraisalCyclesController, AppraisalsController, HrController, LeaveAdjustmentsController, LeaveYearEndController, LeaveRequestsController, LeaveTypesController, MyHrController, MyStaffAttendanceController, StaffAttendanceController,
-  StaffController, StaffRecordsController,
+  StaffCardsController, StaffController, StaffRecordsController,
 } from './hr/hr.controller';
+import { StaffCardsService } from './hr/staff-cards.service';
 import { StaffAttendanceService } from './hr/attendance.service';
 import { PayrollFilingsService } from './pay/filings.service';
 import { MyPayslipsController, MyTaxController, PayrollController, PayrollFilingsController, PayrollTaxController } from './pay/payroll.controller';
@@ -263,6 +264,8 @@ export class AppModule implements OnModuleInit {
         PlacementSessionsController,
         MyPlacementSessionsController,
         HrController,
+        // Before StaffController, whose POST staff/:id/:kind would take staff/:id/photo.
+        StaffCardsController,
         StaffController,
         StaffRecordsController,
         LeaveTypesController,
@@ -371,6 +374,7 @@ export class AppModule implements OnModuleInit {
         PlacementsService,
         PlacementSessionsService,
         HrService,
+        StaffCardsService,
         StaffAttendanceService,
         PayrollService,
         PayrollFilingsService,

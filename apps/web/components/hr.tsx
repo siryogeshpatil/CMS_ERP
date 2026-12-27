@@ -559,7 +559,7 @@ export function FileLink({ href, file }: { href: string; file: StaffFile }) {
 }
 
 /** A button that picks a PDF, PNG or JPEG and hands it on; errors show beside it. */
-export function UploadButton({ label, text, onFile }: { label: string; text: string; onFile: (file: File) => Promise<unknown> }) {
+export function UploadButton({ label, text, onFile, accept = 'application/pdf,image/png,image/jpeg' }: { label: string; text: string; onFile: (file: File) => Promise<unknown>; accept?: string }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -569,7 +569,7 @@ export function UploadButton({ label, text, onFile }: { label: string; text: str
         ref={input}
         type="file"
         aria-label={label}
-        accept="application/pdf,image/png,image/jpeg"
+        accept={accept}
         className="sr-only"
         onChange={async (e) => {
           const f = e.target.files?.[0];

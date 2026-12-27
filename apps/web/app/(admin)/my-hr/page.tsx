@@ -102,6 +102,11 @@ function Profile({ s, reload }: { s: Mine; reload: () => void }) {
             {s.specialisation ? <p className="mt-1">Specialisation: {s.specialisation}</p> : null}
             {s.orcid ? <p>ORCID {s.orcid}</p> : null}
             {s.bio ? <p className="mt-1 whitespace-pre-line">{s.bio}</p> : null}
+            {active ? (
+              <a className="mt-2 inline-block font-medium text-brand hover:underline" href={`/api/v1/me/hr/${s.id}/identity-card`} download>
+                My identity card
+              </a>
+            ) : null}
           </div>
           {active ? (
             <Button variant="secondary" onClick={() => setEditing(true)}>

@@ -31,6 +31,8 @@ export interface Staff {
   status: string;
   relievedOn: string | null;
   relieveReason: string | null;
+  /** When HR last set the photo printed on the identity card. */
+  photoUploadedAt: string | null;
 }
 
 /** Add a staff profile for an existing user account, or edit one. */

@@ -76,11 +76,18 @@ function Verify() {
           ) : result.cancelled && result.kind === 'hall ticket' ? (
             <Alert>This hall ticket is withheld by the institution; the candidate may not sit the papers on it.</Alert>
           ) : result.cancelled && result.kind === 'identity card' ? (
-            <Alert>This identity card is genuine, but the student is no longer enrolled, so it is no longer valid.</Alert>
+            <Alert>
+              {result.title === 'Staff identity card'
+                ? 'This identity card is genuine, but the person no longer works here, so it is no longer valid.'
+                : 'This identity card is genuine, but the student is no longer enrolled, so it is no longer valid.'}
+            </Alert>
           ) : result.cancelled ? (
             <Alert>This {result.kind} was cancelled by the institution{result.cancelledOn ? ` on ${longDate(result.cancelledOn)}` : ''} and is no longer valid.</Alert>
           ) : (
-            <Alert tone="success">This {result.kind} is genuine.{result.kind === 'identity card' ? ' The student is enrolled.' : ''}</Alert>
+            <Alert tone="success">
+              This {result.kind} is genuine.
+              {result.kind === 'identity card' ? (result.title === 'Staff identity card' ? ' The person works here.' : ' The student is enrolled.') : ''}
+            </Alert>
           )}
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 pt-2">
             <dt className="text-muted">Title</dt>

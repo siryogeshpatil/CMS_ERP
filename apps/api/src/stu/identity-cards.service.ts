@@ -5,9 +5,16 @@ import { DbService, type Tx } from '../common/db.service';
 import { notFound } from '../common/problem';
 import { FileStore } from '../files/file-store';
 import { pdfImage } from '../rpt/image';
-import { identityCardsPdf, type IdentityCard } from './identity-card-pdf';
+import { identityCardsPdf, type IdentityCard, studentCard } from './identity-card-pdf';
 
-interface CardRow extends Omit<IdentityCard, 'photo'> {
+interface CardRow {
+  institution: string;
+  name: string;
+  enrolmentNo: string;
+  programme: string;
+  batch: string;
+  dateOfBirth: string;
+  verifyCode: string;
   photoKey: string | null;
 }
 
@@ -64,7 +71,7 @@ export class IdentityCardsService {
 
   private async render(tx: Tx, rows: CardRow[], subject: string, table: string, filename: string) {
     const cards: IdentityCard[] = [];
-    for (const { photoKey, ...c } of rows) cards.push({ ...c, photo: photoKey ? pdfImage(await this.store.read(photoKey)) : null });
+    for (const { photoKey, ...c } of rows) cards.push(studentCard(c, photoKey ? pdfImage(await this.store.read(photoKey)) : null));
     await tx.query(`select ops.log_event('stu.identity_cards_printed', $1, $2, $3::jsonb)`, [table, subject, JSON.stringify({ count: cards.length })]);
     return { filename, content: identityCardsPdf(cards, this.config.WEB_BASE_URL) };
   }

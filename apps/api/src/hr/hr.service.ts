@@ -225,7 +225,8 @@ const STAFF = `
          u.display_name as name, u.email::text as email, s.employee_code::text as "employeeCode", s.department_id as "departmentId",
          d.name as "departmentName", s.category, s.employment, s.designation, s.joined_on::text as "joinedOn", s.approval_ref as "approvalRef",
          s.expected_weekly_hours::float8 as "expectedWeeklyHours", s.prior_experience_months as "priorExperienceMonths",
-         s.specialisation, s.bio, s.orcid, s.scholar_url as "scholarUrl", s.status, s.relieved_on::text as "relievedOn", s.relieve_reason as "relieveReason"
+         s.specialisation, s.bio, s.orcid, s.scholar_url as "scholarUrl", s.status, s.relieved_on::text as "relievedOn", s.relieve_reason as "relieveReason",
+         s.photo_uploaded_at as "photoUploadedAt"
     from hrm.staff s join iam.users u on u.id = s.user_id join org.institutions i on i.id = s.institution_id
     left join org.departments d on d.id = s.department_id`;
 const LEAVE = `

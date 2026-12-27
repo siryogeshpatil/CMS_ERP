@@ -29,6 +29,11 @@ export default function StaffPage() {
           manage ? (
             <div className="flex items-center gap-2">
               {choice.institutionId ? (
+                <a className="rounded-md border border-line bg-white px-3 py-2 text-sm font-medium text-navy hover:bg-surface" href={`/api/v1/staff-identity-cards?institutionId=${choice.institutionId}`} download>
+                  Print identity cards
+                </a>
+              ) : null}
+              {choice.institutionId ? (
                 <ImportButton template="EM-v1" context={{ institutionId: choice.institutionId }} title="Import staff from Excel" onDone={list.reload} />
               ) : null}
               <Button onClick={() => setCreating(true)}>New staff profile</Button>
