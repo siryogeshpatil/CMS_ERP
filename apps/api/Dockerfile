@@ -15,6 +15,8 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /repo/apps/api/dist ./dist
+# Fonts for Devanagari text in PDFs (SIL Open Font License).
+COPY --from=build /repo/apps/api/assets ./assets
 # Migration runner and demo seed, so the same image can prepare the database:
 #   docker run ... node db/src/migrate.ts
 COPY --from=build /repo/packages/db/src ./db/src
