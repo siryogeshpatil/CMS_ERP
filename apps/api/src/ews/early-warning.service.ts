@@ -15,10 +15,19 @@ export const ruleParams = {
   fees_overdue: z.strictObject({ graceDays: num.int().min(0).max(366), minAmount: num.min(0).max(100000000) }),
   backlogs: z.strictObject({ count: num.int().min(1).max(100) }),
 } as const;
+const simple = ruleParams;
+/** A combined rule flags a student only when every one of its two to four conditions holds. */
+const condition = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('attendance_below'), params: simple.attendance_below }),
+  z.strictObject({ kind: z.literal('marks_below'), params: simple.marks_below }),
+  z.strictObject({ kind: z.literal('fees_overdue'), params: simple.fees_overdue }),
+  z.strictObject({ kind: z.literal('backlogs'), params: simple.backlogs }),
+]);
+const allParams = { ...simple, combined: z.strictObject({ conditions: z.array(condition).min(2).max(4) }) } as const;
 export const ruleCreate = z.strictObject({
   institutionId: uuid,
   name: z.string().trim().min(3).max(120),
-  kind: z.enum(['attendance_below', 'marks_below', 'fees_overdue', 'backlogs']),
+  kind: z.enum(['attendance_below', 'marks_below', 'fees_overdue', 'backlogs', 'combined']),
   params: z.record(z.string(), z.unknown()),
   severity: z.enum(['low', 'medium', 'high']),
   active: z.boolean().default(true),
@@ -283,8 +292,8 @@ export class EarlyWarningService implements OnModuleInit, OnModuleDestroy {
     return this.run(access, 'Enrolment', async (tx) => ({ data: (await tx.query('select portal.my_flags($1) as x', [enrolmentId])).rows[0].x }));
   }
 
-  private params(kind: keyof typeof ruleParams, raw: unknown) {
-    const r = ruleParams[kind].safeParse(raw);
+  private params(kind: keyof typeof allParams, raw: unknown) {
+    const r = allParams[kind].safeParse(raw);
     if (!r.success) {
       throw new Problem(422, 'validation', 'Validation failed', 'The rule settings are invalid', r.error.issues.map((i) => ({ path: ['params', ...i.path].join('.'), message: i.message })));
     }

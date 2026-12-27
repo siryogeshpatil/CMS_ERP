@@ -2,11 +2,41 @@
 
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
-import { kinds, type Rule, ruleText, SeverityBadge } from '@/components/early-warning';
+import { type Condition, kinds, type Rule, ruleText, SeverityBadge, type SimpleKind } from '@/components/early-warning';
 import { FormDialog } from '@/components/form-dialog';
 import { useInstitutionChoice } from '@/components/library';
 import { Alert, Badge, Button, EmptyState, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
+
+/** A combined rule has two to four conditions; the last two are optional. */
+const SLOTS = [1, 2, 3, 4];
+const slotField = (i: number, name: string) => `c${i}_${name}`;
+
+/** The form's values for a rule being edited. */
+function initialOf(x: Rule): Record<string, string> {
+  const v: Record<string, string> = { name: x.name, kind: x.kind, severity: x.severity, studentMessage: x.studentMessage ?? '' };
+  if (x.kind === 'combined') {
+    (x.params.conditions ?? []).forEach((c, n) => {
+      v[slotField(n + 1, 'kind')] = c.kind;
+      for (const [k, val] of Object.entries(c.params)) v[slotField(n + 1, `${c.kind}.${k}`)] = String(val);
+    });
+  } else {
+    for (const [k, val] of Object.entries(x.params)) v[k] = String(val);
+  }
+  return v;
+}
+
+/** The rule's settings from the form's values. */
+function paramsOf(kind: Rule['kind'], v: Record<string, string>): Rule['params'] {
+  const numbers = (k: SimpleKind, name: (p: string) => string) =>
+    Object.fromEntries((kinds.find((x) => x.value === k)?.params ?? []).map((p) => [p.name, Number(v[name(p.name)])]));
+  if (kind !== 'combined') return numbers(kind, (p) => p);
+  const conditions: Condition[] = SLOTS.filter((i) => v[slotField(i, 'kind')]).map((i) => {
+    const k = v[slotField(i, 'kind')] as SimpleKind;
+    return { kind: k, params: numbers(k, (p) => slotField(i, `${k}.${p}`)) };
+  });
+  return { conditions } as Rule['params'];
+}
 
 const severities = [
   { value: 'low', label: 'Low' },
@@ -75,15 +105,41 @@ export default function WarningRulesPage() {
         title={editing === 'new' ? 'New early-warning rule' : 'Edit rule'}
         initial={
           editing && editing !== 'new'
-            ? { name: editing.name, kind: editing.kind, severity: editing.severity, studentMessage: editing.studentMessage ?? '', ...Object.fromEntries(Object.entries(editing.params).map(([k, v]) => [k, String(v)])) }
+            ? initialOf(editing)
             : { severity: 'medium' }
         }
         fields={[
           { name: 'name', label: 'Name', required: true },
-          ...(kind ? [] : [{ name: 'kind', label: 'Flag students when', type: 'select' as const, required: true, options: kinds.map((k) => ({ value: k.value, label: k.label })) }]),
+          ...(kind
+            ? []
+            : [
+                {
+                  name: 'kind', label: 'Flag students when', type: 'select' as const, required: true,
+                  options: [...kinds.map((k) => ({ value: k.value, label: k.label })), { value: 'combined', label: 'All of two to four conditions hold' }],
+                },
+              ]),
           ...kinds.flatMap((k) =>
             k.params.map((p) => ({ name: p.name, label: p.label, type: 'number' as const, required: true, when: (v: Record<string, string>) => (kind ?? v.kind) === k.value })),
           ),
+          ...SLOTS.flatMap((i) => [
+            {
+              name: slotField(i, 'kind'),
+              label: i <= 2 ? `Condition ${i}` : `Condition ${i} (optional)`,
+              type: 'select' as const,
+              required: i <= 2,
+              options: kinds.map((k) => ({ value: k.value, label: k.label })),
+              when: (v: Record<string, string>) => (kind ?? v.kind) === 'combined' && (i <= 2 || !!v[slotField(i - 1, 'kind')]),
+            },
+            ...kinds.flatMap((k) =>
+              k.params.map((p) => ({
+                name: slotField(i, `${k.value}.${p.name}`),
+                label: `Condition ${i}: ${p.label}`,
+                type: 'number' as const,
+                required: true,
+                when: (v: Record<string, string>) => (kind ?? v.kind) === 'combined' && v[slotField(i, 'kind')] === k.value,
+              })),
+            ),
+          ]),
           { name: 'severity', label: 'Severity', type: 'select', required: true, options: severities },
           {
             name: 'studentMessage',
@@ -94,7 +150,7 @@ export default function WarningRulesPage() {
         ]}
         submit={(v) => {
           const k = kind ?? (v.kind as Rule['kind']);
-          const params = Object.fromEntries((kinds.find((x) => x.value === k)?.params ?? []).map((p) => [p.name, Number(v[p.name])]));
+          const params = paramsOf(k, v);
           const studentMessage = (v.studentMessage ?? '').trim() || null;
           return editing && editing !== 'new'
             ? api('PATCH', `/early-warning/rules/${editing.id}`, { ifMatch: editing.version, body: { name: v.name.trim(), severity: v.severity, params, studentMessage } })

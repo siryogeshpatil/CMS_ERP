@@ -56,6 +56,26 @@ test('the office sets a rule, assigns a mentor and the check flags Asha', async 
   await expect(d).toBeHidden();
   await expect(page.getByRole('listitem', { name: 'Fees overdue a week' })).toContainText('At least ₹1000 owed 7 days after the due date');
 
+  // A combined rule: only when attendance is low and fees are overdue together. Switched off, so the story below is unchanged.
+  await page.getByRole('button', { name: 'New rule' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Name').fill('Absent and owing');
+  await d.getByLabel('Flag students when').selectOption({ label: 'All of two to four conditions hold' });
+  await d.getByLabel(/^Condition 1( \*)?$/).selectOption({ label: 'Attendance below' });
+  await d.getByLabel('Condition 1: Attendance below (%)').fill('50');
+  await d.getByLabel('Condition 1: Over the last (days)').fill('30');
+  await d.getByLabel('Condition 1: Only after this many lectures').fill('5');
+  await d.getByLabel(/^Condition 2( \*)?$/).selectOption({ label: 'Fees overdue' });
+  await d.getByLabel('Condition 2: Days after the due date').fill('15');
+  await d.getByLabel('Condition 2: At least this much owed (₹)').fill('2000');
+  await d.getByLabel('Severity').selectOption({ label: 'High' });
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  const combined = page.getByRole('listitem', { name: 'Absent and owing' });
+  await expect(combined).toContainText('Attendance under 50% over 30 days (after 5 lectures), and At least ₹2000 owed 15 days after the due date');
+  await combined.getByRole('button', { name: 'Switch off' }).click();
+  await expect(combined).toContainText('Off');
+
   await nav(page).getByRole('link', { name: 'Mentors' }).click();
   await expect(page.getByRole('heading', { name: 'Mentors' })).toBeVisible();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
