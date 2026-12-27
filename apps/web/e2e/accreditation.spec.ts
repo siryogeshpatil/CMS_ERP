@@ -105,7 +105,8 @@ test('the office records a value with evidence, finalises it and sees readiness'
   await expect(metric.getByRole('link', { name: 'Board of Studies minutes 2026' })).toBeVisible();
 
   await metric.getByRole('button', { name: 'Finalise' }).click();
-  await expect(metric).toContainText('Final');
+  // "Final" alone also matches the Finalise button's own text; Reopen shows once it is saved.
+  await expect(metric.getByRole('button', { name: 'Reopen' })).toBeVisible();
   await expect(metric.getByRole('button', { name: 'Record' })).toHaveCount(0);
   await expect(total).toContainText('1 (50%)');
   await expect(page.getByRole('row', { name: '1 · Curricular Aspects' })).toContainText('1 (50%)');

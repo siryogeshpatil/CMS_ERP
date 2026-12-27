@@ -81,7 +81,8 @@ test('the office fills the AQAR from data and downloads it', async ({ page }) =>
 
   // A finalised figure is left alone by the next fill.
   await enrolled.getByRole('button', { name: 'Finalise' }).click();
-  await expect(enrolled).toContainText('Final');
+  // Wait for the finalise to be saved: "Final" alone also matches the Finalise button's own text.
+  await expect(enrolled.getByRole('button', { name: 'Reopen' })).toBeVisible();
   await page.getByRole('button', { name: 'Fill from data' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Filled' })).toContainText('Filled 1 metric from data');
   await expect(page.getByRole('status').filter({ hasText: 'Filled' })).toContainText('2.1.1 was left as it is: its value is final');
