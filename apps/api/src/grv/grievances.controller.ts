@@ -132,6 +132,22 @@ export class ApplicantGrievancesController {
     return this.s.applicantOne(no, hash, parseId(gid));
   }
 
+  /** The request body is the file itself; X-File-Name carries its URL-encoded name. */
+  @Public() @Post(':gid/files')
+  addFile(@Query() q: Record<string, unknown>, @Meta() meta: RequestMeta, @Param('gid') gid: string, @Req() req: Request, @Headers('x-file-name') name?: string) {
+    const [no, hash] = this.who(q, meta);
+    return this.s.applicantAddFile(no, hash, parseId(gid), req.body, name);
+  }
+
+  @Public() @Get(':gid/files/:fid')
+  async file(
+    @Query() q: Record<string, unknown>, @Meta() meta: RequestMeta, @Param('gid') gid: string, @Param('fid') fid: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const [no, hash] = this.who(q, meta);
+    return download(res, await this.s.applicantFile(no, hash, parseId(gid), parseId(fid)));
+  }
+
   @Public() @Post(':gid/replies') @HttpCode(200)
   reply(@Query() q: Record<string, unknown>, @Meta() meta: RequestMeta, @Param('gid') gid: string, @Body() b: unknown) {
     const [no, hash] = this.who(q, meta);

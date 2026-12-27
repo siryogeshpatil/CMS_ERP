@@ -304,18 +304,24 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
     access: AccessContext, content: unknown, rawName: string | undefined,
     save: (tx: Tx, f: { name: string; kind: string; mediaType: string; size: number; sha: string; key: string }) => Promise<T>,
   ) {
+    const f = await this.store_(content, rawName);
+    try {
+      return await this.mine(access, (tx) => save(tx, f));
+    } catch (e) {
+      await this.store.discard(f.key);
+      throw e;
+    }
+  }
+
+  /** Checks a file by its contents and stores it; the caller discards it if the database refuses it. */
+  private async store_(content: unknown, rawName: string | undefined) {
     if (!Buffer.isBuffer(content) || content.length === 0) throw unprocessable('No file', [{ path: 'file', message: 'send the file contents as the request body' }]);
     const found = detect(content);
     if (!found) throw unprocessable('Unknown file type', [{ path: 'file', message: 'this is not a PDF, Word, Excel, PowerPoint, OpenDocument text, PNG, JPEG, plain text or zip file' }]);
     const name = cleanName(rawName, found.kind);
     const sha = createHash('sha256').update(content).digest('hex');
     const key = await this.store.put(content);
-    try {
-      return await this.mine(access, (tx) => save(tx, { name, kind: found.kind, mediaType: found.mediaType, size: content.length, sha, key }));
-    } catch (e) {
-      await this.store.discard(key);
-      throw e;
-    }
+    return { name, kind: found.kind, mediaType: found.mediaType, size: content.length, sha, key };
   }
 
   myFile(access: AccessContext, enrolmentId: string, id: string, fileId: string) {
@@ -446,7 +452,33 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async applicantDetail(tx: Tx, no: string, tokenHash: string, id: string) {
-    return (await tx.query('select grv.applicant_grievance($1, $2, $3) as x', [no, tokenHash, id])).rows[0].x;
+    const g = (await tx.query('select grv.applicant_grievance($1, $2, $3) as x', [no, tokenHash, id])).rows[0].x;
+    return { ...g, files: (await tx.query('select grv.applicant_grievance_files($1, $2, $3) as x', [no, tokenHash, id])).rows[0].x };
+  }
+
+  /** An applicant attaches a file to their own grievance, as a student does. */
+  async applicantAddFile(no: string, tokenHash: string, id: string, content: unknown, rawName: string | undefined) {
+    const f = await this.store_(content, rawName);
+    try {
+      return await this.pub(async (tx) => {
+        await tx.query('select grv.applicant_grievance_add_file($1, $2, $3, $4, $5, $6, $7, $8, $9)', [no, tokenHash, id, f.name, f.kind, f.mediaType, f.size, f.sha, f.key]);
+        return this.applicantDetail(tx, no, tokenHash, id);
+      });
+    } catch (e) {
+      await this.store.discard(f.key);
+      throw e;
+    }
+  }
+
+  applicantFile(no: string, tokenHash: string, id: string, fileId: string) {
+    return this.pub(async (tx) => {
+      const { rows } = await tx.query(
+        `select storage_key as "key", media_type as "mediaType", original_name as "name" from grv.applicant_grievance_file($1, $2, $3, $4)`,
+        [no, tokenHash, id, fileId],
+      );
+      if (!rows[0]) throw notFound('File');
+      return { ...rows[0], content: await this.store.read(rows[0].key) };
+    });
   }
 
   private pub<T>(fn: (tx: Tx) => Promise<T>) {
