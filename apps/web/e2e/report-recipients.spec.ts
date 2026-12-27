@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. The office has the weekly attendance report sent to the vice principal as well. A
+// Runs after account-email-log. The office has the weekly attendance report sent to the vice principal as well. A
 // faculty member, who may not run it, is refused. The vice principal then stops receiving it.
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const vp = { email: 'vp.meera@demo.test', password: 'Approve-Carefully-2026!' };
