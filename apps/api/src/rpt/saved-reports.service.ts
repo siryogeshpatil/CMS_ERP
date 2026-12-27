@@ -19,6 +19,8 @@ const schedule = {
   sendHour: z.number().int().min(0).max(23).default(7),
   timezone: z.string().min(3).max(60).default('Asia/Kolkata'),
 };
+/** Colleagues who also get it, by email; each needs an account and the report's permission. */
+const recipients = z.array(z.string().trim().toLowerCase().max(254).regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, 'an email address')).max(20);
 export const savedCreate = z.strictObject({
   reportKey: z.string().regex(/^[a-z][a-z0-9_-]{1,40}$/),
   name: z.string().trim().min(2).max(100),
@@ -26,6 +28,7 @@ export const savedCreate = z.strictObject({
   dateRange: z.enum(RANGES).default('fixed'),
   format: z.enum(['xlsx', 'csv', 'pdf']).default('xlsx'),
   ...schedule,
+  recipients: recipients.default([]),
 });
 export const savedPatch = z.strictObject({
   name: z.string().trim().min(2).max(100).optional(),
@@ -37,6 +40,7 @@ export const savedPatch = z.strictObject({
   monthDay: schedule.monthDay,
   sendHour: z.number().int().min(0).max(23).optional(),
   timezone: z.string().min(3).max(60).optional(),
+  recipients: recipients.optional(),
 });
 
 const COLS = `id, version, report_key as "reportKey", name, filters, date_range as "dateRange", format, frequency, weekday, month_day as "monthDay",
@@ -47,6 +51,7 @@ const FIELDS: Record<string, string> = {
   sendHour: 'send_hour', timezone: 'timezone',
 };
 const BATCH = 20;
+const maskEmail = (e: string) => `${e.charAt(0)}***@${e.split('@')[1] ?? ''}`;
 
 /** The date in a time zone, as YYYY-MM-DD. */
 function localDate(tz: string, at = new Date()): string {
@@ -105,21 +110,25 @@ export class SavedReportsService implements OnModuleInit, OnModuleDestroy {
   // ------------------------------------------------------------ the owner's saved reports
 
   list(access: AccessContext) {
-    return this.db.tx(access, async (tx) => ({
-      data: (await tx.query(`select ${COLS} from rpt.saved_reports where user_id = $1 order by name`, [access.user.id])).rows,
-    }));
+    return this.db.tx(access, async (tx) => {
+      const rows = (await tx.query(`select ${COLS} from rpt.saved_reports where user_id = $1 order by name`, [access.user.id])).rows;
+      for (const r of rows) r.recipients = await this.recipientsOf(tx, r.id);
+      return { data: rows };
+    });
   }
 
   create(access: AccessContext, input: z.infer<typeof savedCreate>) {
     this.validate(access, input.reportKey, input);
     return this.write(async (tx) => {
+      const who = await this.checkRecipients(tx, access, input.reportKey, input.recipients);
       const { rows } = await tx.query(
         `insert into rpt.saved_reports (user_id, report_key, name, filters, date_range, format, frequency, weekday, month_day, send_hour, timezone, created_by, updated_by)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $1, $1) returning ${COLS}`,
         [access.user.id, input.reportKey, input.name, JSON.stringify(input.filters), input.dateRange, input.format, input.frequency,
           input.weekday ?? null, input.monthDay ?? null, input.sendHour, input.timezone],
       );
-      return rows[0];
+      await this.setRecipients(tx, access, rows[0].id, who);
+      return { ...rows[0], recipients: await this.recipientsOf(tx, rows[0].id) };
     }, access);
   }
 
@@ -127,14 +136,37 @@ export class SavedReportsService implements OnModuleInit, OnModuleDestroy {
     return this.write(async (tx) => {
       const cur = await this.get(tx, id);
       this.validate(access, cur.reportKey, { ...cur, ...input } as never);
-      const entries = Object.entries(input).filter(([, v]) => v !== undefined);
+      const { recipients: emails, ...fields } = input;
+      const who = emails ? await this.checkRecipients(tx, access, cur.reportKey, emails) : null;
+      const entries = Object.entries(fields).filter(([, v]) => v !== undefined);
       const sets = [...entries.map(([k], i) => `${FIELDS[k]} = $${i + 3}`), 'updated_by = app.current_user_id()'];
       const { rows } = await tx.query(`update rpt.saved_reports set ${sets.join(', ')} where id = $1 and version = $2 returning ${COLS}`, [
         id, version, ...entries.map(([k, v]) => (k === 'filters' ? JSON.stringify(v) : v)),
       ]);
       if (!rows[0]) throw new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
-      return rows[0];
+      if (who) await this.setRecipients(tx, access, id, who);
+      return { ...rows[0], recipients: await this.recipientsOf(tx, id) };
     }, access);
+  }
+
+  /** Saved reports colleagues send to the caller. */
+  received(access: AccessContext) {
+    return this.db.tx(access, async (tx) => ({
+      data: (
+        await tx.query(
+          `select id, name, report_key as "reportKey", owner_name as "ownerName", frequency, weekday, month_day as "monthDay", send_hour as "sendHour",
+                  timezone, format, next_run_at as "nextRunAt" from rpt.received()`,
+        )
+      ).rows,
+    }));
+  }
+
+  /** A recipient stops receiving a colleague's saved report. */
+  leave(access: AccessContext, id: string) {
+    return this.db.tx(access, async (tx) => {
+      const d = await tx.query('delete from rpt.saved_report_recipients where saved_report_id = $1 and user_id = $2', [id, access.user.id]);
+      if (!d.rowCount) throw notFound('Saved report');
+    });
   }
 
   remove(access: AccessContext, id: string, version: number) {
@@ -155,7 +187,7 @@ export class SavedReportsService implements OnModuleInit, OnModuleDestroy {
   async sendNow(access: AccessContext, id: string) {
     const s = await this.db.tx(access, (tx) => this.get(tx, id));
     await this.deliver(access, { id, name: s.name, reportKey: s.reportKey, filters: s.filters, dateRange: s.dateRange, format: s.format, timezone: s.timezone });
-    return this.db.tx(access, (tx) => this.get(tx, id));
+    return this.db.tx(access, async (tx) => ({ ...(await this.get(tx, id)), recipients: await this.recipientsOf(tx, id) }));
   }
 
   // ------------------------------------------------------------ the scheduler
@@ -171,15 +203,7 @@ export class SavedReportsService implements OnModuleInit, OnModuleDestroy {
         for (const r of batch) {
           try {
             if (!r.user_active) throw new Error('the owner’s account is not active');
-            const access = new AccessContext(
-              { id: r.user_id, email: r.email, displayName: r.display_name, mfaEnabled: r.mfa_enabled },
-              `schedule:${r.id}`,
-              await this.auth.loadAssignments(r.user_id),
-              false,
-              await this.auth.getMfaPermissions(),
-              randomUUID(),
-              null,
-            );
+            const access = await this.accessFor(r.user_id, r.email, r.display_name, r.mfa_enabled, r.id);
             await this.deliver(access, { id: r.id, name: r.name, reportKey: r.report_key, filters: r.filters, dateRange: r.date_range, format: r.format, timezone: r.timezone });
             out.sent += 1;
           } catch (e) {
@@ -199,10 +223,35 @@ export class SavedReportsService implements OnModuleInit, OnModuleDestroy {
 
   // ------------------------------------------------------------ helpers
 
-  /** Runs the report as the owner and emails the file to the owner's own address. */
+  /**
+   * Runs the report as the owner and emails it to the owner, then to each recipient, run with the
+   * recipient's own access. A recipient who can no longer receive it is skipped, and the run says so.
+   */
   private async deliver(
     access: AccessContext,
     s: { id: string; name: string; reportKey: string; filters: Record<string, unknown>; dateRange: Range; format: 'xlsx' | 'csv' | 'pdf'; timezone: string },
+  ) {
+    const f = await this.sendTo(access, s, null);
+    const skipped: string[] = [];
+    const list = await this.db.authTx(async (tx) => (await tx.query('select * from rpt.recipients_of($1)', [s.id])).rows);
+    for (const r of list) {
+      const masked = maskEmail(r.email);
+      try {
+        if (!r.user_active) throw new Error('account not active');
+        await this.sendTo(await this.accessFor(r.user_id, r.email, r.display_name, r.mfa_enabled, s.id), s, access.user.displayName);
+      } catch (e) {
+        skipped.push(`${masked}: ${(e as Problem).getStatus?.() === 404 || (e as Problem).getStatus?.() === 403 ? 'no longer has access to this report' : (e as Error).message}`);
+      }
+    }
+    const note = skipped.length ? `Not sent to ${skipped.join('; ')}` : null;
+    await this.db.authTx((tx) => tx.query('select rpt.finish_run($1, true, $2, $3)', [s.id, note, f.rows ?? 0]));
+  }
+
+  /** Runs the report with someone's access and emails it to them; `from` names the owner when it is a colleague's. */
+  private async sendTo(
+    access: AccessContext,
+    s: { id: string; name: string; reportKey: string; filters: Record<string, unknown>; dateRange: Range; format: 'xlsx' | 'csv' | 'pdf'; timezone: string },
+    from: string | null,
   ) {
     const f = (await this.reports.run(access, s.reportKey, this.query(s, s.format), { scheduled: s.id })) as FileOut;
     const link = `${this.config.WEB_BASE_URL.replace(/\/$/, '')}/reports`;
@@ -211,12 +260,68 @@ export class SavedReportsService implements OnModuleInit, OnModuleDestroy {
       to: access.user.email,
       subject: `${s.name}: ${f.title}`.replace(/[\r\n]+/g, ' '),
       body:
-        `Hello ${access.user.displayName},\n\nYour saved report "${s.name}" is attached.\n\n${(f.summary ?? []).join('\n')}\n\n` +
+        `Hello ${access.user.displayName},\n\n` +
+        (from ? `${from} has the saved report "${s.name}" sent to you; it is attached.` : `Your saved report "${s.name}" is attached.`) +
+        `\n\n${(f.summary ?? []).join('\n')}\n\n` +
         `It was run with your access, so it holds only what you can see. It may contain personal data: keep it safe and do not forward it.\n\n` +
-        `Change or stop this schedule on the Reports page: ${link}\n`,
+        (from ? `To stop receiving it, open the Reports page: ${link}\n` : `Change or stop this schedule on the Reports page: ${link}\n`),
       attachments: [{ filename: f.filename, content: f.content, contentType: f.mediaType }],
     });
-    await this.db.authTx((tx) => tx.query('select rpt.finish_run($1, true, null, $2)', [s.id, f.rows ?? 0]));
+    return f;
+  }
+
+  /** Someone's access as it is now, for running a report on their behalf. */
+  private async accessFor(userId: string, email: string, displayName: string, mfaEnabled: boolean, savedId: string) {
+    return new AccessContext(
+      { id: userId, email, displayName, mfaEnabled },
+      `schedule:${savedId}`,
+      await this.auth.loadAssignments(userId),
+      false,
+      await this.auth.getMfaPermissions(),
+      randomUUID(),
+      null,
+    );
+  }
+
+  /** Each email must be an active account, other than the owner's, that may run the report. */
+  private async checkRecipients(tx: Tx, access: AccessContext, key: string, emails: string[]) {
+    const out: { id: string }[] = [];
+    const refused: string[] = [];
+    for (const email of [...new Set(emails)]) {
+      if (email === access.user.email.toLowerCase()) {
+        refused.push(`${email}: you always get your own saved reports`);
+        continue;
+      }
+      const u = (await tx.query('select * from rpt.find_recipient($1)', [email])).rows[0];
+      let ok = false;
+      if (u) {
+        try {
+          this.reports.check(await this.accessFor(u.id, u.email, u.display_name, u.mfa_enabled, 'check'), key, { format: 'json' } as RunQuery);
+          ok = true;
+        } catch {
+          ok = false;
+        }
+      }
+      if (ok) out.push({ id: u.id });
+      else refused.push(`${email}: no active account here, or no permission to run this report`);
+    }
+    if (refused.length) throw unprocessable('Cannot send to these people', refused.map((message) => ({ path: 'recipients', message })));
+    return out;
+  }
+
+  private async setRecipients(tx: Tx, access: AccessContext, id: string, who: { id: string }[]) {
+    const ids = who.map((w) => w.id);
+    await tx.query('delete from rpt.saved_report_recipients where saved_report_id = $1 and not (user_id = any($2::uuid[]))', [id, ids]);
+    for (const u of ids) {
+      await tx.query(
+        'insert into rpt.saved_report_recipients (saved_report_id, user_id, created_by) values ($1, $2, $3) on conflict (saved_report_id, user_id) do nothing',
+        [id, u, access.user.id],
+      );
+    }
+  }
+
+  private async recipientsOf(tx: Tx, id: string) {
+    return (await tx.query('select email, display_name as "displayName" from rpt.recipients_of($1)', [id])).rows;
   }
 
   private query(s: { filters: Record<string, unknown>; dateRange: Range; timezone: string }, format: RunQuery['format']): RunQuery {

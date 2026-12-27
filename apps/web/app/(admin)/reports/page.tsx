@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { type Chart, ReportCharts } from '@/components/report-charts';
-import { SaveReportDialog, SavedReports, type SavedReport } from '@/components/saved-reports';
+import { ReceivedReports, SaveReportDialog, SavedReports, type SavedReport } from '@/components/saved-reports';
 import { Alert, Button, EmptyState, Field, Input, PageHeader, Select } from '@/components/ui';
 import { get, query } from '@/lib/api';
 
@@ -178,6 +178,7 @@ export default function ReportsPage() {
           onOpen={open}
         />
       ) : null}
+      {reports.length ? <ReceivedReports titles={Object.fromEntries(reports.map((r) => [r.key, r.title]))} /> : null}
       {catalogue.data && !reports.length ? <EmptyState title="No reports for your role">Ask an administrator if you need one.</EmptyState> : null}
       <div className="grid gap-6 lg:grid-cols-[16rem_1fr]">
         <nav aria-label="Report list" className="space-y-4">
