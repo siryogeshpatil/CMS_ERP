@@ -152,9 +152,9 @@ import { OrgService } from './org/org.service';
 
 @Module({})
 export class AppModule implements OnModuleInit {
-  /** Loads the Devanagari fonts for PDFs up front, so every PDF can print Marathi and Hindi; without them such text shows as "?". */
+  /** Loads the Indian-script fonts for PDFs up front, so every PDF can print them; without them such text shows as "?". */
   async onModuleInit() {
-    await loadIndicFonts().catch((e: unknown) => new Logger('Pdf').warn(`Devanagari fonts not loaded: ${(e as Error).message}`));
+    await loadIndicFonts().catch((e: unknown) => new Logger('Pdf').warn(`Indian-script fonts not loaded: ${(e as Error).message}`));
   }
 
   static forRoot(config: AppConfig): DynamicModule {

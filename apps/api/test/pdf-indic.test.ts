@@ -87,6 +87,29 @@ describe('Devanagari in PDFs', () => {
     expect(files.labels.toString('latin1')).toContain(`/ActualText <feff${hex('श्यामची आई')}>`);
   });
 
+  it('prints each Indian script in its own font, and keeps shared marks with the script around them', () => {
+    const names: [string, string][] = [
+      ['NotoSansBengali', 'সৌমিত্র চট্টোপাধ্যায়'],
+      ['NotoSansGurmukhi', 'ਗੁਰਪ੍ਰੀਤ ਸਿੰਘ'],
+      ['NotoSansGujarati', 'હર્ષ ત્રિવેદી'],
+      ['NotoSansOriya', 'ପ୍ରଜ୍ଞା ମହାପାତ୍ର'],
+      ['NotoSansTamil', 'ஸ்ரீநிவாசன்'],
+      ['NotoSansTelugu', 'శ్రీనివాస్ రెడ్డి'],
+      ['NotoSansKannada', 'ಕೃಷ್ಣಮೂರ್ತಿ'],
+      ['NotoSansMalayalam', 'ശ്രീക്കുട്ടി നായർ'],
+    ];
+    const pdf = toPdf({ title: 'Names', subtitle: [], columns: cols, rows: names.map(([, n]) => ({ n, c: 'Open' })) }).toString('latin1');
+    for (const [font, n] of names) {
+      expect(pdf, font).toContain(`/Subtype /CIDFontType2 /BaseFont /${font}-Regular`);
+      expect(pdf, font).toContain(`/ActualText <feff${hex(n)}>`);
+    }
+    expect(pdf).not.toContain('NotoSansDevanagari');
+
+    const pt = new PdfText();
+    // A Bengali sentence ends with the danda, which stays in the Bengali run; Devanagari after it starts its own.
+    expect(pt.runs('রবি। रवि', false).map((r) => (r.kind === 'indic' ? r.face.name : 'latin'))).toEqual(['NotoSansBengali-Regular', 'NotoSansDevanagari-Regular']);
+  });
+
   it('still writes the rupee sign as Rs in Latin text', () => {
     const pdf = toPdf({ title: 'Rs ₹', subtitle: [], columns: cols, rows: [] }).toString('latin1');
     expect(pdf).toContain('(Rs Rs ) Tj');
