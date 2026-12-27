@@ -201,6 +201,74 @@ describe('early warning (DSH-02)', () => {
     await instA.post('/early-warning/run', { institutionId: w.institutions.a });
     expect((await flags(instA)).some((f) => f.ruleName.startsWith('Low attendance and'))).toBe(false);
   });
+
+  it('shows week by week how many flags were live, raised, closed and cleared', async () => {
+    // Move the history back: every flag raised three weeks ago, and those that ended, ended two weeks ago.
+    // Ended flags cannot change, so the guard is lifted for this rewrite of the dates only.
+    const counts = await owner(async (c) => {
+      await c.query('alter table ews.flags disable trigger check_flag');
+      await c.query(`update ews.flags set raised_at = now() - interval '21 days', checked_at = now() - interval '21 days' where institution_id = $1`, [w.institutions.a]);
+      await c.query(`update ews.flags set closed_at = now() - interval '14 days' where institution_id = $1 and closed_at is not null`, [w.institutions.a]);
+      await c.query('alter table ews.flags enable trigger check_flag');
+      return (
+        await c.query(
+          `select count(*)::int as total, count(*) filter (where status in ('open', 'in_progress'))::int as live,
+                  count(*) filter (where status = 'closed')::int as closed, count(*) filter (where status = 'cleared')::int as cleared
+             from ews.flags where institution_id = $1`,
+          [w.institutions.a],
+        )
+      ).rows[0] as { total: number; live: number; closed: number; cleared: number };
+    });
+    expect(counts.closed).toBeGreaterThan(0);
+    expect(counts.cleared).toBeGreaterThan(0);
+
+    type Week = { weekStart: string; weekEnd: string; live: number; high: number; medium: number; low: number; raised: number; closed: number; cleared: number };
+    const r = await instA.get(`/early-warning/trends?institutionId=${w.institutions.a}&weeks=8`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const weeks = r.body.weeks as Week[];
+    expect(weeks).toHaveLength(8);
+    // Weeks start on Monday and follow one another; the last one ends today.
+    for (const [i, x] of weeks.entries()) {
+      expect(new Date(`${x.weekStart}T00:00:00Z`).getUTCDay()).toBe(1);
+      if (i) expect(Date.parse(x.weekStart) - Date.parse(weeks[i - 1].weekStart)).toBe(7 * 86400000);
+    }
+    const back = (days: number) => new Date(Date.now() + 5.5 * 3600000 - days * 86400000).toISOString().slice(0, 10);
+    expect(weeks[7].weekEnd).toBe(back(0));
+    const weekOf = (d: string) => weeks.findIndex((x) => x.weekStart <= d && d <= x.weekEnd);
+    const raisedIn = weekOf(back(21));
+    const endedIn = weekOf(back(14));
+    expect(raisedIn).toBe(4);
+    expect(endedIn).toBe(5);
+    // Nothing before the flags were raised; all of them live at the end of that week; then only those still live.
+    expect(weeks.slice(0, raisedIn).every((x) => x.live === 0 && x.raised === 0)).toBe(true);
+    expect(weeks[raisedIn]).toMatchObject({ live: counts.total, raised: counts.total, closed: 0, cleared: 0 });
+    expect(weeks[endedIn]).toMatchObject({ live: counts.live, raised: 0, closed: counts.closed, cleared: counts.cleared });
+    expect(weeks[7].live).toBe(counts.live);
+    expect(weeks[7].high + weeks[7].medium + weeks[7].low).toBe(counts.live);
+    // Per rule: raised in the period and live now.
+    const byRule = r.body.byRule as { ruleName: string; raised: number; live: number }[];
+    expect(byRule.reduce((n, x) => n + x.raised, 0)).toBe(counts.total);
+    expect(byRule.reduce((n, x) => n + x.live, 0)).toBe(counts.live);
+
+    // A shorter look back gives the same last weeks.
+    const short = (await instA.get(`/early-warning/trends?institutionId=${w.institutions.a}&weeks=4`)).body;
+    expect(short.weeks).toEqual(weeks.slice(4));
+    // The mentor's own view counts their mentees only; another institution sees nothing; the range is limited.
+    const mine = (await faculty.get(`/early-warning/trends?institutionId=${w.institutions.a}&weeks=8&mine=true`)).body.weeks as Week[];
+    const mentees = await owner(async (c) =>
+      (await c.query(
+        `select count(*)::int as n from ews.flags f join ews.mentors m on m.enrolment_id = f.enrolment_id where f.institution_id = $1 and m.mentor_user_id = $2`,
+        [w.institutions.a, w.users.facultyA.id],
+      )).rows[0].n,
+    );
+    expect(mine[raisedIn].raised).toBe(mentees);
+    // A mentor need not choose an institution for their own mentees; anyone else must.
+    expect((await faculty.get('/early-warning/trends?weeks=8&mine=true')).body.weeks).toEqual(mine);
+    expect((await instA.get('/early-warning/trends?weeks=8')).status).toBe(422);
+    expect((await instB.get(`/early-warning/trends?institutionId=${w.institutions.a}`)).status).toBe(404);
+    expect((await instA.get(`/early-warning/trends?institutionId=${w.institutions.a}&weeks=3`)).status).toBe(422);
+    expect((await instA.get(`/early-warning/trends?institutionId=${w.institutions.a}&weeks=53`)).status).toBe(422);
+  });
 });
 
 describe('role dashboards (DSH-01)', () => {

@@ -36,6 +36,11 @@ export class EarlyWarningController {
     return this.s.listFlags(a, parse(S.flagQuery, q));
   }
 
+  @Get('trends') @RequirePermission(...ANY)
+  trends(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.trends(a, parse(S.trendQuery, q));
+  }
+
   @Get('flags/:id') @RequirePermission(...ANY)
   flag(@Access() a: AccessContext, @Param('id') id: string) {
     return this.s.flag(a, parseId(id));

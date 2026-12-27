@@ -126,4 +126,15 @@ test('her mentor is told, records a call to her parent and closes the flag', asy
   await expect(page.getByRole('region', { name: 'Flag' })).toContainText('Closed');
   await expect(page.getByRole('region', { name: 'Flag' })).toContainText('Family agreed a payment date');
   await expect(page.getByRole('form', { name: 'Record an intervention' })).toHaveCount(0);
+
+  // The trends show the week's flag raised and closed, with none left live.
+  await nav(page).getByRole('link', { name: 'Early warning', exact: true }).click();
+  await page.getByRole('link', { name: 'Trends' }).click();
+  await expect(page.getByRole('heading', { name: 'Early-warning trends' })).toBeVisible();
+  await expect(page.getByRole('figure', { name: 'Live flags at the end of each week' })).toBeVisible();
+  const thisWeek = page.getByRole('table', { name: 'Flags by week' }).getByRole('row').nth(1);
+  await expect(thisWeek.getByRole('cell')).toHaveText([/.+/, '0', '0 · 0 · 0', '1', '1', '0']);
+  await expect(page.getByRole('row', { name: 'Fees overdue a week' }).getByRole('cell')).toHaveText(['Fees overdue a week', '1', '0']);
+  await page.getByLabel('Period').selectOption({ label: 'Last 26 weeks' });
+  await expect(page.getByRole('table', { name: 'Flags by week' }).getByRole('row')).toHaveCount(27);
 });

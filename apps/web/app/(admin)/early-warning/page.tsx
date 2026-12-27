@@ -41,11 +41,16 @@ export default function EarlyWarningPage() {
         title="Early warning"
         description="Students flagged by the institution's rules, so a mentor can step in. Flags never change marks, attendance or fees; a flag clears by itself once its condition no longer holds."
         actions={
-          can('ews.rule.manage') && institutionId && !mine ? (
-            <Button busy={busy} onClick={() => void run()}>
-              Check now
-            </Button>
-          ) : null
+          <div className="flex items-center gap-4">
+            <Link href="/early-warning/trends" className="text-sm text-brand underline">
+              Trends
+            </Link>
+            {can('ews.rule.manage') && institutionId && !mine ? (
+              <Button busy={busy} onClick={() => void run()}>
+                Check now
+              </Button>
+            ) : null}
+          </div>
         }
       />
       {!mine ? picker : null}
