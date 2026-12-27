@@ -16,6 +16,11 @@ export class MyOnlinePaymentsController {
     return this.s.start(a, parseId(id), parseId(iid), parse(S.startPost, b).amount);
   }
 
+  @Post('enrolments/:id/library/fines/:fid/pay') @HttpCode(200) @RequirePermission('portal.self.view')
+  payFine(@Access() a: AccessContext, @Param('id') id: string, @Param('fid') fid: string) {
+    return this.s.startFine(a, parseId(id), parseId(fid));
+  }
+
   @Get('enrolments/:id/online-payments') @RequirePermission('portal.self.view')
   list(@Access() a: AccessContext, @Param('id') id: string) {
     return this.s.list(a, parseId(id));

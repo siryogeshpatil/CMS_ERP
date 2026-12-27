@@ -99,6 +99,7 @@ export default defineConfig({
     { name: 'account-email-log', testMatch: 'account-email-log.spec.ts', dependencies: ['catalogue-import'] },
     { name: 'report-recipients', testMatch: 'report-recipients.spec.ts', dependencies: ['account-email-log'] },
     { name: 'staff-identity-cards', testMatch: 'staff-identity-cards.spec.ts', dependencies: ['report-recipients'] },
+    { name: 'library-fines-online', testMatch: 'library-fines-online.spec.ts', dependencies: ['staff-identity-cards'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

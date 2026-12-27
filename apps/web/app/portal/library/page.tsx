@@ -29,6 +29,7 @@ export default function PortalLibrary() {
   const e = useEnrolment()!;
   const base = `/me/enrolments/${e.enrolmentId}/library`;
   const mine = useResource<MyLibraryData>(base);
+  const online = useResource<{ enabled: boolean }>(`/me/enrolments/${e.enrolmentId}/online-payments`);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [q, setQ] = useState('');
@@ -72,6 +73,16 @@ export default function PortalLibrary() {
           d={mine.data}
           busy={busy}
           receiptHref={(id) => `/portal/library/receipts/${id}`}
+          onPay={
+            online.data?.enabled
+              ? (id) =>
+                  void run(id, async () => {
+                    const r = await post<{ payUrl: string }>(`${base}/fines/${id}/pay`);
+                    window.location.assign(r.payUrl);
+                    return 'Taking you to the payment page…';
+                  })
+              : undefined
+          }
           onRenew={(id) =>
             void run(id, async () => {
               const d = await post<MyLibraryData>(`${base}/loans/${id}/renew`);
