@@ -28,12 +28,19 @@ export interface Flag {
   canAct: boolean;
 }
 
+export type SimpleKind = 'attendance_below' | 'marks_below' | 'fees_overdue' | 'backlogs';
+export interface Condition {
+  kind: SimpleKind;
+  params: Record<string, number>;
+}
+
 export interface Rule {
   id: string;
   institutionId: string;
   name: string;
-  kind: 'attendance_below' | 'marks_below' | 'fees_overdue' | 'backlogs';
-  params: Record<string, number>;
+  kind: SimpleKind | 'combined';
+  /** A simple rule's numbers; a combined rule's are under conditions. */
+  params: Record<string, number> & { conditions?: Condition[] };
   severity: 'low' | 'medium' | 'high';
   active: boolean;
   /** Shown to the student with their flag; null keeps the flags to staff. */
@@ -43,7 +50,7 @@ export interface Rule {
   version: number;
 }
 
-export const kinds: { value: Rule['kind']; label: string; params: { name: string; label: string }[] }[] = [
+export const kinds: { value: SimpleKind; label: string; params: { name: string; label: string }[] }[] = [
   { value: 'attendance_below', label: 'Attendance below', params: [
     { name: 'percent', label: 'Attendance below (%)' }, { name: 'days', label: 'Over the last (days)' }, { name: 'minLectures', label: 'Only after this many lectures' },
   ] },
@@ -65,9 +72,11 @@ export const interventionKinds = [
   { value: 'other', label: 'Other' },
 ];
 
-export function ruleText(r: Pick<Rule, 'kind' | 'params'>): string {
+export function ruleText(r: { kind: Rule['kind']; params: Rule['params'] }): string {
   const p = r.params;
   switch (r.kind) {
+    case 'combined':
+      return (p.conditions ?? []).map((c) => ruleText(c)).join(', and ');
     case 'attendance_below':
       return `Attendance under ${p.percent}% over ${p.days} days (after ${p.minLectures} lectures)`;
     case 'marks_below':

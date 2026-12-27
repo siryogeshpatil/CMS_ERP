@@ -142,6 +142,44 @@ describe('early warning (DSH-02)', () => {
     const last = await owner(async (c) => (await c.query(`select min(last_run_at) > now() - interval '1 minute' as fresh from ews.rules where institution_id = $1 and active`, [w.institutions.a])).rows[0].fresh);
     expect(last).toBe(true);
   });
+
+  it('flags a student by a combined rule only when every condition holds at once', async () => {
+    const base = { institutionId: w.institutions.a, severity: 'high', kind: 'combined' };
+    const att = { kind: 'attendance_below', params: { percent: 60, days: 7, minLectures: 3 } };
+    const marks = { kind: 'marks_below', params: { percent: 40, days: 30, minAssessments: 1 } };
+    const fees = { kind: 'fees_overdue', params: { graceDays: 15, minAmount: 1000 } };
+    // Two to four conditions, each a simple kind with its own settings.
+    expect((await instA.post('/early-warning/rules', { ...base, name: 'Only one', params: { conditions: [att] } })).status).toBe(422);
+    expect((await instA.post('/early-warning/rules', { ...base, name: 'Nested', params: { conditions: [att, { kind: 'combined', params: {} }] } })).status).toBe(422);
+    expect((await instA.post('/early-warning/rules', { ...base, name: 'Bad', params: { conditions: [att, { kind: 'marks_below', params: { percent: 40 } }] } })).status).toBe(422);
+    // The database refuses one that slipped past the API too.
+    await expect(owner((c) => c.query(
+      `insert into ews.rules (group_id, institution_id, name, kind, params, severity) values ($1, $2, 'Direct', 'combined', $3, 'low')`,
+      [w.groups.g1, w.institutions.a, JSON.stringify({ conditions: [att] })],
+    ))).rejects.toThrow(/two to four/);
+
+    const both = await instA.post('/early-warning/rules', { ...base, name: 'Low attendance and low marks', params: { conditions: [att, marks] } });
+    expect(both.status, JSON.stringify(both.body)).toBe(201);
+    expect(both.body).toMatchObject({ kind: 'combined', params: { conditions: [att, marks] } });
+    const none = await instA.post('/early-warning/rules', { ...base, name: 'Low attendance and fees overdue', params: { conditions: [att, fees] } });
+    expect(none.status).toBe(201);
+
+    await instA.post('/early-warning/run', { institutionId: w.institutions.a });
+    const live = await flags(instA);
+    const combined = live.filter((f) => f.ruleName.startsWith('Low attendance and'));
+    // Bala has low attendance and low marks, but no overdue fees.
+    expect(names(combined)).toEqual(['Bala:Low attendance and low marks']);
+    expect(combined[0].detail).toBe('Attendance 25% over the last 7 days (4 lectures); ' + live.find((f) => f.ruleName === 'Unit tests under 40%')!.detail);
+    expect(combined[0].lastValue).toBe(25);
+
+    // Switched off again, so the dashboards below count only the simple rules' flags.
+    const now = (await instA.get(`/early-warning/rules?institutionId=${w.institutions.a}`)).body.data as { id: string; version: number }[];
+    for (const r of now.filter((x) => x.id === both.body.id || x.id === none.body.id)) {
+      expect((await instA.patch(`/early-warning/rules/${r.id}`, { active: false }, r.version)).status).toBe(200);
+    }
+    await instA.post('/early-warning/run', { institutionId: w.institutions.a });
+    expect((await flags(instA)).some((f) => f.ruleName.startsWith('Low attendance and'))).toBe(false);
+  });
 });
 
 describe('role dashboards (DSH-01)', () => {
