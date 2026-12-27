@@ -71,6 +71,12 @@ describe('early warning (DSH-02)', () => {
 
   it('flags students by the rules, tells the mentor, and keeps flags to those who may see them', async () => {
     expect((await hod.post('/early-warning/run', { institutionId: w.institutions.a })).status).toBe(403);
+    // The institution sends early warnings to mentors by SMS too; the mentor has a mobile number.
+    const tpl = await instA.post('/notification-templates', {
+      institutionId: w.institutions.a, kind: 'ews.flag', channel: 'sms', body: '{{institution}}: {{title}}. {{body}} {{link}}', dltTemplateId: '1107161234567890124',
+    });
+    expect(tpl.status, JSON.stringify(tpl.body)).toBe(201);
+    await owner((c) => c.query(`update iam.users set mobile = $2 where id = $1`, [w.users.facultyA.id, '+919812345678']));
     const run = await instA.post('/early-warning/run', { institutionId: w.institutions.a });
     expect(run.status, JSON.stringify(run.body)).toBe(200);
     expect(run.body).toEqual({ raised: 4, live: 4 });
@@ -88,6 +94,16 @@ describe('early warning (DSH-02)', () => {
       (await c.query(`select count(*)::int as n from ntf.notifications where user_id = $1 and kind = 'ews.flag'`, [w.users.facultyA.id])).rows[0].n,
     );
     expect(told).toBe(4);
+    // ...and each flag is queued as an SMS to the mentor's mobile, masked in the log.
+    const texts = await owner(async (c) =>
+      (await c.query(`select status::text, to_masked from ntf.deliveries where user_id = $1 and kind = 'ews.flag' and channel = 'sms'`, [w.users.facultyA.id])).rows,
+    );
+    expect(texts).toHaveLength(4);
+    for (const d of texts) {
+      expect(d.status).toBe('queued');
+      expect(d.to_masked).not.toContain('12345');
+      expect(d.to_masked).toMatch(/678$/);
+    }
     // The mentor sees their mentees' flags; HOD sees the department's; another institution sees nothing.
     expect(await flags(faculty, '&mine=true')).toHaveLength(4);
     expect(await flags(hod)).toHaveLength(4);
