@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
+import { readXlsx } from '../../api/src/imp/xlsx';
 import { E2E, signIn } from './fixtures';
 
 // Runs after the online exam stories: Faculty One teaches COM101 to BCOM-2026, where Rohan
@@ -113,4 +114,18 @@ test('the teacher sees the results of their own feedback', async ({ page }) => {
   await expect(results.getByRole('listitem', { name: 'The subject was taught well' })).toContainText('Average 5');
   await expect(results.getByRole('region', { name: 'Comments' })).toContainText(COMMENT);
   await expect(page.getByRole('button', { name: 'Close now' })).toHaveCount(0);
+
+  // The results download for a department meeting, with the approved comment and no names.
+  const download = page.waitForEvent('download');
+  await results.getByRole('link', { name: 'Excel' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^feedback-.+\.xlsx$/);
+  const wb = readXlsx(readFileSync(await file.path()));
+  const rows = wb.sheets[0].rows;
+  expect(rows.find((r) => r[1] === 'The subject was taught well')?.[4]).toBe(5);
+  expect(rows.some((r) => r[2] === 'Comment' && r[5] === COMMENT)).toBe(true);
+  expect(JSON.stringify(rows)).not.toContain('Rohan');
+  const pdf = page.waitForEvent('download');
+  await results.getByRole('link', { name: 'PDF' }).click();
+  expect(readFileSync(await (await pdf).path(), 'latin1')).toContain('Feedback results');
 });

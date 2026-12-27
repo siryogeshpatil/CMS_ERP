@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
@@ -84,6 +84,16 @@ export class FeedbackController {
   @Post('instances/:id/remind') @HttpCode(200) @RequirePermission('fbk.form.manage')
   remind(@Access() a: AccessContext, @Param('id') id: string) {
     return this.s.remind(a, parseId(id));
+  }
+
+  /** The results as a download: format=xlsx, pdf or csv, with the report's filters or one instanceId. */
+  @Get('report/export') @RequirePermission(...REPORT)
+  async exportReport(@Access() a: AccessContext, @Query() q: Record<string, unknown>, @Res({ passthrough: true }) res: Response) {
+    const f = await this.s.exportReport(a, parse(S.exportQuery, q));
+    res.setHeader('Content-Type', f.mediaType);
+    res.setHeader('Content-Disposition', `attachment; filename="${f.filename}"`);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    return new StreamableFile(f.content);
   }
 
   @Get('report') @RequirePermission(...REPORT)

@@ -10,6 +10,20 @@ import { Alert, Button, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useSession } from '@/lib/session';
 
+/** Download links for results: Excel (with a chart of the ratings), PDF and CSV. */
+function Downloads({ query, label }: { query: string; label: string }) {
+  return (
+    <p className="mb-3 flex flex-wrap gap-3 text-sm" aria-label={label}>
+      <span className="text-muted">Download:</span>
+      {(['xlsx', 'pdf', 'csv'] as const).map((f) => (
+        <a key={f} className="font-medium text-brand underline" href={`/api/v1/feedback/report/export?${query}&format=${f}`}>
+          {f === 'xlsx' ? 'Excel' : f.toUpperCase()}
+        </a>
+      ))}
+    </p>
+  );
+}
+
 export default function FeedbackInstancePage() {
   const { id } = useParams<{ id: string }>();
   const { can } = useSession();
@@ -123,6 +137,7 @@ export default function FeedbackInstancePage() {
       </section>
       <section aria-label="Results" className="mb-6">
         <h2 className="mb-2 text-lg font-semibold">Results</h2>
+        {x.summary?.shown ? <Downloads label="Download results" query={`formId=${x.formId}&instanceId=${x.id}`} /> : null}
         {x.summary ? <SummaryView s={x.summary} /> : <p className="text-sm text-muted">You can see how many have answered, but not the results.</p>}
       </section>
       {x.canReport && x.lectureId ? (
@@ -148,6 +163,12 @@ export default function FeedbackInstancePage() {
                 <p className="mb-2 text-sm text-muted">
                   {pool.data.instances} lecture{pool.data.instances === 1 ? '' : 's'} combined. Lectures with too few answers on their own count here.
                 </p>
+                {pool.data.shown ? (
+                  <Downloads
+                    label="Download combined results"
+                    query={`formId=${x.formId}${x.subjectId ? `&subjectId=${x.subjectId}` : ''}${x.facultyUserId ? `&facultyUserId=${x.facultyUserId}` : ''}`}
+                  />
+                ) : null}
                 <SummaryView s={pool.data} />
               </>
             )
