@@ -82,7 +82,7 @@ import { ReexamService } from './exm/reexam.service';
 import { DelegationsController, RequestsController, RequestTypesController, WorkflowsController } from './wfl/workflow.controller';
 import { WorkflowService } from './wfl/workflow.service';
 import { FeedbackService } from './fbk/feedback.service';
-import { GrievanceCategoriesController, GrievancesController, MyGrievancesController, MyStaffGrievancesController } from './grv/grievances.controller';
+import { GrievanceCategoriesController, GrievancesController, MyGrievancesController, MyStaffGrievancesController, ApplicantGrievancesController } from './grv/grievances.controller';
 import { GrievancesService } from './grv/grievances.service';
 import {
   FeeConcessionsController, FeeHeadsController, FeeInvoicesController, FeeLateFeesController, FeePaymentsController, FeeRefundsController, FeeSchemesController, FeeSettingsController,
@@ -231,7 +231,7 @@ export class AppModule implements OnModuleInit {
         MyNotificationsController,
         GrievanceCategoriesController,
         GrievancesController,
-        MyGrievancesController, MyStaffGrievancesController,
+        MyGrievancesController, MyStaffGrievancesController, ApplicantGrievancesController,
         FeeHeadsController,
         FeeSchemesController,
         FeeSettingsController,

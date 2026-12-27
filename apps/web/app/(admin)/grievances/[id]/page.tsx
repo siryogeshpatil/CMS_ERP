@@ -33,12 +33,21 @@ interface Detail {
   createdAt: string;
   raisedBy: Raiser | null;
   fromStaff: boolean;
+  fromApplicant: boolean;
   actions: TrailItem[];
   canHandle: boolean;
   canReveal: boolean;
 }
 
-type Raiser = { kind: 'student' | 'staff'; studentName: string; enrolmentNo: string | null; batchCode: string | null; employeeCode?: string; designation?: string };
+type Raiser = {
+  kind: 'student' | 'staff' | 'applicant';
+  studentName: string;
+  enrolmentNo: string | null;
+  batchCode: string | null;
+  employeeCode?: string;
+  designation?: string;
+  applicationNo?: string;
+};
 
 type Mode = 'reply' | 'note' | 'resolved' | 'rejected' | 'assign' | 'reveal' | null;
 
@@ -84,7 +93,7 @@ export default function GrievancePage() {
       void run(async () => setWho(await post<Raiser>(`/grievances/${id}/reveal`, { reason: text })));
   };
   const titles: Record<string, string> = {
-    reply: g.fromStaff ? 'Reply to the staff member' : 'Reply to the student', note: 'Internal note (staff only)', resolved: 'Resolve', rejected: 'Do not uphold', assign: 'Assign', reveal: 'Reveal who raised it',
+    reply: g.fromStaff ? 'Reply to the staff member' : g.fromApplicant ? 'Reply to the applicant' : 'Reply to the student', note: 'Internal note (staff only)', resolved: 'Resolve', rejected: 'Do not uphold', assign: 'Assign', reveal: 'Reveal who raised it',
   };
   const raiser = g.raisedBy ?? who;
 
@@ -116,10 +125,14 @@ export default function GrievancePage() {
             {raiser
               ? raiser.kind === 'staff'
                 ? `${raiser.studentName} · staff ${raiser.employeeCode} · ${raiser.designation}`
-                : `${raiser.studentName} · ${raiser.enrolmentNo}${raiser.batchCode ? ` · ${raiser.batchCode}` : ''}`
+                : raiser.kind === 'applicant'
+                  ? `${raiser.studentName} · applicant ${raiser.applicationNo}`
+                  : `${raiser.studentName} · ${raiser.enrolmentNo}${raiser.batchCode ? ` · ${raiser.batchCode}` : ''}`
               : g.fromStaff
                 ? 'Confidential (a member of staff)'
-                : 'Confidential'}
+                : g.fromApplicant
+                  ? 'Confidential (an applicant)'
+                  : 'Confidential'}
           </p>
         </div>
         <div>
@@ -153,7 +166,7 @@ export default function GrievancePage() {
           {g.canHandle && g.status !== 'closed' ? (
             <>
               <Button variant="secondary" onClick={() => setMode('reply')}>
-                {g.fromStaff ? 'Reply to staff member' : 'Reply to student'}
+                {g.fromStaff ? 'Reply to staff member' : g.fromApplicant ? 'Reply to applicant' : 'Reply to student'}
               </Button>
               <Button variant="secondary" onClick={() => setMode('note')}>
                 Internal note

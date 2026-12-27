@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { errorText } from '@/components/academics';
 import { type AdmissionDocument, DocumentList, rupees } from '@/components/admission-documents';
+import { MyGrievanceDetail, MyGrievanceList } from '@/components/my-grievances';
 import { ApplicationBadge } from '@/components/admissions';
 import { KIND_HINTS, KIND_LABELS, RequestBadge, type RequestKind, type RequestStatus, when } from '@/components/privacy';
 import { Alert, Button, Field, Input, Select, Textarea } from '@/components/ui';
@@ -125,6 +126,22 @@ function ApplicantPrivacy({ creds }: { creds: { no: string; token: string } }) {
   );
 }
 
+/** The applicant's grievances, with the same number and tracking code; one opens in place. */
+function ApplicantGrievances({ creds }: { creds: { no: string; token: string } }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const q = query(creds);
+  const base = '/public/application-grievances';
+  return (
+    <section aria-label="Grievances" className="rounded-lg border border-line bg-white p-6">
+      {open ? (
+        <MyGrievanceDetail url={`${base}/${open}`} q={q} backHref="#" onBack={() => setOpen(null)} files={false} />
+      ) : (
+        <MyGrievanceList base={base} q={q} linkPrefix="#" who="applicant" onOpen={setOpen} />
+      )}
+    </section>
+  );
+}
+
 /** Application status for applicants, using the number and the private token from the tracking link. */
 export default function ApplicationStatusPage() {
   const [no, setNo] = useState('');
@@ -208,6 +225,7 @@ export default function ApplicationStatusPage() {
             />
           </section>
         ) : null}
+        {result && creds ? <ApplicantGrievances creds={creds} /> : null}
         {result && creds ? <ApplicantPrivacy creds={creds} /> : null}
         {error ? <Alert>{error}</Alert> : null}
         <form

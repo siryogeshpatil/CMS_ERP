@@ -79,7 +79,8 @@ const GRIEVANCE = `
          g.assigned_to as "assignedTo", au.display_name as "assignedToName", g.due_at as "dueAt",
          (g.status in ('open', 'in_progress') and g.due_at < now()) as overdue, g.escalation_level as "escalationLevel",
          g.outcome, g.resolution, g.resolved_at as "resolvedAt", g.closed_at as "closedAt", g.reopen_count as "reopenCount",
-         g.satisfaction, g.created_at as "createdAt", g.updated_at as "updatedAt", g.staff_id is not null as "fromStaff"
+         g.satisfaction, g.created_at as "createdAt", g.updated_at as "updatedAt", g.staff_id is not null as "fromStaff",
+         g.application_id is not null as "fromApplicant"
     from grv.grievances g join grv.categories c on c.id = g.category_id join org.institutions i on i.id = g.institution_id
     left join iam.users au on au.id = g.assigned_to`;
 
@@ -411,6 +412,47 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
     return { ...g, files: (await tx.query('select grv.my_staff_grievance_files($1, $2) as x', [staffId, id])).rows[0].x };
   }
 
+  // ------------------------------------------------------------ applicants (application number and tracking token)
+
+  applicantList(no: string, tokenHash: string): Promise<{ categories: unknown[]; grievances: unknown[] }> {
+    return this.pub((tx) => tx.query('select grv.applicant_grievances($1, $2) as x', [no, tokenHash]).then((r) => r.rows[0].x));
+  }
+
+  applicantOne(no: string, tokenHash: string, id: string) {
+    return this.pub((tx) => this.applicantDetail(tx, no, tokenHash, id));
+  }
+
+  applicantRaise(no: string, tokenHash: string, input: z.infer<typeof raisePost>) {
+    return this.pub(async (tx) => {
+      const id = (
+        await tx.query('select grv.applicant_raise($1, $2, $3, $4, $5, $6) as id', [no, tokenHash, input.categoryId, input.subject, input.description, input.confidential])
+      ).rows[0].id;
+      return this.applicantDetail(tx, no, tokenHash, id);
+    });
+  }
+
+  applicantReply(no: string, tokenHash: string, id: string, body: string) {
+    return this.pub(async (tx) => {
+      await tx.query('select grv.applicant_grievance_reply($1, $2, $3, $4)', [no, tokenHash, id, body]);
+      return this.applicantDetail(tx, no, tokenHash, id);
+    });
+  }
+
+  applicantRespond(no: string, tokenHash: string, id: string, input: z.infer<typeof respondPost>) {
+    return this.pub(async (tx) => {
+      await tx.query('select grv.applicant_grievance_respond($1, $2, $3, $4, $5, $6)', [no, tokenHash, id, input.action, input.body ?? null, input.satisfaction ?? null]);
+      return this.applicantDetail(tx, no, tokenHash, id);
+    });
+  }
+
+  private async applicantDetail(tx: Tx, no: string, tokenHash: string, id: string) {
+    return (await tx.query('select grv.applicant_grievance($1, $2, $3) as x', [no, tokenHash, id])).rows[0].x;
+  }
+
+  private pub<T>(fn: (tx: Tx) => Promise<T>) {
+    return this.db.authTx((tx) => this.translate(() => fn(tx), 'Grievance'));
+  }
+
   // ------------------------------------------------------------ helpers
 
   private canSee(access: AccessContext, r: Row) {
@@ -441,7 +483,7 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
     g.raisedBy = g.confidential ? null : (await tx.query('select grv.raiser($1) as x', [id])).rows[0].x;
     g.actions = (
       await tx.query(
-        `select a.id, a.at, a.kind, a.actor_kind as "actorKind", coalesce(a.actor_name, case when g.staff_id is null then 'Student' else 'Staff member' end) as by, a.from_status as "fromStatus",
+        `select a.id, a.at, a.kind, a.actor_kind as "actorKind", coalesce(a.actor_name, case when g.staff_id is not null then 'Staff member' when g.application_id is not null then 'Applicant' else 'Student' end) as by, a.from_status as "fromStatus",
                 a.to_status as "toStatus", a.assigned_to as "assignedTo", u.display_name as "assignedToName", a.body, a.internal
            from grv.actions a join grv.grievances g on g.id = a.grievance_id left join iam.users u on u.id = a.assigned_to
           where a.grievance_id = $1 order by a.at, a.id`,
@@ -475,7 +517,7 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
     } catch (e) {
       const code = (e as { code?: string }).code;
       const msg = (e as Error).message ?? '';
-      if (code === 'P0002') throw notFound(msg.startsWith('enrolment') ? 'Enrolment' : msg.startsWith('staff') ? 'Staff record' : what);
+      if (code === 'P0002') throw notFound(msg.startsWith('enrolment') ? 'Enrolment' : msg.startsWith('staff') ? 'Staff record' : msg.startsWith('application') ? 'Application' : what);
       if (code === '22023') throw new Problem(422, 'validation', 'Validation failed', msg.charAt(0).toUpperCase() + msg.slice(1));
       throw e;
     }

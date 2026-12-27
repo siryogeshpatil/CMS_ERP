@@ -173,3 +173,35 @@ test('the applicant asks for a copy of their data from the tracking page, and do
   const copy = JSON.parse(readFileSync(await (await file).path(), 'utf8'));
   expect(copy.application).toMatchObject({ firstName: 'Tanvi', lastName: 'Joshi' });
 });
+
+test('the applicant raises a grievance from the tracking page, and accepts the outcome once the office resolves it', async ({ page, browser }) => {
+  const SUBJECT = 'Merit rank looks wrong';
+  await page.goto(statusLink);
+  const box = page.getByRole('region', { name: 'Grievances' });
+  await box.getByRole('button', { name: 'Raise a grievance' }).click();
+  const form = box.getByRole('form', { name: 'Raise a grievance' });
+  await form.getByLabel('Category').selectOption({ label: 'Academic' });
+  await form.getByLabel('Subject').fill(SUBJECT);
+  await form.getByLabel('What happened').fill('My percentage is 81 but my rank is below applicants with lower marks.');
+  await form.getByRole('button', { name: 'Submit' }).click();
+  await expect(box.getByRole('heading', { name: SUBJECT })).toBeVisible();
+
+  const office = await browser.newPage();
+  await asAdmin(office);
+  await nav(office).getByRole('link', { name: 'Grievances', exact: true }).click();
+  const item = office.getByRole('listitem', { name: SUBJECT });
+  await expect(item).toContainText('Tanvi Joshi (applicant');
+  await item.getByRole('link').click();
+  await office.getByRole('button', { name: 'Resolve' }).click();
+  await office.getByRole('dialog').getByLabel(/Action taken/).fill('The rank was rechecked: ties are broken by date of birth, as the rules say.');
+  await office.getByRole('dialog').getByRole('button', { name: 'Resolve' }).click();
+  await expect(office.getByRole('region', { name: 'Details' })).toContainText('Resolved');
+
+  await page.goto(statusLink);
+  const again = page.getByRole('region', { name: 'Grievances' });
+  await again.getByRole('listitem', { name: SUBJECT }).getByRole('link').click();
+  await expect(again.getByRole('region', { name: 'Action taken' })).toContainText('ties are broken by date of birth');
+  await again.getByRole('button', { name: 'Accept and close' }).click();
+  await again.getByRole('button', { name: 'Close grievance' }).click();
+  await expect(again.getByRole('region', { name: 'Grievance' })).toContainText('Closed');
+});

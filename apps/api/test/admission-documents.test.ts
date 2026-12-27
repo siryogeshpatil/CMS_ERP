@@ -245,3 +245,46 @@ describe('privacy requests from applicants', () => {
     expect((await pub().get(`/api/v1/public/application-privacy/requests/${id}/data?no=${ids.scNo}&token=${ids.scToken}`)).status).toBe(404);
   });
 });
+
+describe('grievances from applicants', () => {
+  it('an applicant raises one with the tracking link, the office handles it, and the applicant accepts the outcome', async () => {
+    const q = `no=${ids.scNo}&token=${ids.scToken}`;
+    const url = (path = '') => `/api/v1/public/application-grievances${path}?${q}`;
+    const cat = await instA.post('/grievance-categories', {
+      institutionId: w.institutions.a, code: 'ADM', name: 'Admissions', description: 'Merit lists, documents and fees', slaHours: 48, reopenDays: 5,
+    });
+    expect(cat.status, JSON.stringify(cat.body)).toBe(201);
+    const cats = await pub().get(url('/categories'));
+    expect(cats.status).toBe(200);
+    expect(cats.body.data).toEqual([expect.objectContaining({ name: 'Admissions', allowConfidential: true })]);
+    expect((await pub().get(url())).body.data).toEqual([]);
+    expect((await pub().get(`/api/v1/public/application-grievances?no=${ids.scNo}&token=wrong-token-value`)).status).toBe(404);
+
+    const g = await pub().post(url()).send({ categoryId: cat.body.id, subject: 'Marksheet turned down', description: 'My HSC marksheet was turned down but the scan is clear.', confidential: true });
+    expect(g.status, JSON.stringify(g.body)).toBe(201);
+    expect(g.body).toMatchObject({ status: 'open', confidential: true, actions: [{ kind: 'submitted', by: 'You' }] });
+    const id = g.body.id as string;
+    // Another applicant's link does not reach it.
+    expect((await pub().get(`/api/v1/public/application-grievances/${id}?no=${ids.openNo}&token=${ids.openToken}`)).status).toBe(404);
+    expect((await instA.get('/me/notifications')).body.data.find((n: { link: string }) => n.link === `/grievances/${id}`)?.title).toMatch(/new grievance from an applicant \(Admissions\)$/);
+
+    const seen = (await instA.get(`/grievances/${id}`)).body;
+    expect(seen).toMatchObject({ fromApplicant: true, raisedBy: null, confidential: true });
+    expect(seen.actions[0].by).toBe('Applicant');
+    expect((await instB.get(`/grievances/${id}`)).status).toBe(404);
+    const revealed = await instA.post(`/grievances/${id}/reveal`, { reason: 'Need to check the marksheet with the applicant' });
+    expect(revealed.body).toMatchObject({ kind: 'applicant', studentName: 'Sana', applicationNo: ids.scNo });
+
+    expect((await pub().post(url(`/${id}/replies`)).send({ body: 'I can send the original if needed.' })).status).toBe(200);
+    const now = (await instA.get(`/grievances/${id}`)).body;
+    const done = await instA.postIf(`/grievances/${id}/status`, now.version, { status: 'resolved', note: 'We checked the original and accepted the marksheet.' });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    const mine = (await pub().get(url(`/${id}`))).body;
+    expect(mine).toMatchObject({ status: 'resolved', resolution: 'We checked the original and accepted the marksheet.' });
+    expect(mine.actions.map((a: { by: string }) => a.by)).toContain('You');
+    const closed = await pub().post(url(`/${id}/respond`)).send({ action: 'close', satisfaction: 4 });
+    expect(closed.status, JSON.stringify(closed.body)).toBe(200);
+    expect(closed.body.status).toBe('closed');
+    expect((await pub().get(url())).body.data).toEqual([expect.objectContaining({ id, status: 'closed' })]);
+  });
+});

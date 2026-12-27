@@ -21,8 +21,9 @@ interface Row {
   overdue: boolean;
   escalationLevel: number;
   createdAt: string;
-  raisedBy: { kind: 'student' | 'staff'; studentName: string; enrolmentNo: string | null; employeeCode?: string } | null;
+  raisedBy: { kind: 'student' | 'staff' | 'applicant'; studentName: string; enrolmentNo: string | null; employeeCode?: string; applicationNo?: string } | null;
   fromStaff: boolean;
+  fromApplicant: boolean;
 }
 
 export default function GrievancesPage() {
@@ -89,10 +90,14 @@ export default function GrievancesPage() {
                     <p className="text-muted">
                       {g.ref} · {g.categoryName} · {g.institutionName} ·{' '}
                       {g.raisedBy
-                        ? `${g.raisedBy.studentName} (${g.raisedBy.kind === 'staff' ? `staff ${g.raisedBy.employeeCode}` : g.raisedBy.enrolmentNo})`
+                        ? `${g.raisedBy.studentName} (${
+                            g.raisedBy.kind === 'staff' ? `staff ${g.raisedBy.employeeCode}` : g.raisedBy.kind === 'applicant' ? `applicant ${g.raisedBy.applicationNo}` : g.raisedBy.enrolmentNo
+                          })`
                         : g.fromStaff
                           ? 'Confidential (staff)'
-                          : 'Confidential'}
+                          : g.fromApplicant
+                            ? 'Confidential (applicant)'
+                            : 'Confidential'}
                     </p>
                     <p>
                       Raised {when(g.createdAt)} · {g.assignedToName ? `with ${g.assignedToName}` : 'not assigned'}
