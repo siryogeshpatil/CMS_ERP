@@ -1,7 +1,9 @@
-import { letterPdf, longDate } from '../wfl/letter-pdf';
+import { letterPdf, longDate, verifyUrl } from '../wfl/letter-pdf';
 
 export interface ReceiptData {
   receiptNo: string;
+  /** Printed with a QR code so anyone shown the receipt can check it online. */
+  verifyCode?: string;
   receivedOn: string;
   kind: 'monetary' | 'in_kind' | 'service';
   purpose: string;
@@ -61,7 +63,7 @@ export function rupeesInWords(amount: number): string {
 const inr = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** The receipt for a received alumni contribution, as an A4 PDF. */
-export function receiptPdf(r: ReceiptData): Buffer {
+export function receiptPdf(r: ReceiptData, verifyBase?: string): Buffer {
   const lines: string[] = [];
   const who = `${r.donor} (class of ${r.graduationYear}, enrolment ${r.enrolmentNo})`;
   if (r.kind === 'monetary' && r.amount !== null) {
@@ -103,5 +105,6 @@ export function receiptPdf(r: ReceiptData): Buffer {
     signatory: r.signatory,
     institutionName: r.legalName,
     issuedOn: r.receivedOn,
+    verify: verifyBase && r.verifyCode ? { url: verifyUrl(verifyBase, r.receiptNo, r.verifyCode), code: r.verifyCode } : undefined,
   });
 }

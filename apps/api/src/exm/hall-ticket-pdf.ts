@@ -1,5 +1,5 @@
 import { assemble, pdfString, widthOf, winAnsi } from '../rpt/export';
-import { longDate, wrap } from '../wfl/letter-pdf';
+import { longDate, qrOps, wrap } from '../wfl/letter-pdf';
 
 export interface HallTicket {
   institutionName: string;
@@ -10,6 +10,8 @@ export interface HallTicket {
   programme: string;
   batch: string;
   instructions: string;
+  /** Where an invigilator checks it online, and its check code; printed with a QR code. */
+  verify?: { url: string; code: string };
   papers: { date: string; startsAt: string; endsAt: string; subjectCode: string; subjectName: string; room: string | null; seat: number | null }[];
 }
 
@@ -37,6 +39,12 @@ export function hallTicketPdf(h: HallTicket): Buffer {
   y -= 22;
   rule();
   y -= 14;
+  if (h.verify) {
+    const QR = 72;
+    ops.push(qrOps(h.verify.url, W - M - QR, y - QR, QR));
+    const label = winAnsi(`Check code ${h.verify.code}`);
+    ops.push(`BT /F1 7 Tf ${(W - M - QR + (QR - widthOf(label, 7)) / 2).toFixed(2)} ${(y - QR - 10).toFixed(2)} Td ${pdfString(label)} Tj ET`);
+  }
   const pairs: [string, string][] = [
     ['Hall ticket no.', h.number],
     ['Name', h.name],
@@ -98,7 +106,9 @@ export function hallTicketPdf(h: HallTicket): Buffer {
   const right = 'Controller of Examinations';
   text(right, W - M - widthOf(right, 9), 9);
   pages.push(ops.join('\n'));
-  const footer = winAnsi(`Hall ticket ${h.number}. Bring it to every paper with your college identity card.`);
+  const footer = winAnsi(
+    `Hall ticket ${h.number}. Bring it to every paper with your college identity card.${h.verify ? ` Check it at ${h.verify.url.split('?')[0]} with check code ${h.verify.code}.` : ''}`,
+  );
   return assemble(
     pages.map((p) => `${p}\nBT /F1 8 Tf ${M} ${M - 20} Td ${pdfString(footer)} Tj ET`),
     W,
