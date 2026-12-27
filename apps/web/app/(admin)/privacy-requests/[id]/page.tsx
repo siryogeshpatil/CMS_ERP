@@ -22,10 +22,14 @@ interface Detail {
   createdAt: string;
   decidedAt: string | null;
   decidedByName: string | null;
-  studentId: string;
-  studentNo: string;
+  subject: 'student' | 'staff';
+  studentId: string | null;
+  studentNo: string | null;
   studentName: string;
-  enrolmentNo: string;
+  enrolmentNo: string | null;
+  staffId: string | null;
+  employeeCode: string | null;
+  designation: string | null;
   canDecide: boolean;
   contactChanges: ContactChange[] | null;
   contactAppliedAt: string | null;
@@ -46,7 +50,7 @@ export default function PrivacyRequestPage() {
     setBusy(true);
     setError(null);
     try {
-      await api('POST', `/privacy-requests/${id}/decide`, { ifMatch: d.version, body: { ...v, erase: v.status === 'completed' && d.kind === 'erasure' ? v.erase : [] } });
+      await api('POST', `/privacy-requests/${id}/decide`, { ifMatch: d.version, body: { ...v, erase: v.status === 'completed' && d.kind === 'erasure' && d.subject === 'student' ? v.erase : [] } });
       r.reload();
     } catch (err) {
       setError(errorText(err));
@@ -68,17 +72,28 @@ export default function PrivacyRequestPage() {
           Privacy requests
         </Link>
       </p>
-      <PageHeader title={KIND_LABELS[d.kind]} description={`${d.studentName} · ${d.enrolmentNo} · student ${d.studentNo}`} actions={<RequestBadge status={d.status} overdue={d.overdue} />} />
+      <PageHeader title={KIND_LABELS[d.kind]} description={d.subject === 'staff' ? `${d.studentName} · staff ${d.employeeCode} · ${d.designation}` : `${d.studentName} · ${d.enrolmentNo} · student ${d.studentNo}`} actions={<RequestBadge status={d.status} overdue={d.overdue} />} />
       <section aria-label="Request" className="rounded-lg border border-line bg-white p-4 text-sm">
         <p className="whitespace-pre-line">{d.details}</p>
         <p className="mt-2 text-muted">
           Received {when(d.createdAt)} · {d.status === 'open' ? `due ${when(d.dueAt)}` : `decided ${when(d.decidedAt)} by ${d.decidedByName ?? '—'}`}
         </p>
         <p className="mt-2 text-muted">
-          <Link href={`/students/${d.studentId}`} className="text-brand hover:underline">
-            Open the student record
-          </Link>
-          {d.contactChanges ? '' : ' to make a correction.'}
+          {d.subject === 'staff' ? (
+            <>
+              <Link href={`/staff/${d.staffId}`} className="text-brand hover:underline">
+                Open the staff record
+              </Link>{' '}
+              to make a correction. Nothing is erased automatically for staff: make any agreed change in the staff record, then record what you did here.
+            </>
+          ) : (
+            <>
+              <Link href={`/students/${d.studentId}`} className="text-brand hover:underline">
+                Open the student record
+              </Link>
+              {d.contactChanges ? '' : ' to make a correction.'}
+            </>
+          )}
         </p>
       </section>
       {d.contactChanges ? (
@@ -102,7 +117,7 @@ export default function PrivacyRequestPage() {
       ) : null}
       {d.kind === 'access' ? (
         <section aria-label="Copy of personal data" className="rounded-lg border border-line bg-white p-4 text-sm">
-          <p className="mb-2">The student can download this copy from the portal once the request is completed.</p>
+          <p className="mb-2">{d.subject === 'staff' ? 'They can download this copy from My HR once the request is completed.' : 'The student can download this copy from the portal once the request is completed.'}</p>
           {copy ? <pre className="max-h-80 overflow-auto rounded bg-surface p-3 text-xs">{copy}</pre> : <Button variant="secondary" onClick={preview}>Preview the copy</Button>}
         </section>
       ) : null}
@@ -123,7 +138,7 @@ export default function PrivacyRequestPage() {
               </Select>
             )}
           </Field>
-          {d.kind === 'erasure' && v.status === 'completed' ? (
+          {d.kind === 'erasure' && d.subject === 'student' && v.status === 'completed' ? (
             <fieldset className="space-y-1 text-sm">
               <legend className="mb-1 font-medium">Remove from the student’s record</legend>
               {Object.entries(ERASE_LABELS).map(([k, label]) => (
@@ -139,7 +154,11 @@ export default function PrivacyRequestPage() {
               <p className="text-xs text-muted">Results, marks, attendance, fees and admission records are kept as the law and the regulations require.</p>
             </fieldset>
           ) : null}
-          <Field label="Reply to the student" required hint="The student sees this in the portal and gets it as a notification. When declining, give the reason.">
+          <Field
+            label={d.subject === 'staff' ? 'Reply to the staff member' : 'Reply to the student'}
+            required
+            hint={`${d.subject === 'staff' ? 'They see this in My HR and get' : 'The student sees this in the portal and gets'} it as a notification. When declining, give the reason.`}
+          >
             {(fid, desc) => (
               <Textarea id={fid} aria-describedby={desc} required minLength={5} maxLength={5000} rows={4} value={v.resolution} onChange={(e) => setV({ ...v, resolution: e.target.value })} />
             )}

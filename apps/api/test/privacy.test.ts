@@ -141,6 +141,60 @@ describe('data principal requests', () => {
   });
 });
 
+describe('requests from staff', () => {
+  it('a member of staff asks from My HR, the officer sees who they are, and nothing is erased automatically', async () => {
+    const faculty = await Client.signIn(t, w.users.facultyA);
+    const staffId = await owner(async (c) =>
+      (await c.query(
+        `insert into hrm.staff (group_id, institution_id, user_id, employee_code, category, employment, designation, joined_on)
+         values ($1, $2, $3, 'PRV-01', 'teaching', 'permanent', 'Assistant Professor', '2021-07-01') returning id`,
+        [w.groups.g1, w.institutions.a, w.users.facultyA.id],
+      )).rows[0].id as string,
+    );
+    await owner((c) =>
+      c.query(`insert into hrm.qualifications (group_id, institution_id, staff_id, level, degree, awarded_by, year) values ($1, $2, $3, 'postgraduate', 'MCom', 'Pune University', 2015)`, [
+        w.groups.g1, w.institutions.a, staffId,
+      ]),
+    );
+    const mine = await faculty.get(`/me/hr/${staffId}/privacy`);
+    expect(mine.status, JSON.stringify(mine.body)).toBe(200);
+    expect(mine.body).toMatchObject({ settings: { officerName: 'Privacy Officer', responseDays: 15 }, requests: [] });
+    // Someone else's staff record is not theirs to ask about.
+    expect((await hod.get(`/me/hr/${staffId}/privacy`)).status).toBe(404);
+    expect((await asha.post(`/me/hr/${staffId}/privacy-requests`, { kind: 'access', details: 'A copy of my staff data please.' })).status).toBe(404);
+
+    const asked = await faculty.post(`/me/hr/${staffId}/privacy-requests`, { kind: 'access', details: 'Please send me a copy of the personal data you hold about me.' });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+    const id = asked.body.requests[0].id as string;
+    expect((await faculty.post(`/me/hr/${staffId}/privacy-requests`, { kind: 'access', details: 'Asking a second time for the same.' })).status).toBe(409);
+    expect((await inbox(instA)).find((n) => n.link === `/privacy-requests/${id}`)?.title).toBe('Privacy request from staff: Copy of my personal data');
+
+    const list = (await instA.get(`/privacy-requests?institutionId=${w.institutions.a}&status=open`)).body.data;
+    expect(list.find((x: { id: string }) => x.id === id)).toMatchObject({ subject: 'staff', studentName: 'faculty-a', employeeCode: 'PRV-01', studentId: null });
+    expect((await instB.get(`/privacy-requests/${id}`)).status).toBe(404);
+    const preview = (await instA.get(`/privacy-requests/${id}/data`)).body;
+    expect(preview.profile).toMatchObject({ employeeCode: 'PRV-01', designation: 'Assistant Professor' });
+    expect(preview.qualifications).toEqual([expect.objectContaining({ degree: 'MCom', verified: false })]);
+
+    const r = (await instA.get(`/privacy-requests/${id}`)).body;
+    expect((await decide(instA, r, { status: 'completed', resolution: 'Your copy is ready in My HR.' })).status).toBe(200);
+    expect((await inbox(faculty)).find((n) => n.kind === 'privacy.decision')).toMatchObject({ title: 'Copy of my personal data: completed', link: '/my-hr/privacy' });
+    const file = await faculty.agent.get(`/api/v1/me/hr/privacy-requests/${id}/data`).buffer(true);
+    expect(file.status).toBe(200);
+    const copy = JSON.parse(file.body instanceof Buffer ? file.body.toString() : file.text);
+    expect(copy).toMatchObject({ account: { name: 'faculty-a' }, profile: { employeeCode: 'PRV-01' }, privacyRequests: [{ kind: 'access', status: 'completed' }] });
+    expect((await hod.agent.get(`/api/v1/me/hr/privacy-requests/${id}/data`)).status).toBe(404);
+    expect((await asha.agent.get(`/api/v1/me/privacy-requests/${id}/data`)).status).toBe(404);
+
+    // Erasure for staff is decided by hand: nothing is wiped by the system.
+    const er = await faculty.post(`/me/hr/${staffId}/privacy-requests`, { kind: 'erasure', details: 'Please remove my old phone number from your records.' });
+    const eid = er.body.requests.find((x: { kind: string }) => x.kind === 'erasure').id;
+    const e = (await instA.get(`/privacy-requests/${eid}`)).body;
+    expect((await decide(instA, e, { status: 'completed', resolution: 'Removed.', erase: ['mobile'] })).body.detail).toMatch(/Nothing is erased automatically for staff/);
+    expect((await decide(instA, e, { status: 'completed', resolution: 'The old phone number was removed from your HR file by hand.' })).status).toBe(200);
+  });
+});
+
 describe('breach register', () => {
   const hoursAgo = (h: number) => new Date(Date.now() - h * 3600000).toISOString();
   const breach = () => ({

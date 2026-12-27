@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. The library charges Tanvi for a damaged copy of The Discovery of India, and she pays the
+// Runs after staff-identity-cards. The library charges Tanvi for a damaged copy of The Discovery of India, and she pays the
 // charge online from the portal on her phone, through the pretend gateway, without visiting the counter.
 // Then the library lends to staff too, charges Faculty One for a damaged book, and they pay from My library.
 test.describe.configure({ mode: 'serial' });

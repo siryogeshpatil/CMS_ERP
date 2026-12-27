@@ -20,10 +20,10 @@ export interface PrivacyRequest {
   createdAt: string;
   decidedAt: string | null;
   decidedByName: string | null;
-  studentId: string;
-  studentNo: string;
+  subject: 'student' | 'staff';
   studentName: string;
-  enrolmentNo: string;
+  enrolmentNo: string | null;
+  employeeCode: string | null;
 }
 
 export default function PrivacyRequestsPage() {
@@ -69,7 +69,7 @@ export default function PrivacyRequestsPage() {
                 <tr key={x.id} className="border-t border-line">
                   <td className="px-4 py-2">
                     {x.studentName}
-                    <span className="block font-mono text-xs text-muted">{x.enrolmentNo}</span>
+                    <span className="block font-mono text-xs text-muted">{x.subject === 'staff' ? `Staff ${x.employeeCode}` : x.enrolmentNo}</span>
                   </td>
                   <td className="px-4 py-2">
                     <Link href={`/privacy-requests/${x.id}`} className="font-medium text-brand hover:underline">
