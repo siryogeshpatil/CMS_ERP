@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. The library prints barcode labels for the copy of Wings of Fire catalogued in the library
+// Runs after the identity card story. The library prints barcode labels for the copy of Wings of Fire catalogued in the library
 // story, on a sheet with two labels already used, and then the labels for every copy added today.
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 
@@ -23,9 +23,9 @@ test('the library prints barcode labels for its copies', async ({ page }) => {
   await d.getByRole('button', { name: 'Close' }).click();
 
   await nav(page).getByRole('link', { name: 'Catalogue' }).click();
+  await page.getByLabel('Institution').selectOption({ label: 'Demo Arts and Commerce College' });
   await page.getByRole('button', { name: 'Print labels' }).click();
   d = page.getByRole('dialog', { name: 'Print barcode labels' });
-  await d.getByLabel('Institution').selectOption({ label: 'Demo Arts and Commerce College' });
   await expect(d.getByLabel('Copies added on')).not.toHaveValue('');
   download = page.waitForEvent('download');
   await d.getByRole('link', { name: 'Download labels' }).click();

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { MATERIAL, useInstitutionChoice } from '@/components/library';
+import { ImportButton } from '@/components/imports';
 import { LabelsDialog } from '@/components/library-labels';
 import { TitleDialog, type TitleRow } from '@/components/library-title';
 import { Alert, Badge, Button, EmptyState, Field, Input, PageHeader, Select } from '@/components/ui';
@@ -26,6 +27,9 @@ export default function LibraryCataloguePage() {
         actions={
           can('lib.catalogue.manage') ? (
             <div className="flex gap-2">
+              {inst.institutionId ? (
+                <ImportButton template="LB-v1" context={{ institutionId: inst.institutionId }} title="Import the catalogue from Excel" label="Import from Excel" onDone={list.reload} />
+              ) : null}
               <Button variant="secondary" onClick={() => setLabels(true)}>
                 Print labels
               </Button>
@@ -34,6 +38,7 @@ export default function LibraryCataloguePage() {
           ) : null
         }
       />
+      {can('lib.catalogue.manage') ? inst.picker : null}
       <div className="mb-4 grid max-w-2xl grid-cols-2 gap-3">
         <Field label="Search" hint="Title, author, subject, ISBN or accession no.">
           {(id) => <Input id={id} value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />}
@@ -97,7 +102,7 @@ export default function LibraryCataloguePage() {
         </div>
       )}
       <TitleDialog open={adding} existing={null} onClose={() => setAdding(false)} />
-      <LabelsDialog open={labels} onClose={() => setLabels(false)} institutionId={inst.institutionId} picker={inst.picker} />
+      <LabelsDialog open={labels} onClose={() => setLabels(false)} institutionId={inst.institutionId} />
     </div>
   );
 }

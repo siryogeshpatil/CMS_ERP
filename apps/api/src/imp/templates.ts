@@ -9,6 +9,7 @@ import type { CurriculumService, ImportedCurriculum } from '../acad/curriculum.s
 import * as FB from '../fbk/feedback.schemas';
 import type { AlumniService, ImportedAlumnus } from '../alumni/alumni.service';
 import type { FeesService, ImportedStructure } from '../fin/fees.service';
+import { isbnOk, type ImportedTitle, type LibraryService } from '../library/library.service';
 import type { AttendanceService, ImportedMark } from '../att/attendance.service';
 import { type FeedbackService, LIKERT_5 } from '../fbk/feedback.service';
 import * as ST from '../stu/students.schemas';
@@ -43,6 +44,7 @@ export interface Deps {
   attendance: AttendanceService;
   fees: FeesService;
   alumni: AlumniService;
+  library: LibraryService;
   /** A read in the caller's own transaction (row-level security applies). */
   read: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
 }
@@ -2006,6 +2008,153 @@ export const ALUMNI: TemplateDef = {
   },
 };
 
+// ------------------------------------------------------------------ LB-v1: library catalogue
+
+const LB_HEADERS = [
+  'Accession No', 'Title', 'Subtitle', 'Authors', 'Publisher', 'Edition', 'Year', 'ISBN', 'Call Number', 'Subjects', 'Language', 'Material',
+  'Shelf', 'Acquired On', 'Source', 'Price',
+];
+const LB_MATERIALS: Record<string, string> = {
+  BOOK: 'book', JOURNAL: 'journal', MAGAZINE: 'magazine', THESIS: 'thesis', REPORT: 'report', 'CD OR DVD': 'cd_dvd', CD: 'cd_dvd', DVD: 'cd_dvd', 'CD/DVD': 'cd_dvd', MAP: 'map', OTHER: 'other',
+};
+const LB_DIGITAL = new Set(['E-BOOK', 'EBOOK', 'E-JOURNAL', 'EJOURNAL', 'ONLINE DATABASE', 'DATABASE']);
+const ACCESSION = /^[A-Za-z0-9/_-]{1,30}$/;
+/** A list typed in one cell, separated by semicolons (or new lines). */
+const listOf = (v: Cell) => str(v).split(/[;\n]/).map((x) => x.trim()).filter(Boolean);
+/** How two rows, or a row and a catalogued title, are taken to be the same title: the ISBN, or else title, edition and authors. */
+const titleKey = (t: { isbn: string | null; title: string; edition: string | null; authors: string[] }) =>
+  t.isbn ? `isbn:${t.isbn}` : `t:${t.title.toLowerCase().replace(/\s+/g, ' ')}|${(t.edition ?? '').toLowerCase()}|${t.authors.map((a) => a.toLowerCase()).join(';')}`;
+
+async function libraryContext(access: AccessContext, ctx: Record<string, string>, deps: Deps) {
+  return deps.read((tx) => deps.library.importContext(tx, access, ctx.institutionId));
+}
+
+export const LIBRARY_CATALOGUE: TemplateDef = {
+  code: 'LB-v1',
+  title: 'Library catalogue',
+  sheet: 'Catalogue',
+  permissions: ['lib.catalogue.manage'],
+  contextKeys: ['institutionId'],
+  headers: LB_HEADERS,
+  required: ['Title'],
+
+  async owner(access, ctx, deps) {
+    return (await libraryContext(access, ctx, deps)).target;
+  },
+
+  async build(access, ctx, deps) {
+    const c = await libraryContext(access, ctx, deps);
+    return {
+      ...c.target,
+      fileName: `library-catalogue-${safeName(c.institution.code)}.xlsx`,
+      sheets: [
+        {
+          name: this.sheet,
+          header: true,
+          maxRow: 10001,
+          widths: [14, 36, 24, 30, 22, 10, 7, 16, 14, 26, 12, 12, 10, 12, 16, 9],
+          lists: [{ col: 11, values: ['Book', 'Journal', 'Magazine', 'Thesis', 'Report', 'CD or DVD', 'Map', 'Other'] }],
+          rows: [LB_HEADERS],
+        },
+        {
+          name: 'How to fill',
+          widths: [22, 100],
+          rows: [
+            ['Institution', `${c.institution.code} · ${c.institution.name}`],
+            ['One row', 'One copy of a printed item. Several copies of the same title take one row each.'],
+            ['Same title', 'Rows with the same ISBN, or without an ISBN the same Title, Edition and Authors, are one title; its details come from its first row. A title already in the catalogue (same ISBN, or same title, edition and authors) gets the copies added, and its details are left as they are.'],
+            ['Accession No', 'Letters, digits, /, _ or -, up to 30. Blank: the next number from the library settings is given. A number already used is refused.'],
+            ['Authors, Subjects', 'Several separated by semicolons, for example "A. P. J. Abdul Kalam; Arun Tiwari".'],
+            ['ISBN', 'ISBN-10 or ISBN-13; hyphens and spaces are fine, and the check digit is checked.'],
+            ['Material', 'Book (when blank), Journal, Magazine, Thesis, Report, CD or DVD, Map or Other. Add e-books and online databases on the catalogue page, with their link.'],
+            ['Acquired On, Price', 'A date such as 2024-07-01 or 01/07/2024, and the price in rupees with up to two decimals.'],
+          ],
+        },
+      ],
+    };
+  },
+
+  async check(access, ctx, rows, deps) {
+    const c = await libraryContext(access, ctx, deps);
+    const given = rows.map((r) => str(r.cells['Accession No'])).filter((n) => ACCESSION.test(n));
+    const taken = await deps.read((tx) => deps.library.accessionsTaken(tx, c.target.institutionId, given));
+    const existing = new Map(c.titles.map((t) => [titleKey(t), t]));
+    const thisYear = new Date().getFullYear();
+    const errors: RowError[] = [];
+    const warnings: RowError[] = [];
+    const groups = new Map<string, ImportedTitle>();
+    const payload: ImportedTitle[] = [];
+    const seenAcc = new Map<string, number>();
+    for (const { row, cells: r } of rows) {
+      const before = errors.length;
+      const err = (column: string, message: string) => errors.push({ row, column, message });
+      const opt = (column: string, max: number) => {
+        const v = str(r[column]);
+        if (v.length > max) err(column, `Up to ${max} characters`);
+        return v || null;
+      };
+      const acc = str(r['Accession No']);
+      if (acc) {
+        if (!ACCESSION.test(acc)) err('Accession No', 'Letters, digits, /, _ or -, up to 30 characters');
+        else if (taken.has(acc.toUpperCase())) err('Accession No', `${acc} is already used by a copy in the catalogue`);
+        else if (seenAcc.has(acc.toUpperCase())) err('Accession No', `${acc} appears again (row ${seenAcc.get(acc.toUpperCase())})`);
+        seenAcc.set(acc.toUpperCase(), row);
+      }
+      const title = str(r.Title);
+      if (!title) err('Title', 'Missing');
+      else if (title.length > 500) err('Title', 'Up to 500 characters');
+      const subtitle = opt('Subtitle', 500);
+      const authors = listOf(r.Authors);
+      if (authors.length > 20 || authors.some((a) => a.length > 200)) err('Authors', 'Up to 20 authors of up to 200 characters, separated by ;');
+      const publisher = opt('Publisher', 200);
+      const edition = opt('Edition', 50);
+      const yText = str(r.Year);
+      const year = yText ? Number(yText) : null;
+      if (yText && !(Number.isInteger(year) && year! >= 1000 && year! <= thisYear + 1)) err('Year', `A year up to ${thisYear + 1}`);
+      const isbnText = str(r.ISBN).replace(/[\s-]/g, '').toUpperCase();
+      if (isbnText && !isbnOk(isbnText)) err('ISBN', 'Not a valid ISBN-10 or ISBN-13');
+      const callNumber = opt('Call Number', 50);
+      const subjects = listOf(r.Subjects);
+      if (subjects.length > 20 || subjects.some((x) => x.length > 100)) err('Subjects', 'Up to 20 subjects of up to 100 characters, separated by ;');
+      const language = opt('Language', 40);
+      const mText = str(r.Material).toUpperCase();
+      const material = mText ? LB_MATERIALS[mText] : 'book';
+      if (!material) err('Material', LB_DIGITAL.has(mText) ? 'Add e-books, e-journals and online databases on the catalogue page, with their link' : 'Book, Journal, Magazine, Thesis, Report, CD or DVD, Map or Other');
+      const shelf = opt('Shelf', 50);
+      const acquiredOn = str(r['Acquired On']) ? isoDate(r['Acquired On']) : null;
+      if (str(r['Acquired On']) && !acquiredOn) err('Acquired On', 'A date, such as 2024-07-01 or 01/07/2024');
+      else if (acquiredOn && acquiredOn > new Date().toISOString().slice(0, 10)) err('Acquired On', 'Cannot be in the future');
+      const source = opt('Source', 100);
+      const pText = str(r.Price);
+      const price = pText ? decimal(r.Price) : null;
+      if (pText && (price === null || price < 0 || price > 10_000_000 || !twoDp(price))) err('Price', 'Rupees, 0 or more, up to two decimals');
+      if (errors.length > before) continue;
+
+      const t = { isbn: isbnText || null, title, edition, authors };
+      const key = titleKey(t);
+      const copy = { accessionNo: acc || null, shelf, acquiredOn, source, price };
+      let group = groups.get(key);
+      if (!group) {
+        const found = existing.get(key);
+        if (found?.digital) {
+          err(found.isbn ? 'ISBN' : 'Title', `"${found.title}" is a digital resource in the catalogue and has no copies`);
+          continue;
+        }
+        if (found) warnings.push({ row, column: 'Title', message: `"${found.title}" is already in the catalogue: the copies are added to it` });
+        group = { key, titleId: found?.id ?? null, material, title, subtitle, authors, publisher, edition, year, isbn: t.isbn, callNumber, subjects, language, copies: [] };
+        groups.set(key, group);
+      }
+      // One entry per row (a copy), carrying its title's details from the title's first row.
+      payload.push({ ...group, copies: [copy] });
+    }
+    return { payload, errors, warnings, rowsTotal: rows.length };
+  },
+
+  async write(access, ctx, payload, deps, _note, after) {
+    await deps.library.importCatalogue(access, ctx.institutionId, payload as ImportedTitle[], after);
+  },
+};
+
 export const TEMPLATES: Record<string, TemplateDef> = {
   [MARKS.code]: MARKS,
   [QUESTIONS.code]: QUESTIONS,
@@ -2017,4 +2166,5 @@ export const TEMPLATES: Record<string, TemplateDef> = {
   [RESULTS.code]: RESULTS,
   [FEE_STRUCTURES.code]: FEE_STRUCTURES,
   [ALUMNI.code]: ALUMNI,
+  [LIBRARY_CATALOGUE.code]: LIBRARY_CATALOGUE,
 };

@@ -5,6 +5,26 @@ import { DbService, type Tx } from '../common/db.service';
 import { notFound, Problem } from '../common/problem';
 import { updateOf, uuid } from '../common/validation';
 
+/** One title of an LB-v1 catalogue import, with the copies to add to it. */
+export interface ImportedTitle {
+  /** Rows with the same key are copies of one title. */
+  key: string;
+  /** An existing title the copies are added to, or null to create one. */
+  titleId: string | null;
+  material: string;
+  title: string;
+  subtitle: string | null;
+  authors: string[];
+  publisher: string | null;
+  edition: string | null;
+  year: number | null;
+  isbn: string | null;
+  callNumber: string | null;
+  subjects: string[];
+  language: string | null;
+  copies: { accessionNo: string | null; shelf: string | null; acquiredOn: string | null; source: string | null; price: number | null }[];
+}
+
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
 const invalid = (detail: string) => new Problem(422, 'validation', 'Validation failed', detail);
 
@@ -365,6 +385,75 @@ export class LibraryService implements OnModuleInit, OnModuleDestroy {
         await tx.query('select lib.copy_added($1)', [rows[0].id]);
       }
       return this.titleDetail(tx, access, titleId);
+    });
+  }
+
+  // ------------------------------------------------------------ catalogue from Excel (LB-v1)
+
+  /** What an LB-v1 import for an institution needs: the institution and its printed titles. */
+  async importContext(tx: Tx, access: AccessContext, institutionId: string) {
+    const groupId = await this.groupOf(tx, institutionId);
+    access.assert('lib.catalogue.manage', { groupId, institutionId });
+    return {
+      target: { groupId, institutionId },
+      institution: (await tx.query('select code, name from org.institutions where id = $1', [institutionId])).rows[0] as { code: string; name: string },
+      titles: (
+        await tx.query(
+          `select id, title, edition, authors, isbn, lib.is_digital(material) as digital from lib.titles where institution_id = $1`,
+          [institutionId],
+        )
+      ).rows as { id: string; title: string; edition: string | null; authors: string[]; isbn: string | null; digital: boolean }[],
+      materials: MATERIALS.filter((m) => !DIGITAL.has(m)),
+    };
+  }
+
+  /** Which of these accession numbers the institution already uses (in upper case). */
+  async accessionsTaken(tx: Tx, institutionId: string, numbers: string[]): Promise<Set<string>> {
+    if (!numbers.length) return new Set();
+    const { rows } = await tx.query('select upper(accession_no) as n from lib.copies where institution_id = $1 and upper(accession_no) = any($2::text[])', [
+      institutionId,
+      numbers.map((n) => n.toUpperCase()),
+    ]);
+    return new Set(rows.map((r) => r.n as string));
+  }
+
+  /** Writes LB-v1 rows: new titles, then their copies (numbered by the database when the file leaves the number out). */
+  importCatalogue(access: AccessContext, institutionId: string, list: ImportedTitle[], after: (tx: Tx, ids: string[]) => Promise<void>) {
+    return this.db.tx(access, async (tx) => {
+      const ctx = await this.importContext(tx, access, institutionId);
+      const known = new Set(ctx.titles.filter((t) => !t.digital).map((t) => t.id));
+      const given = list.flatMap((t) => t.copies.map((c) => c.accessionNo).filter((n): n is string => !!n));
+      const taken = await this.accessionsTaken(tx, institutionId, given);
+      if (taken.size) throw new Problem(409, 'conflict', 'Conflict', `Accession no. ${[...taken][0]} was used meanwhile; upload the file again`);
+      const ids: string[] = [];
+      const made = new Map<string, string>();
+      for (const t of list) {
+        let titleId = t.titleId ?? made.get(t.key) ?? null;
+        if (t.titleId) {
+          if (!known.has(t.titleId)) throw new Problem(409, 'conflict', 'Conflict', `"${t.title}" changed meanwhile; upload the file again`);
+        } else if (!titleId) {
+          if (t.isbn && ctx.titles.some((x) => x.isbn === t.isbn)) throw new Problem(409, 'conflict', 'Conflict', `ISBN ${t.isbn} was catalogued meanwhile; upload the file again`);
+          const { rows } = await tx.query(
+            `insert into lib.titles (group_id, institution_id, material, title, subtitle, authors, publisher, edition, pub_year, isbn, call_number, subjects, language, created_by, updated_by)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14) returning id`,
+            [ctx.target.groupId, institutionId, t.material, t.title, t.subtitle, t.authors, t.publisher, t.edition, t.year, t.isbn, t.callNumber, t.subjects, t.language, access.user.id],
+          );
+          titleId = rows[0].id as string;
+          made.set(t.key, titleId);
+          ids.push(titleId);
+        }
+        for (const c of t.copies) {
+          const { rows } = await tx.query(
+            `insert into lib.copies (group_id, institution_id, title_id, accession_no, shelf, acquired_on, source, price, created_by, updated_by)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) returning id`,
+            [ctx.target.groupId, institutionId, titleId, c.accessionNo, c.shelf, c.acquiredOn, c.source, toDb(c.price), access.user.id],
+          );
+          await tx.query('select lib.copy_added($1)', [rows[0].id]);
+          ids.push(rows[0].id);
+        }
+      }
+      await after(tx, ids);
+      return ids;
     });
   }
 
