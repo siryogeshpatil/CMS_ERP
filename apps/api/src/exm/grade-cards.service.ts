@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import type { AccessContext } from '../auth/access';
 import { targetOf } from '../acad/acad.service';
+import { APP_CONFIG, type AppConfig } from '../common/config';
 import { DbService } from '../common/db.service';
 import { conflict, notFound } from '../common/problem';
 import { type GradeCard, gradeCardsPdf } from './grade-card';
@@ -14,7 +15,10 @@ const safe = (s: string) => s.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-|-$/g,
 /** Grade cards (marksheets) as PDF, from published results only. Every download is audited. */
 @Injectable()
 export class GradeCardsService {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   /** The office: one student's grade card, or the whole batch (one page each). */
   forRun(access: AccessContext, runId: string, enrolmentId?: string): Promise<PdfOut> {
@@ -37,7 +41,7 @@ export class GradeCardsService {
         JSON.stringify({ count: cards.length, enrolmentId: enrolmentId ?? null }),
       ]);
       const who = enrolmentId ? safe(cards[0].enrolmentNo) : safe(run.code);
-      return { content: gradeCardsPdf(cards), filename: `grade-card-${who}-period-${run.period_seq}.pdf` };
+      return { content: gradeCardsPdf(cards, this.config.WEB_BASE_URL), filename: `grade-card-${who}-period-${run.period_seq}.pdf` };
     });
   }
 
@@ -52,7 +56,7 @@ export class GradeCardsService {
         throw e;
       }
       await tx.query(`select ops.log_event('exm.grade_card_downloaded', 'exm.results', $1, $2::jsonb)`, [card.resultId, JSON.stringify({ periodSeq })]);
-      return { content: gradeCardsPdf([card]), filename: `grade-card-${safe(card.enrolmentNo)}-period-${periodSeq}.pdf` };
+      return { content: gradeCardsPdf([card], this.config.WEB_BASE_URL), filename: `grade-card-${safe(card.enrolmentNo)}-period-${periodSeq}.pdf` };
     });
   }
 }

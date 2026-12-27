@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
 
-// Runs last. An employer holding Tanvi's character certificate, issued in the certificate
+// Runs after the certificate stories. An employer holding Tanvi's character certificate, issued in the certificate
 // stories, scans its QR code on a phone without signing in and sees that it is genuine; a
 // mistyped check code shows nothing.
 test('anyone checks a certificate online with its number and check code', async ({ browser }) => {

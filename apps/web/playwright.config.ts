@@ -89,6 +89,7 @@ export default defineConfig({
     { name: 'document-reminders', testMatch: 'document-reminders.spec.ts', dependencies: ['document-expiry'] },
     { name: 'student-certificates', testMatch: 'student-certificates.spec.ts', dependencies: ['document-reminders'] },
     { name: 'certificate-verification', testMatch: 'certificate-verification.spec.ts', dependencies: ['student-certificates'] },
+    { name: 'grade-card-verification', testMatch: 'grade-card-verification.spec.ts', dependencies: ['certificate-verification'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

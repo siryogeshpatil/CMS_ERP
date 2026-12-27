@@ -6,7 +6,7 @@ import { Alert, Button, Field, Input } from '@/components/ui';
 import { ApiError, get } from '@/lib/api';
 
 interface Result {
-  kind: 'certificate' | 'letter';
+  kind: 'certificate' | 'letter' | 'grade card';
   number: string;
   title: string;
   issuedTo: string;
@@ -14,6 +14,9 @@ interface Result {
   issuedOn: string;
   cancelled: boolean;
   cancelledOn: string | null;
+  /** A grade card from a result revision since replaced. */
+  superseded: boolean;
+  details: Record<string, string> | null;
 }
 
 const longDate = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -58,7 +61,7 @@ function Verify() {
         <Field label="Reference number" required>
           {(id, d) => <Input id={id} aria-describedby={d} value={number} onChange={(e) => setNumber(e.target.value)} placeholder="ABC/CRT/2026/00001" required />}
         </Field>
-        <Field label="Check code" required hint="Printed beside the QR code on the certificate.">
+        <Field label="Check code" required hint="Printed beside the QR code.">
           {(id, d) => <Input id={id} aria-describedby={d} value={code} onChange={(e) => setCode(e.target.value)} required />}
         </Field>
         <Button type="submit" className="w-full" busy={busy}>
@@ -68,7 +71,9 @@ function Verify() {
       {error ? <Alert>{error}</Alert> : null}
       {result ? (
         <section aria-label="Result" className="space-y-1 rounded-lg border border-line p-4">
-          {result.cancelled ? (
+          {result.superseded ? (
+            <Alert tone="warning">This {result.kind} is genuine, but the result was revised later. Ask for the current one.</Alert>
+          ) : result.cancelled ? (
             <Alert>This {result.kind} was cancelled by the institution{result.cancelledOn ? ` on ${longDate(result.cancelledOn)}` : ''} and is no longer valid.</Alert>
           ) : (
             <Alert tone="success">This {result.kind} is genuine.</Alert>
@@ -82,8 +87,14 @@ function Verify() {
             <dd>{result.institution}</dd>
             <dt className="text-muted">Issued on</dt>
             <dd>{longDate(result.issuedOn)}</dd>
+            {Object.entries(result.details ?? {}).map(([k, v]) => (
+              <div key={k} className="contents">
+                <dt className="text-muted">{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
             <dt className="text-muted">Reference</dt>
-            <dd>{result.number}</dd>
+            <dd className="break-all">{result.number}</dd>
           </dl>
         </section>
       ) : null}
@@ -96,7 +107,7 @@ export default function VerifyPage() {
     <main className="flex min-h-screen items-center justify-center bg-navy p-6">
       <div className="w-full max-w-sm rounded-xl bg-white p-8 shadow-xl">
         <p className="text-sm font-semibold tracking-wide text-accent">UCMAQS</p>
-        <h1 className="mb-6 mt-1 text-xl font-semibold text-navy">Check a certificate</h1>
+        <h1 className="mb-6 mt-1 text-xl font-semibold text-navy">Check a certificate or grade card</h1>
         <Suspense>
           <Verify />
         </Suspense>

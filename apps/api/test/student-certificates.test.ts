@@ -141,7 +141,7 @@ describe('checking a certificate online', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body).toEqual({
       kind: 'certificate', number: current.number, title: 'Character certificate', issuedTo: expect.stringContaining('Asha'),
-      institution: expect.any(String), issuedOn: expect.any(String), cancelled: false, cancelledOn: null,
+      institution: expect.any(String), issuedOn: expect.any(String), cancelled: false, cancelledOn: null, superseded: false, details: null,
     });
     expect((await check(cancelled.number, cancelled.code)).body).toMatchObject({ cancelled: true, cancelledOn: expect.any(String) });
     // A wrong code, another certificate's code, or a number alone shows nothing.
