@@ -2,6 +2,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AssignmentsService } from '../src/asg/assignments.service';
 import { cleanName, detect } from '../src/files/detect';
+import { FileStore } from '../src/files/file-store';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 
 let t: TestApp;
@@ -393,5 +394,52 @@ describe('files from the teacher', () => {
     const cur = await faculty.get(`/assignments/${id}`);
     await faculty.postIf(`/assignments/${id}/close`, cur.body.version);
     expect((await attach(faculty, id, PDF, 'late.pdf')).status).toBe(409);
+  });
+});
+
+describe('clearing out uploads never handed in', () => {
+  const clear = () => t.app.get(AssignmentsService).clearUnsubmitted();
+  const stored = (id: string) => owner(async (c) => (await c.query('select storage_key from files.objects where id = $1', [id])).rows[0]?.storage_key as string | undefined);
+
+  it('keeps them while work can still be handed in, then deletes the record and the file, never what was handed in', async () => {
+    const a = await faculty.post('/assignments', base({ title: 'Cash book', dueAt: at(5) }));
+    expect(a.status, JSON.stringify(a.body)).toBe(201);
+    const id = a.body.id as string;
+    await publish(faculty, id);
+    const kept = await upload(students.s1, ids.s1, id, PDF, 'cash book.pdf');
+    const dropped = await upload(students.s1, ids.s1, id, PDF, 'first try.pdf');
+    const never = await upload(students.s2, ids.s2, id, PDF, 'draft.pdf');
+    expect([kept.status, dropped.status, never.status]).toEqual([201, 201, 201]);
+    // Asha hands in her first try, then hands in again with the other file only.
+    expect((await students.s1.put(`/me/enrolments/${ids.s1}/assignments/${id}/submission`, { fileIds: [dropped.body.id] })).status).toBe(200);
+    expect((await students.s1.put(`/me/enrolments/${ids.s1}/assignments/${id}/submission`, { fileIds: [kept.body.id] })).status).toBe(200);
+
+    // While the assignment still takes work, a loose file may yet be handed in.
+    await clear();
+    expect(await stored(dropped.body.id)).toBeDefined();
+    expect(await stored(never.body.id)).toBeDefined();
+
+    const keys = { dropped: (await stored(dropped.body.id))!, never: (await stored(never.body.id))!, kept: (await stored(kept.body.id))! };
+    const cur = await faculty.get(`/assignments/${id}`);
+    await faculty.postIf(`/assignments/${id}/close`, cur.body.version);
+    expect(await clear()).toBeGreaterThanOrEqual(2);
+    expect(await stored(dropped.body.id)).toBeUndefined();
+    expect(await stored(never.body.id)).toBeUndefined();
+    const store = t.app.get(FileStore);
+    await expect(store.read(keys.dropped)).rejects.toThrow();
+    await expect(store.read(keys.never)).rejects.toThrow();
+
+    // What was handed in stays, for the teacher and the student.
+    expect(await stored(kept.body.id)).toBe(keys.kept);
+    expect((await store.read(keys.kept)).equals(PDF)).toBe(true);
+    expect((await students.s1.get(`/me/files/${kept.body.id}`)).status).toBe(200);
+    expect(await clear()).toBe(0);
+
+    const audit = await owner(async (c) => ({
+      deleted: (await c.query(`select count(*)::int as n from ops.audit_logs where entity_type = 'files.objects' and action = 'delete' and entity_id = any($1::uuid[])`, [[dropped.body.id, never.body.id]])).rows[0].n,
+      cleared: (await c.query(`select count(*)::int as n from ops.audit_logs where action = 'asg.unsubmitted_uploads_cleared' and entity_id = $1`, [w.institutions.a])).rows[0].n,
+    }));
+    expect(audit).toEqual({ deleted: 2, cleared: expect.any(Number) });
+    expect(audit.cleared).toBeGreaterThanOrEqual(1);
   });
 });
