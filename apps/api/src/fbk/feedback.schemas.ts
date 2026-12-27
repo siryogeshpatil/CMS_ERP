@@ -99,6 +99,10 @@ export const reportQuery = z.object({
   to: z.iso.date().optional(),
 });
 
+/** The results as a file: the same filters, or one sent form (instanceId). */
+export const exportQuery = reportQuery.extend({ instanceId: uuid.optional(), format: z.enum(['xlsx', 'pdf', 'csv']) });
+export type ExportQuery = z.infer<typeof exportQuery>;
+
 export const commentQuery = z.object({ status: z.enum(['pending', 'approved', 'hidden']).default('pending') });
 export const commentDecision = z.strictObject({ status: z.enum(['approved', 'hidden']) });
 

@@ -2,6 +2,8 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import type { AccessContext, Target } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
 import { conflict, forbidden, notFound, Problem } from '../common/problem';
+import { type Table, toCsv, toPdf, toXlsx } from '../rpt/export';
+import { loadIndicFonts } from '../rpt/pdf-text';
 import type * as S from './feedback.schemas';
 
 type Row = Record<string, unknown>;
@@ -55,6 +57,30 @@ const INSTANCE = `
     join acad.programmes p on p.id = pv.programme_id
     left join acad.divisions d on d.id = i.division_id left join acad.subjects sub on sub.id = i.subject_id
     left join iam.users u on u.id = i.faculty_user_id left join tt.lectures l on l.id = i.lecture_id`;
+
+interface SummaryQuestion {
+  code: string;
+  text: string;
+  type: string;
+  scale: { value: number; label: string }[] | null;
+  n: number;
+  mean: number | string | null;
+  counts: Record<string, number> | null;
+}
+interface Summary {
+  eligible: number;
+  received: number;
+  needed: number | null;
+  shown: boolean;
+  questions: SummaryQuestion[];
+  comments: { questionCode: string; text: string }[];
+}
+const TYPE_LABEL: Record<string, string> = { rating: 'Rating', single: 'One choice', multi: 'Several choices', yesno: 'Yes or no', text: 'Text', short: 'Short text' };
+const MEDIA = {
+  csv: 'text/csv; charset=utf-8',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pdf: 'application/pdf',
+} as const;
 
 /** How often the server looks for automatic feedback reminders that are due. */
 const REMIND_EVERY_MS = 10 * 60_000;
@@ -391,18 +417,94 @@ export class FeedbackService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Pooled results over every visible feedback of one form that matches (for example one teacher's lectures in a subject). */
-  report(access: AccessContext, q: S.ReportQuery) {
+  report(access: AccessContext, q: S.ReportQuery & { instanceId?: string }) {
     return this.db.tx(access, async (tx) => {
-      const { rows } = await tx.query(
-        `${INSTANCE} where i.form_id = $1 and ($2::uuid is null or i.subject_id = $2) and ($3::uuid is null or i.faculty_user_id = $3)
-                      and ($4::uuid is null or i.batch_id = $4) and ($5::date is null or i.opens_at >= $5::date)
-                      and ($6::date is null or i.opens_at < $6::date + 1) and i.opens_at <= now()`,
-        [q.formId, q.subjectId ?? null, q.facultyUserId ?? null, q.batchId ?? null, q.from ?? null, q.to ?? null],
-      );
-      const ids = rows.filter((r) => this.canReport(access, r)).map((r) => r.id as string);
-      const summary = (await tx.query('select fbk.summary($1::uuid[]) as s', [ids])).rows[0].s;
-      return { instances: ids.length, ...summary };
+      const { summary, rows } = await this.pooled(tx, access, q);
+      return { instances: rows.length, ...summary };
     });
+  }
+
+  private async pooled(tx: Tx, access: AccessContext, q: S.ReportQuery & { instanceId?: string }) {
+    const { rows } = await tx.query(
+      `${INSTANCE} where i.form_id = $1 and ($2::uuid is null or i.subject_id = $2) and ($3::uuid is null or i.faculty_user_id = $3)
+                    and ($4::uuid is null or i.batch_id = $4) and ($5::date is null or i.opens_at >= $5::date)
+                    and ($6::date is null or i.opens_at < $6::date + 1) and i.opens_at <= now() and ($7::uuid is null or i.id = $7)
+        order by i.opens_at`,
+      [q.formId, q.subjectId ?? null, q.facultyUserId ?? null, q.batchId ?? null, q.from ?? null, q.to ?? null, q.instanceId ?? null],
+    );
+    const visible = rows.filter((r) => this.canReport(access, r));
+    const summary = (await tx.query('select fbk.summary($1::uuid[]) as s', [visible.map((r) => r.id as string)])).rows[0].s as Summary;
+    return { summary, rows: visible };
+  }
+
+  /**
+   * The results as Excel, PDF or CSV: one row per question with its responses, average and the count
+   * for each answer, then the approved comments; a chart of the rating averages. Nothing is sent
+   * while too few have answered, the same rule as on screen.
+   */
+  async exportReport(access: AccessContext, q: S.ExportQuery) {
+    const { summary: s, rows } = await this.db.tx(access, (tx) => this.pooled(tx, access, q));
+    if (!rows.length) throw notFound('Feedback');
+    if (!s.shown) {
+      throw conflict(`Too few have answered to show results: ${s.received} of ${s.eligible} answered, and at least ${s.needed} are needed`);
+    }
+    const first = rows[0];
+    const same = (k: string) => rows.every((r) => r[k] === first[k]);
+    const filters = [
+      `Form: ${first.formName}`,
+      rows.length === 1 ? `Sent as: ${first.title}` : `${rows.length} sends pooled`,
+      same('batchCode') ? `Batch: ${first.batchCode}` : null,
+      first.subjectCode && same('subjectCode') ? `Subject: ${first.subjectCode} ${first.subjectName}` : null,
+      first.facultyName && same('facultyName') ? `Teacher: ${first.facultyName}` : null,
+      q.from || q.to ? `Opened ${q.from ?? 'any time'} to ${q.to ?? 'today'}` : null,
+    ].filter(Boolean);
+    const stamp = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+    const share = s.eligible ? ` (${Math.round((100 * s.received) / s.eligible)}%)` : '';
+    const label = (qn: SummaryQuestion, k: string) => {
+      const scaled = qn.scale?.find((x) => Number(x.value) === Number(k));
+      return scaled ? `${Number(k)} ${scaled.label}` : k;
+    };
+    const table: Table = {
+      title: 'Feedback results',
+      subtitle: [filters.join('; '), `${s.received} of ${s.eligible} answered${share}. Answers are anonymous. Generated ${stamp} IST by ${access.user.displayName}.`],
+      columns: [
+        { key: 'code', label: 'Code', type: 'text' },
+        { key: 'question', label: 'Question', type: 'text' },
+        { key: 'type', label: 'Type', type: 'text' },
+        { key: 'n', label: 'Responses', type: 'number' },
+        { key: 'mean', label: 'Average', type: 'number' },
+        { key: 'answers', label: 'Answers', type: 'text' },
+      ],
+      rows: [
+        ...s.questions.map((qn) => ({
+          code: qn.code,
+          question: qn.text,
+          type: TYPE_LABEL[qn.type] ?? qn.type,
+          n: qn.n,
+          mean: qn.mean === null || qn.mean === undefined ? null : Number(qn.mean),
+          answers: Object.entries(qn.counts ?? {})
+            .sort(([a], [b]) => (Number.isNaN(Number(a)) || Number.isNaN(Number(b)) ? a.localeCompare(b) : Number(b) - Number(a)))
+            .map(([k, c]) => `${label(qn, k)}: ${c}`)
+            .join('; '),
+        })),
+        ...s.comments.map((c) => ({ code: c.questionCode, question: s.questions.find((qn) => qn.code === c.questionCode)?.text ?? '', type: 'Comment', n: null, mean: null, answers: c.text })),
+      ],
+      charts: s.questions.some((qn) => qn.type === 'rating')
+        ? [
+            {
+              key: 'ratings',
+              title: 'Average rating by question',
+              unit: '',
+              valueType: 'number',
+              bars: s.questions.filter((qn) => qn.type === 'rating' && qn.mean !== null).map((qn) => ({ label: qn.code, value: Number(qn.mean), rows: qn.n })),
+            },
+          ]
+        : undefined,
+    };
+    if (q.format === 'pdf') await loadIndicFonts();
+    const content = q.format === 'csv' ? toCsv(table) : q.format === 'xlsx' ? toXlsx(table) : toPdf(table);
+    const base = `feedback-${String(first.formName).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 40) || 'results'}`;
+    return { content, mediaType: MEDIA[q.format], filename: `${base}-${new Date().toISOString().slice(0, 10)}.${q.format}` };
   }
 
   // ------------------------------------------------------------ comment moderation (SRS 13.4)

@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FeedbackService } from '../src/fbk/feedback.service';
+import { readXlsx } from '../src/imp/xlsx';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 
 let t: TestApp;
@@ -187,6 +188,9 @@ describe('results', () => {
   it('shows nothing until enough students have answered', async () => {
     const one = await faculty.get(`/feedback/instances/${ids.inst}`);
     expect(one.body).toMatchObject({ eligible: 2, received: 1, summary: { shown: false, needed: 2, questions: [], comments: [] } });
+    // No download either while too few have answered.
+    const early = await faculty.get(`/feedback/report/export?formId=${ids.form}&instanceId=${ids.inst}&format=xlsx`);
+    expect([early.status, early.body.detail]).toEqual([409, 'Too few have answered to show results: 1 of 2 answered, and at least 2 are needed']);
 
     expect((await students.s2.post(`/me/enrolments/${ids.s2}/feedback/${ids.inst}`, { answers: { ...ratings(4), LF09: 'Please slow down.' } })).status).toBe(200);
     const two = await faculty.get(`/feedback/instances/${ids.inst}`);
@@ -219,6 +223,44 @@ describe('results', () => {
     const pooled = await faculty.get(`/feedback/report?formId=${ids.form}&facultyUserId=${w.users.facultyA.id}&subjectId=${ids.COM101}`);
     expect(pooled.status).toBe(200);
     expect(pooled.body).toMatchObject({ instances: 1, received: 2, shown: true });
+  });
+
+  it('downloads the results as Excel, PDF or CSV, with approved comments only and no names', async () => {
+    const file = (c: Client, q: string) =>
+      c.agent
+        .get(`/api/v1/feedback/report/export?${q}`)
+        .buffer(true)
+        .parse((res, cb) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (x: Buffer) => chunks.push(x));
+          res.on('end', () => cb(null, Buffer.concat(chunks)));
+        });
+    const q = `formId=${ids.form}&facultyUserId=${w.users.facultyA.id}&subjectId=${ids.COM101}`;
+    const x = await file(faculty, `${q}&format=xlsx`);
+    expect(x.status, String(x.body)).toBe(200);
+    expect(x.headers['content-disposition']).toMatch(/^attachment; filename="feedback-.+-\d{4}-\d{2}-\d{2}\.xlsx"$/);
+    const wb = readXlsx(x.body as Buffer);
+    const rows = wb.sheets[0].rows.map((r) => r.map((c) => (c === null ? null : String(c))));
+    const at = rows.findIndex((r) => r[0] === 'Code');
+    expect(rows[at]).toEqual(['Code', 'Question', 'Type', 'Responses', 'Average', 'Answers']);
+    expect(rows.slice(0, at).flat().join(' ')).toMatch(/2 of 2 answered \(100%\)\. Answers are anonymous\./);
+    const lf01 = rows.find((r) => r[0] === 'LF01')!;
+    expect(lf01.slice(2, 5)).toEqual(['Rating', '2', '4.5']);
+    expect(lf01[5]).toMatch(/^5 .+: 1; 4 .+: 1$/);
+    expect(rows.filter((r) => r[2] === 'Comment').map((r) => [r[0], r[5]])).toEqual([['LF09', 'Clear examples, thank you.']]);
+    expect(JSON.stringify(rows)).not.toContain('Please slow down.');
+    expect(wb.sheets.map((s) => s.name)).toContain('Charts');
+
+    const one = await file(hod, `formId=${ids.form}&instanceId=${ids.inst}&format=pdf`);
+    expect(one.status).toBe(200);
+    expect(one.headers['content-type']).toBe('application/pdf');
+    expect((one.body as Buffer).subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    const csv = await file(instA, `formId=${ids.form}&instanceId=${ids.inst}&format=csv`);
+    expect(csv.text ?? (csv.body as Buffer).toString('utf8')).toContain('Clear examples, thank you.');
+
+    expect((await file(instB, `formId=${ids.form}&instanceId=${ids.inst}&format=xlsx`)).status).toBe(404);
+    expect((await file(students.s1, `${q}&format=xlsx`)).status).toBe(403);
+    expect((await file(faculty, `${q}&format=docx`)).status).toBe(422);
   });
 });
 
