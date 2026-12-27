@@ -1,11 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccessContext, Target } from '../auth/access';
 import { AttendanceService } from '../att/attendance.service';
+import { APP_CONFIG, type AppConfig } from '../common/config';
 import { DbService, type Tx } from '../common/db.service';
 import { notFound, Problem } from '../common/problem';
 import { uuid } from '../common/validation';
 import { toPdf } from '../rpt/export';
+import { verifyUrl } from '../wfl/letter-pdf';
 import { hallTicketPdf } from './hall-ticket-pdf';
 
 const M = 'exm.schedule.manage';
@@ -78,6 +80,7 @@ export class ScheduleService {
   constructor(
     private readonly db: DbService,
     private readonly attendance: AttendanceService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   // ------------------------------------------------------------ sessions and papers
@@ -601,13 +604,13 @@ export class ScheduleService {
       ? (
           await tx.query(
             `select number, session_name as "sessionName", instructions, institution_name as "institutionName", name, enrolment_no as "enrolmentNo",
-                    programme, batch, papers from portal.my_hall_ticket($1, $2)`,
+                    programme, batch, papers, verify_code as "verifyCode" from portal.my_hall_ticket($1, $2)`,
             [own.enrolmentId, ticketId],
           )
         ).rows[0]
       : (
           await tx.query(
-            `select h.number, h.status, s.name as "sessionName", s.instructions, i.name as "institutionName",
+            `select h.number, h.status, h.verify_code as "verifyCode", s.name as "sessionName", s.instructions, i.name as "institutionName",
                     concat_ws(' ', st.first_name, st.middle_name, st.last_name) as name, e.enrolment_no::text as "enrolmentNo", p.name as programme, b.code::text as batch,
                     (select coalesce(jsonb_agg(jsonb_build_object('date', q.exam_date, 'startsAt', to_char(q.starts_at, 'HH24:MI'), 'endsAt', to_char(q.ends_at, 'HH24:MI'),
                               'subjectCode', sub.code, 'subjectName', sub.name, 'room', r.code, 'seat', x.seat_no) order by q.exam_date, q.starts_at), '[]')
@@ -635,6 +638,7 @@ export class ScheduleService {
         enrolmentNo: row.enrolmentNo,
         programme: row.programme,
         batch: row.batch,
+        verify: { url: verifyUrl(this.config.WEB_BASE_URL, row.number, row.verifyCode), code: row.verifyCode },
         papers: ((row.papers ?? []) as P[]).map((p) => ({ ...p, date: String(p.date).slice(0, 10), room: p.room ?? null, seat: p.seat ?? null })),
       }),
     };

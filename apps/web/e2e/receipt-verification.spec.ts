@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-// Runs last. Rohan opens a fee receipt on his phone; it carries a QR code and check code, and a
+// Runs after the grade card check stories. Rohan opens a fee receipt on his phone; it carries a QR code and check code, and a
 // scholarship office given the receipt checks it online without signing in.
 const rohan = { email: 'rohan.deshmukh@student.test', password: 'Rohan-studies-2026!' };
 

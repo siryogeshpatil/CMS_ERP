@@ -6,7 +6,7 @@ import { Alert, Button, Field, Input } from '@/components/ui';
 import { ApiError, get } from '@/lib/api';
 
 interface Result {
-  kind: 'certificate' | 'letter' | 'grade card';
+  kind: 'certificate' | 'letter' | 'grade card' | 'fee receipt' | 'hall ticket' | 'donation receipt';
   number: string;
   title: string;
   issuedTo: string;
@@ -73,6 +73,8 @@ function Verify() {
         <section aria-label="Result" className="space-y-1 rounded-lg border border-line p-4">
           {result.superseded ? (
             <Alert tone="warning">This {result.kind} is genuine, but the result was revised later. Ask for the current one.</Alert>
+          ) : result.cancelled && result.kind === 'hall ticket' ? (
+            <Alert>This hall ticket is withheld by the institution; the candidate may not sit the papers on it.</Alert>
           ) : result.cancelled ? (
             <Alert>This {result.kind} was cancelled by the institution{result.cancelledOn ? ` on ${longDate(result.cancelledOn)}` : ''} and is no longer valid.</Alert>
           ) : (

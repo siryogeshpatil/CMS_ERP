@@ -454,6 +454,14 @@ describe('donation receipts', () => {
     expect((await pdfText(instC, `/alumni-contributions/${money.id}/receipt`)).status).toBe(404);
     expect((await pdfText(faculty, `/alumni-contributions/${money.id}/receipt`)).status).toBe(403);
 
+    // Anyone shown the receipt checks it online with the code printed beside its QR code.
+    const code = (await owner((c) => c.query('select verify_code from alu.contributions where id = $1', [money.id]))).rows[0].verify_code;
+    expect(r.text).toContain(`check code ${code}`);
+    const v = await request(t.http).get('/api/v1/public/verify').query({ number: money.receiptNo, code });
+    expect(v.status, JSON.stringify(v.body)).toBe(200);
+    expect(v.body).toMatchObject({ kind: 'donation receipt', number: money.receiptNo, institution: 'Demo Education Trust', cancelled: false, details: { Amount: expect.stringMatching(/^₹/) } });
+    expect(v.body.title).toMatch(/^Donation receipt, /);
+
     // The alumnus downloads their own receipt, and only their own.
     expect((await pdfText(people.s1, `/me/alumni/${ids.alu_s1}/contributions/${money.id}/receipt`)).text).toContain(money.receiptNo);
     expect((await pdfText(people.s2, `/me/alumni/${ids.alu_s2}/contributions/${money.id}/receipt`)).status).toBe(404);

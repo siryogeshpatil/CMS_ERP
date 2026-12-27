@@ -216,6 +216,17 @@ describe('publishing and the student portal (EXM-07)', () => {
     const text = (f.body as Buffer).toString('latin1');
     expect(text).toContain(s.ticketNumber);
     expect(text).toContain('No phones.');
+    // An invigilator checks it online from the code printed on it; a withheld ticket says so.
+    const codes = (await owner((c) => c.query('select number, status, verify_code as code from exm.hall_tickets where session_id = $1', [session.id]))).rows;
+    const mine = codes.find((x) => x.number === s.ticketNumber)!;
+    expect(text).toContain(`check code ${mine.code}`);
+    const check = (number: string, code: string) => request(t.http).get('/api/v1/public/verify').query({ number, code });
+    expect((await check(mine.number, mine.code)).body).toMatchObject({
+      kind: 'hall ticket', title: 'Hall ticket, December 2026 end-semester', issuedTo: expect.stringContaining('Asha'), cancelled: false, details: { Status: 'Issued' },
+    });
+    const held = codes.find((x) => x.status === 'withheld')!;
+    expect((await check(held.number, held.code)).body).toMatchObject({ cancelled: true, details: { Status: 'Withheld' } });
+    expect((await check(mine.number, held.code)).status).toBe(404);
     // Not someone else's.
     expect((await asha.get(`/me/enrolments/${ids.Bala}/exams`)).status).toBe(404);
     const bala = await ticketOf(ids.Bala);

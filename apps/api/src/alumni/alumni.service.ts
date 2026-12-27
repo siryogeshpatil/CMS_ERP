@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { APP_CONFIG, type AppConfig } from '../common/config';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { hashPassword, newToken, sha256 } from '../auth/crypto';
@@ -240,6 +241,7 @@ export class AlumniService {
     private readonly db: DbService,
     private readonly mailer: Mailer,
     private readonly students: StudentsService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   // ------------------------------------------------------------ alumni records
@@ -867,7 +869,7 @@ export class AlumniService {
   }
 
   private receiptFile(d: ReceiptData) {
-    return { filename: `${d.receiptNo.replace(/[^A-Za-z0-9-]+/g, '-')}.pdf`, content: receiptPdf(d) };
+    return { filename: `${d.receiptNo.replace(/[^A-Za-z0-9-]+/g, '-')}.pdf`, content: receiptPdf(d, this.config.WEB_BASE_URL) };
   }
 
   // ------------------------------------------------------------ chapters
