@@ -17,6 +17,18 @@ export class SavedReportsController {
     return this.s.list(a);
   }
 
+  /** Saved reports colleagues have sent to the caller. */
+  @Get('received')
+  received(@Access() a: AccessContext) {
+    return this.s.received(a);
+  }
+
+  /** Stops receiving a colleague's saved report. */
+  @Post(':id/leave') @HttpCode(204)
+  leave(@Access() a: AccessContext, @Param('id') id: string) {
+    return this.s.leave(a, parseId(id));
+  }
+
   @Post()
   create(@Access() a: AccessContext, @Body() b: unknown) {
     return this.s.create(a, parse(S.savedCreate, b));

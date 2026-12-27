@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. Tanvi asks for a password reset link on her phone; the office then finds it in the
+// Runs after catalogue-import. Tanvi asks for a password reset link on her phone; the office then finds it in the
 // message log, sent to her masked address, and cannot send it again from there.
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 

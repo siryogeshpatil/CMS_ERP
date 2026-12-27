@@ -98,12 +98,61 @@ describe('saved reports', () => {
     expect(mailsTo(w.users.instAdminA.email)).toHaveLength(2);
   });
 
+  it('also sends it to colleagues who may run the report, each with their own access', async () => {
+    const cur = (await instA.get('/saved-reports')).body.data[0];
+    const bad = await instA.patch(`/saved-reports/${ids.saved}`, {
+      recipients: [w.users.facultyA.email, 'nobody@nowhere.test', w.users.instAdminA.email],
+    }, String(cur.version));
+    expect(bad.status).toBe(422);
+    expect(bad.body.errors.map((e: { message: string }) => e.message)).toEqual([
+      `${w.users.facultyA.email.toLowerCase()}: no active account here, or no permission to run this report`,
+      'nobody@nowhere.test: no active account here, or no permission to run this report',
+      `${w.users.instAdminA.email.toLowerCase()}: you always get your own saved reports`,
+    ]);
+    const ok = await instA.patch(`/saved-reports/${ids.saved}`, { recipients: [w.users.groupAdmin.email.toUpperCase(), w.users.instAdminB.email] }, String(cur.version));
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.recipients.map((r: { email: string }) => r.email).sort()).toEqual([w.users.groupAdmin.email, w.users.instAdminB.email].map((e) => e.toLowerCase()).sort());
+
+    // Each gets it run with their own access: the group admin sees college A's students; the other college's admin sees none of them.
+    const before = { owner: mailsTo(w.users.instAdminA.email).length, group: mailsTo(w.users.groupAdmin.email).length };
+    await due(ids.saved);
+    expect(await scheduler.runDue()).toEqual({ sent: 1, failed: 0 });
+    expect(mailsTo(w.users.instAdminA.email)).toHaveLength(before.owner + 1);
+    const [g] = mailsTo(w.users.groupAdmin.email).slice(before.group);
+    expect(g.body).toMatch(/has the saved report "College A admissions this year" sent to you/);
+    expect(g.attachments?.[0].content.toString('utf8')).toMatch(/Enrolment no.,Student/);
+    const someone = (await owner((c) => c.query("select enrolment_no::text as n from stu.enrolments where institution_id = $1 limit 1", [w.institutions.a]))).rows[0].n;
+    expect(g.attachments?.[0].content.toString('utf8')).toContain(someone);
+    const [b] = mailsTo(w.users.instAdminB.email);
+    expect(b.attachments?.[0].content.toString('utf8')).not.toContain(someone);
+    expect((await instA.get('/saved-reports')).body.data[0]).toMatchObject({ lastStatus: 'sent', lastError: null });
+
+    // A recipient who loses the report's permission is skipped, and the run says so.
+    const bId = await owner(async (c) => (await c.query('select id from iam.users where lower(email) = lower($1)', [w.users.instAdminB.email])).rows[0].id);
+    await owner((c) => c.query("update iam.user_role_assignments set revoked_at = now() where user_id = $1 and revoked_at is null returning id", [bId]));
+    await due(ids.saved);
+    expect(await scheduler.runDue()).toEqual({ sent: 1, failed: 0 });
+    expect(mailsTo(w.users.instAdminB.email)).toHaveLength(1);
+    const mine = (await instA.get('/saved-reports')).body.data[0];
+    expect(mine).toMatchObject({ lastStatus: 'sent' });
+    expect(mine.lastError).toMatch(/^Not sent to i\*\*\*@.*: no longer has access to this report$/);
+
+    // A recipient sees what is sent to them and can stop it; others cannot touch it.
+    const groupAdmin = await Client.signIn(t, w.users.groupAdmin);
+    const got = await groupAdmin.get('/saved-reports/received');
+    expect(got.body.data).toEqual([expect.objectContaining({ id: ids.saved, name: 'College A admissions this year', frequency: 'weekly' })]);
+    expect((await faculty.post(`/saved-reports/${ids.saved}/leave`)).status).toBe(404);
+    expect((await groupAdmin.post(`/saved-reports/${ids.saved}/leave`)).status).toBe(204);
+    expect((await groupAdmin.get('/saved-reports/received')).body.data).toEqual([]);
+    expect((await instA.get('/saved-reports')).body.data[0].recipients.map((r: { email: string }) => r.email)).toEqual([w.users.instAdminB.email.toLowerCase()]);
+  });
+
   it('sends nothing once the owner has lost access, and says why', async () => {
     const userId = await owner(async (c) => (await c.query('select id from iam.users where email = $1', [w.users.instAdminA.email])).rows[0].id);
     await owner((c) => c.query('update iam.user_role_assignments set revoked_at = now() where user_id = $1', [userId]));
     await due(ids.saved);
     expect(await scheduler.runDue()).toEqual({ sent: 0, failed: 1 });
-    expect(mailsTo(w.users.instAdminA.email)).toHaveLength(2);
+    expect(mailsTo(w.users.instAdminA.email)).toHaveLength(4);
     const row = await owner(async (c) => (await c.query('select last_status, last_error from rpt.saved_reports where id = $1', [ids.saved])).rows[0]);
     expect(row).toEqual({ last_status: 'failed', last_error: 'you no longer have access to this report' });
   });

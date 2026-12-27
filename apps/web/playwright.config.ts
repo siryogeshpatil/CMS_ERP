@@ -97,6 +97,7 @@ export default defineConfig({
     { name: 'library-labels', testMatch: 'library-labels.spec.ts', dependencies: ['identity-cards'] },
     { name: 'catalogue-import', testMatch: 'catalogue-import.spec.ts', dependencies: ['library-labels'] },
     { name: 'account-email-log', testMatch: 'account-email-log.spec.ts', dependencies: ['catalogue-import'] },
+    { name: 'report-recipients', testMatch: 'report-recipients.spec.ts', dependencies: ['account-email-log'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

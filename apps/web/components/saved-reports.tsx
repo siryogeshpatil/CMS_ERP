@@ -24,6 +24,20 @@ export interface SavedReport {
   lastStatus: 'sent' | 'failed' | null;
   lastError: string | null;
   lastRows: number | null;
+  recipients: { email: string; displayName: string }[];
+}
+
+interface ReceivedReport {
+  id: string;
+  name: string;
+  reportKey: string;
+  ownerName: string;
+  frequency: SavedReport['frequency'];
+  weekday: number | null;
+  monthDay: number | null;
+  sendHour: number;
+  format: SavedReport['format'];
+  nextRunAt: string | null;
 }
 
 export const RANGES: Record<string, string> = {
@@ -37,7 +51,7 @@ export const RANGES: Record<string, string> = {
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const FORMATS = { xlsx: 'Excel', csv: 'CSV', pdf: 'PDF' };
 const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
-const when = (s: SavedReport) =>
+const when = (s: Pick<SavedReport, 'frequency' | 'sendHour' | 'weekday' | 'monthDay'>) =>
   s.frequency === 'daily'
     ? `Every day at ${hour(s.sendHour)}`
     : s.frequency === 'weekly'
@@ -67,6 +81,10 @@ function fields(hasDate: boolean, includeName: boolean): FormField[] {
       name: 'sendHour', label: 'At', type: 'select', required: true, options: Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: hour(h) })),
       hint: 'India time', when: (v) => v.frequency !== 'none',
     },
+    {
+      name: 'recipients', label: 'Also send it to', type: 'textarea', when: (v) => v.frequency !== 'none',
+      hint: 'Colleagues’ email addresses, one per line, up to 20. Each gets it run with their own access, and must be allowed to run this report.',
+    },
   ];
 }
 const body = (v: Record<string, string>, hasDate: boolean) => ({
@@ -76,6 +94,7 @@ const body = (v: Record<string, string>, hasDate: boolean) => ({
   weekday: v.frequency === 'weekly' ? Number(v.weekday) : null,
   monthDay: v.frequency === 'monthly' ? Number(v.monthDay) : null,
   sendHour: Number(v.sendHour || 7),
+  recipients: v.frequency === 'none' ? [] : (v.recipients ?? '').split(/[\s,;]+/).map((e) => e.trim()).filter(Boolean),
 });
 
 /** Saves the report on screen, with its filters, and optionally a schedule. */
@@ -88,7 +107,7 @@ export function SaveReportDialog({
     <FormDialog
       open={open}
       title={`Save ${title}`}
-      intro={<p className="text-sm text-muted">Saved with the filters you chose. A scheduled report is emailed to you only, and holds only what you can see when it runs.</p>}
+      intro={<p className="text-sm text-muted">Saved with the filters you chose. A scheduled report is emailed to you, and to any colleagues you add; each copy holds only what that person can see when it runs.</p>}
       fields={fields(hasDate, true)}
       initial={{ name: title, dateRange: 'fixed', format: 'xlsx', frequency: 'none', sendHour: '7', weekday: '1', monthDay: '1' }}
       submit={(v) => {
@@ -153,9 +172,10 @@ export function SavedReports({
                 {FORMATS[s.format]} · {when(s)}
                 {s.nextRunAt ? ` · next ${stamp(s.nextRunAt)}` : ''}
               </p>
+              {s.recipients?.length && s.frequency !== 'none' ? <p className="text-muted">Also to {s.recipients.map((r) => r.displayName).join(', ')}</p> : null}
               {s.lastRunAt ? (
                 <p className={s.lastStatus === 'failed' ? 'text-danger' : 'text-muted'}>
-                  Last sent {stamp(s.lastRunAt)}: {s.lastStatus === 'sent' ? `${s.lastRows ?? 0} rows` : `not sent, ${s.lastError}`}
+                  Last sent {stamp(s.lastRunAt)}: {s.lastStatus === 'sent' ? `${s.lastRows ?? 0} rows${s.lastError ? `. ${s.lastError}` : ''}` : `not sent, ${s.lastError}`}
                 </p>
               ) : null}
             </div>
@@ -184,6 +204,7 @@ export function SavedReports({
           initial={{
             dateRange: editing.dateRange, format: editing.format, frequency: editing.frequency, sendHour: String(editing.sendHour),
             weekday: String(editing.weekday ?? 1), monthDay: String(editing.monthDay ?? 1),
+            recipients: (editing.recipients ?? []).map((r) => r.email).join('\n'),
           }}
           submit={(v) => {
             const b = body(v, hasDate(editing.reportKey));
@@ -201,6 +222,57 @@ export function SavedReports({
           }}
         />
       ) : null}
+    </section>
+  );
+}
+
+/** Saved reports colleagues have sent to the user, each of which they can stop. */
+export function ReceivedReports({ titles }: { titles: Record<string, string> }) {
+  const list = useResource<{ data: ReceivedReport[] }>('/saved-reports/received');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const items = list.data?.data ?? [];
+  if (!items.length && !notice) return null;
+
+  const leave = async (r: ReceivedReport) => {
+    setBusy(r.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await post(`/saved-reports/${r.id}/leave`);
+      setNotice(`You will no longer get ${r.name}.`);
+      list.reload();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section aria-label="Sent to you" className="mb-6 rounded-lg border border-line bg-white">
+      <h2 className="border-b border-line px-4 py-3 font-semibold text-navy">Sent to you</h2>
+      {notice ? <div className="px-4 pt-3"><Alert tone="success">{notice}</Alert></div> : null}
+      {error ? <div className="px-4 pt-3"><Alert>{error}</Alert></div> : null}
+      <ul className="divide-y divide-line">
+        {items.map((r) => (
+          <li key={r.id} aria-label={r.name} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+            <div>
+              <p className="font-medium">
+                {r.name} <span className="font-normal text-muted">· {titles[r.reportKey] ?? r.reportKey}</span>
+              </p>
+              <p className="text-muted">
+                From {r.ownerName} · {FORMATS[r.format]} · {when(r)}
+                {r.nextRunAt ? ` · next ${stamp(r.nextRunAt)}` : ''}
+              </p>
+            </div>
+            <Button variant="secondary" busy={busy === r.id} onClick={() => void leave(r)}>
+              Stop sending to me
+            </Button>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
