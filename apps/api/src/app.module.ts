@@ -91,6 +91,7 @@ import {
   LibraryController, LibraryCopiesController, LibraryFinesController, LibraryLoansController, LibraryPoliciesController,
   LibraryReservationsController, LibraryTitlesController, MyLibraryController, StaffLibraryController,
 } from './library/library.controller';
+import { LibraryLabelsService } from './library/labels.service';
 import { LibraryService } from './library/library.service';
 import {
   MyPlacementsController, PlacementApplicationsController, PlacementDrivesController, PlacementEmployersController, PlacementInternshipsController,
@@ -358,6 +359,7 @@ export class AppModule {
         GrievancesService,
         FeesService,
         LibraryService,
+        LibraryLabelsService,
         PlacementsService,
         PlacementSessionsService,
         HrService,

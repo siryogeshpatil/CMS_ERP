@@ -6,6 +6,7 @@ import { errorText, useResource } from '@/components/academics';
 import { rupees } from '@/components/fees';
 import { CopyBadge, MATERIAL } from '@/components/library';
 import { TitleDialog, type TitleRow } from '@/components/library-title';
+import { LabelsDialog } from '@/components/library-labels';
 import { Alert, Badge, Button, Dialog, Field, Input, PageHeader, Select } from '@/components/ui';
 import { api, post } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -40,6 +41,7 @@ export default function LibraryTitlePage() {
   const r = useResource<Title>(`/library-titles/${id}`);
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [labels, setLabels] = useState(false);
   const [statusOf, setStatusOf] = useState<Copy | null>(null);
   const t = r.data;
   if (r.error) return <Alert>{errorText(r.error)}</Alert>;
@@ -54,6 +56,11 @@ export default function LibraryTitlePage() {
           manage ? (
             <div className="flex gap-2">
               {!t.digital ? <Button onClick={() => setAdding(true)}>Add copies</Button> : null}
+              {!t.digital && t.copies.length ? (
+                <Button variant="secondary" onClick={() => setLabels(true)}>
+                  Print labels
+                </Button>
+              ) : null}
               <Button variant="secondary" onClick={() => setEditing(true)}>
                 Edit
               </Button>
@@ -148,6 +155,7 @@ export default function LibraryTitlePage() {
         </section>
       ) : null}
       <TitleDialog open={editing} existing={t} onClose={() => setEditing(false)} onSaved={r.reload} />
+      <LabelsDialog open={labels} onClose={() => setLabels(false)} institutionId={t.institutionId} titleId={t.id} />
       <AddCopies open={adding} titleId={t.id} onClose={() => setAdding(false)} onDone={r.reload} />
       <CopyStatus copy={statusOf} onClose={() => setStatusOf(null)} onDone={r.reload} />
     </div>

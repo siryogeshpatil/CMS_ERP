@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
-import { MATERIAL } from '@/components/library';
+import { MATERIAL, useInstitutionChoice } from '@/components/library';
+import { LabelsDialog } from '@/components/library-labels';
 import { TitleDialog, type TitleRow } from '@/components/library-title';
 import { Alert, Badge, Button, EmptyState, Field, Input, PageHeader, Select } from '@/components/ui';
 import { query } from '@/lib/api';
@@ -15,12 +16,23 @@ export default function LibraryCataloguePage() {
   const [f, setF] = useState({ q: '', material: '' });
   const list = useResource<{ data: TitleRow[] }>(`/library-titles${query({ q: f.q.trim() || undefined, material: f.material || undefined })}`);
   const [adding, setAdding] = useState(false);
+  const [labels, setLabels] = useState(false);
+  const inst = useInstitutionChoice();
   return (
     <div>
       <PageHeader
         title="Library catalogue"
         description="Books, journals and other items with their copies, and digital resources with their links."
-        actions={can('lib.catalogue.manage') ? <Button onClick={() => setAdding(true)}>New title</Button> : null}
+        actions={
+          can('lib.catalogue.manage') ? (
+            <div className="flex gap-2">
+              <Button variant="secondary" onClick={() => setLabels(true)}>
+                Print labels
+              </Button>
+              <Button onClick={() => setAdding(true)}>New title</Button>
+            </div>
+          ) : null
+        }
       />
       <div className="mb-4 grid max-w-2xl grid-cols-2 gap-3">
         <Field label="Search" hint="Title, author, subject, ISBN or accession no.">
@@ -85,6 +97,7 @@ export default function LibraryCataloguePage() {
         </div>
       )}
       <TitleDialog open={adding} existing={null} onClose={() => setAdding(false)} />
+      <LabelsDialog open={labels} onClose={() => setLabels(false)} institutionId={inst.institutionId} picker={inst.picker} />
     </div>
   );
 }

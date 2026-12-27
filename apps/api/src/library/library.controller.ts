@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { Access, RequirePermission } from '../auth/decorators';
 import { withEtag } from '../common/http';
 import { parse, parseId, parseIfMatch, uuid } from '../common/validation';
+import { LibraryLabelsService, labelQuery } from './labels.service';
 import * as S from './library.service';
 import { LibraryService } from './library.service';
 
@@ -103,7 +104,20 @@ export class LibraryTitlesController {
 
 @Controller('library-copies')
 export class LibraryCopiesController {
-  constructor(private readonly s: LibraryService) {}
+  constructor(
+    private readonly s: LibraryService,
+    private readonly labelsS: LibraryLabelsService,
+  ) {}
+
+  /** Barcode labels for copies, on A4 sheets of 24. */
+  @Get('labels') @RequirePermission(MANAGE)
+  async labels(@Access() a: AccessContext, @Query() q: Record<string, unknown>, @Res({ passthrough: true }) res: Response) {
+    const f = await this.labelsS.labels(a, parse(labelQuery, q));
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${f.filename}"`);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    return new StreamableFile(f.content);
+  }
 
   @Get('lookup') @RequirePermission(VIEW, MANAGE, DESK)
   lookup(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
