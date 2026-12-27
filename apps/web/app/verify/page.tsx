@@ -6,7 +6,7 @@ import { Alert, Button, Field, Input } from '@/components/ui';
 import { ApiError, get } from '@/lib/api';
 
 interface Result {
-  kind: 'certificate' | 'letter' | 'grade card' | 'fee receipt' | 'hall ticket' | 'donation receipt';
+  kind: 'certificate' | 'letter' | 'grade card' | 'fee receipt' | 'hall ticket' | 'donation receipt' | 'identity card';
   number: string;
   title: string;
   issuedTo: string;
@@ -59,7 +59,7 @@ function Verify() {
         }}
       >
         <Field label="Reference number" required>
-          {(id, d) => <Input id={id} aria-describedby={d} value={number} onChange={(e) => setNumber(e.target.value)} placeholder="ABC/CRT/2026/00001" required />}
+          {(id, d) => <Input id={id} aria-describedby={d} value={number} onChange={(e) => setNumber(e.target.value)} placeholder="ABC/CRT/2026/00001 or an enrolment number" required />}
         </Field>
         <Field label="Check code" required hint="Printed beside the QR code.">
           {(id, d) => <Input id={id} aria-describedby={d} value={code} onChange={(e) => setCode(e.target.value)} required />}
@@ -75,10 +75,12 @@ function Verify() {
             <Alert tone="warning">This {result.kind} is genuine, but the result was revised later. Ask for the current one.</Alert>
           ) : result.cancelled && result.kind === 'hall ticket' ? (
             <Alert>This hall ticket is withheld by the institution; the candidate may not sit the papers on it.</Alert>
+          ) : result.cancelled && result.kind === 'identity card' ? (
+            <Alert>This identity card is genuine, but the student is no longer enrolled, so it is no longer valid.</Alert>
           ) : result.cancelled ? (
             <Alert>This {result.kind} was cancelled by the institution{result.cancelledOn ? ` on ${longDate(result.cancelledOn)}` : ''} and is no longer valid.</Alert>
           ) : (
-            <Alert tone="success">This {result.kind} is genuine.</Alert>
+            <Alert tone="success">This {result.kind} is genuine.{result.kind === 'identity card' ? ' The student is enrolled.' : ''}</Alert>
           )}
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 pt-2">
             <dt className="text-muted">Title</dt>

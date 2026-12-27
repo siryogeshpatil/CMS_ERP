@@ -211,6 +211,11 @@ export default function StudentPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <EnrolmentBadge status={e.status} />
+                  {e.status === 'admitted' || e.status === 'active' ? (
+                    <a className="text-sm font-medium text-brand hover:underline" href={`/api/v1/enrolments/${e.id}/identity-card`} download>
+                      Identity card
+                    </a>
+                  ) : null}
                   {can('stu.enrolment.manage') && nextStatuses[e.status] && e.status !== 'completed' ? (
                     <Button variant="secondary" onClick={() => setDialog({ kind: 'enrolment', e })}>
                       Edit

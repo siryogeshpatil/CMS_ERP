@@ -68,6 +68,11 @@ export default function BatchPage() {
         actions={
           <div className="flex items-center gap-2">
             <StatusBadge value={batch.status} />
+            {batch.enrolled > 0 ? (
+              <a className="text-sm font-medium text-brand hover:underline" href={`/api/v1/batches/${id}/identity-cards`} download>
+                Print identity cards
+              </a>
+            ) : null}
             {can('stu.student.manage') && can('stu.enrolment.manage') && batch.status === 'active' ? (
               <ImportButton
                 template="ST-v1"
