@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
+import { readCsv, writeCsv } from '../../api/src/imp/csv';
 import { type Cell, readXlsx, type Workbook, writeWorkbook } from '../../api/src/imp/xlsx';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
@@ -84,6 +85,26 @@ test('a teacher imports marks from Excel: errors first, then a clean file', asyn
   await d.getByRole('button', { name: 'Close' }).last().click();
   await expect(page.getByLabel('Marks for Asha Patil')).toHaveValue(/^64\.50?$/);
   await expect(page.getByRole('region', { name: 'History' })).toContainText('Imported from ese-marks-fixed.xlsx');
+
+  // A correction typed into the CSV version of the sheet, as someone without Excel would.
+  await page.getByRole('button', { name: 'Import from Excel' }).click();
+  const csvDownload = page.waitForEvent('download');
+  await d.getByRole('link', { name: 'its main sheet as CSV' }).click();
+  const csvFile = await csvDownload;
+  expect(csvFile.suggestedFilename()).toMatch(/\.csv$/);
+  const [csvHead, ...csvRows] = readCsv(readFileSync(await csvFile.path()), 'Marks').sheets[0].rows;
+  expect(csvRows.find((r) => r[1] === 'Asha Patil')![7]).toMatch(/^64\.50?$/);
+  await d.getByLabel('Filled-in template').setInputFiles({
+    name: 'ese-marks-correction.csv',
+    mimeType: 'text/csv',
+    buffer: writeCsv([csvHead, ...csvRows.map((r) => (r[1] === 'Asha Patil' ? [...r.slice(0, 7), '66', 'Rechecked'] : r))]),
+  });
+  await d.getByRole('button', { name: 'Check file' }).click();
+  await expect(d.getByText(`ese-marks-correction.csv: ${rowsText}, no problems.`)).toBeVisible();
+  await d.getByRole('button', { name: `Import ${rowsText}` }).click();
+  await expect(d.getByText(`Imported ${rowsText} from ese-marks-correction.csv.`)).toBeVisible();
+  await d.getByRole('button', { name: 'Close' }).last().click();
+  await expect(page.getByLabel('Marks for Asha Patil')).toHaveValue(/^66(\.00?)?$/);
 });
 
 test('a teacher imports questions into the bank from Excel', async ({ page }) => {
@@ -383,7 +404,8 @@ test('the admin sees every import with its problems and files', async ({ page })
   await expect(page.getByRole('heading', { name: 'Excel imports' })).toBeVisible();
   await expect(page.getByText('You see every import in your institutions.')).toBeVisible();
   const rows = page.getByRole('row').filter({ hasText: 'Faculty One' });
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(4);
+  await expect(page.getByRole('row', { name: /ese-marks-correction\.csv/ })).toContainText('Imported');
   const first = page.getByRole('row', { name: /ese-marks\.xlsx/ });
   await expect(first).toContainText('1 with errors');
   // The teacher chose "Upload another file", which discarded it.
@@ -402,6 +424,6 @@ test('the admin sees every import with its problems and files', async ({ page })
   await d.getByRole('button', { name: 'Close' }).click();
 
   await page.getByLabel('Status').selectOption('imported');
-  await expect(page.getByRole('row').filter({ hasText: 'Faculty One' })).toHaveCount(2);
+  await expect(page.getByRole('row').filter({ hasText: 'Faculty One' })).toHaveCount(3);
   await expect(page.getByRole('row', { name: /unit-1-questions\.xlsx/ })).toContainText('2 imported');
 });

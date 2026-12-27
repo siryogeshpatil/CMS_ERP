@@ -164,9 +164,13 @@ export function ImportButton({
                 <a className="font-medium text-brand hover:underline" href={`/api/v1/imports/templates/${encodeURIComponent(template)}${q}`}>
                   Download the template
                 </a>{' '}
-                ({template}). It is made for this page only; keep its sheets and column headings.
+                ({template}), or{' '}
+                <a className="font-medium text-brand hover:underline" href={`/api/v1/imports/templates/${encodeURIComponent(template)}${q ? `${q}&` : '?'}format=csv`}>
+                  its main sheet as CSV
+                </a>
+                . It is made for this page only; keep its column headings.
               </li>
-              <li>Fill it in and save it as .xlsx (files with macros are refused).</li>
+              <li>Fill it in and save it as .xlsx (files with macros are refused) or as CSV UTF-8. A CSV file is checked against this page, so upload it only here.</li>
               <li>Upload it. You will see every problem before anything is saved.</li>
             </ol>
             <label className="block">
@@ -175,7 +179,7 @@ export function ImportButton({
                 ref={input}
                 type="file"
                 aria-label="Filled-in template"
-                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 className="block w-full text-sm"
               />

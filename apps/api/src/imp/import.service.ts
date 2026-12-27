@@ -18,6 +18,7 @@ import { LibraryService } from '../library/library.service';
 import { AlumniService } from '../alumni/alumni.service';
 import { AttendanceService } from '../att/attendance.service';
 import { type Deps, type RowError, type SheetRow, type TemplateDef, TEMPLATES } from './templates';
+import { readCsv, writeCsv } from './csv';
 import { type Cell, readXlsx, SpreadsheetError, type Workbook, writeWorkbook } from './xlsx';
 
 /** Imports are spreadsheets of at most a few thousand rows; anything larger is refused before it is opened. */
@@ -26,6 +27,7 @@ const META = '_meta';
 const PREVIEW_ROWS = 200;
 const MAX_ISSUES = 5000;
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const CSV = 'text/csv; charset=utf-8';
 
 /** Everyone who can use some template, for the route guards; the service checks the template itself. */
 export const IMPORTERS = [...new Set(Object.values(TEMPLATES).flatMap((t) => t.permissions))];
@@ -75,10 +77,17 @@ export class ImportService {
       .map((t) => ({ code: t.code, title: t.title, contextKeys: t.contextKeys, headers: t.headers, required: t.required }));
   }
 
-  /** The template, filled with what the user may import into, and a hidden sheet naming the template and its context. */
+  /**
+   * The template, filled with what the user may import into, and a hidden sheet naming the template and its context.
+   * With ?format=csv, only the main sheet as CSV.
+   */
   async template(access: AccessContext, code: string, query: Record<string, unknown>) {
     const { def, ctx } = this.resolve(access, code, query);
     const built = await def.build(access, ctx, this.deps(access));
+    if (query.format === 'csv') {
+      const main = built.sheets.find((s) => s.name === def.sheet);
+      return { name: built.fileName.replace(/\.xlsx$/i, '') + '.csv', mediaType: CSV, content: writeCsv(main?.rows ?? [def.headers]) };
+    }
     const meta: Cell[][] = [['template', def.code], ...def.contextKeys.map((k) => [k, ctx[k]] as Cell[])];
     return {
       name: built.fileName,
@@ -95,15 +104,18 @@ export class ImportService {
     const { def, ctx } = this.resolve(access, code, query);
     if (!Buffer.isBuffer(content) || content.length === 0) throw unprocessable('No file', [{ path: 'file', message: 'send the file contents as the request body' }]);
     if (content.length > IMPORT_MAX_BYTES) throw unprocessable('File too large', [{ path: 'file', message: `at most ${IMPORT_MAX_BYTES / 1024 / 1024} MB` }]);
-    if (detect(content)?.kind !== 'xlsx') throw unprocessable('Not an Excel workbook', [{ path: 'file', message: 'upload the .xlsx template, filled in' }]);
+    // An .xlsx carries a hidden sheet naming its page; a CSV (plain text) is only the main sheet, checked against this page.
+    const kind = detect(content)?.kind;
+    if (kind !== 'xlsx' && kind !== 'txt') throw unprocessable('Not an Excel workbook or a CSV file', [{ path: 'file', message: 'upload the .xlsx template, filled in, or its main sheet saved as CSV UTF-8' }]);
+    const csv = kind === 'txt';
     let wb: Workbook;
     try {
-      wb = readXlsx(content);
+      wb = csv ? readCsv(content, def.sheet) : readXlsx(content);
     } catch (e) {
       if (e instanceof SpreadsheetError) throw unprocessable('The file cannot be read', [{ path: 'file', message: e.message }]);
       throw e;
     }
-    this.checkMeta(def, ctx, wb);
+    if (!csv) this.checkMeta(def, ctx, wb);
     const { headers, rows } = this.rowsOf(def, wb);
     const deps = this.deps(access);
     const owner = await def.owner(access, ctx, deps);
@@ -118,7 +130,8 @@ export class ImportService {
     const errorRows = new Set(issues.filter((i) => i.level === 'error').map((i) => i.row));
     const hasErrors = issues.some((i) => i.level === 'error');
 
-    const name = cleanName(rawName, 'xlsx');
+    let name = cleanName(rawName, csv ? 'csv' : 'xlsx');
+    if (csv && !/\.csv$/i.test(name)) name = `${name.replace(/\.xlsx$/i, '')}.csv`;
     const sha = createHash('sha256').update(content).digest('hex');
     const key = await this.store.put(content);
     let batch: BatchRow;
@@ -250,7 +263,8 @@ export class ImportService {
       }
       return (await tx.query('select file_key as key, file_name as name from imp.batches where id = $1', [id])).rows[0] as { key: string; name: string };
     });
-    return { name: f.name, mediaType: XLSX, content: await this.store.read(f.key) };
+    const content = await this.store.read(f.key);
+    return { name: f.name, mediaType: detect(content)?.kind === 'txt' ? CSV : XLSX, content };
   }
 
   /** The uploaded rows with an Errors column, and file-wide problems on a sheet of their own. */
@@ -262,7 +276,8 @@ export class ImportService {
     });
     const def = TEMPLATES[f.template];
     if (!def) throw notFound('Template');
-    const wb = readXlsx(await this.store.read(f.key));
+    const original = await this.store.read(f.key);
+    const wb = detect(original)?.kind === 'txt' ? readCsv(original, def.sheet) : readXlsx(original);
     const sheet = wb.sheets.find((s) => s.name === def.sheet)?.rows ?? [];
     const byRow = new Map<number, string[]>();
     for (const e of f.errors) {
@@ -274,7 +289,7 @@ export class ImportService {
     const pad = (r: Cell[]) => [...r, ...Array<Cell>(Math.max(0, width - r.length)).fill(null)].map((c, i) => (hidden.has(i) ? mask(c) : c));
     const rows: Cell[][] = sheet.map((r, i) => (i === 0 ? [...r, ...Array<Cell>(Math.max(0, width - r.length)).fill(null), 'Errors'] : [...pad(r), (byRow.get(i + 1) ?? []).join('; ')]));
     const general = byRow.get(0) ?? [];
-    const base = f.name.replace(/\.xlsx$/i, '');
+    const base = f.name.replace(/\.(xlsx|csv)$/i, '');
     return {
       name: `${base}-errors.xlsx`,
       mediaType: XLSX,

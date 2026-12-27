@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { zip } from '../src/rpt/export';
 import { isoDate } from '../src/imp/templates';
 import { verhoeffDigit } from '../src/stu/identity';
+import { readCsv, writeCsv } from '../src/imp/csv';
 import { type Cell, readXlsx, type Workbook, writeWorkbook } from '../src/imp/xlsx';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 import { seedClass } from './seed-class';
@@ -100,6 +101,27 @@ describe('spreadsheet reader and writer', () => {
     ]);
     expect(() => readXlsx(macro)).toThrow(/macros/);
     expect(() => readXlsx(Buffer.from('not a zip at all'))).toThrow();
+  });
+
+  it('reads CSV saved by Excel, LibreOffice or Google Sheets, with any of the usual separators', () => {
+    const rows = (s: string | Buffer) => readCsv(Buffer.isBuffer(s) ? s : Buffer.from(s, 'utf8'), 'Marks').sheets[0].rows;
+    expect(readCsv(Buffer.from('a,b'), 'Marks').sheets.map((x) => x.name)).toEqual(['Marks']);
+    expect(rows('\uFEFFName,Marks\r\n"Rao, Asha",12.5\r\n\r\n"She said ""hi""\nthen left", 7 \r\n')).toEqual([
+      ['Name', 'Marks'],
+      ['Rao, Asha', '12.5'],
+      [],
+      ['She said "hi"\nthen left', '7'],
+    ]);
+    expect(rows('Name;Marks\nमराठी नाव;3,5\n')).toEqual([['Name', 'Marks'], ['मराठी नाव', '3,5']]);
+    expect(rows('Name\tMarks\nAsha\t\n')).toEqual([['Name', 'Marks'], ['Asha', null]]);
+    expect(rows('a,b,c\r1,,3')).toEqual([['a', 'b', 'c'], ['1', null, '3']]);
+    expect(() => rows('a,b\n"open,2\n')).toThrow(/never closed/);
+    expect(() => rows(Buffer.from([0x4e, 0x61, 0x6d, 0xe9, 0x0a]))).toThrow(/CSV UTF-8/);
+    expect(() => rows('a\n'.repeat(10002))).toThrow(/10,000 rows/);
+    // What we write comes back the same; formula-like text is kept as text and read back without the guard.
+    const written = writeCsv([['Name', 'Note', 'Marks'], ['=1+2', '-5 marks', -5], ['a;b', ' padded ', 12.5], [null, '@x', true]]);
+    expect(written.toString('utf8')).toContain("'=1+2,'-5 marks,-5");
+    expect(rows(written)).toEqual([['Name', 'Note', 'Marks'], ['=1+2', '-5 marks', '-5'], ['a;b', ' padded ', '12.5'], [null, '@x', 'true']]);
   });
 });
 
@@ -209,6 +231,46 @@ describe('offline marks (MK-v1)', () => {
     expect(bala[0]).toBeTruthy();
   });
 
+  it('takes the marks sheet saved as CSV, checked against the page it is uploaded on', async () => {
+    const t = await binary(faculty, `/imports/templates/MK-v1?sheetId=${sheetId}&format=csv`);
+    expect(t.status).toBe(200);
+    expect(t.headers['content-type']).toMatch(/^text\/csv/);
+    expect(t.headers['content-disposition']).toMatch(/marks-.*\.csv/);
+    const [head, asha, bala, chitra] = readCsv(t.body as Buffer, 'Marks').sheets[0].rows;
+    expect(head).toEqual(['Enrolment No', 'Student Name', 'Division', 'Subject Code', 'Assessment', 'Max Marks', 'Attendance', 'Total Marks', 'Remarks']);
+    expect([asha[1], asha[5], asha[7]]).toEqual(['Asha Rao', '20', '19']);
+    const q = `template=MK-v1&sheetId=${sheetId}`;
+
+    // Excel in a European locale saves with semicolons; a bad row is reported against its line.
+    const bad = `Enrolment No;Attendance;Total Marks;Remarks\r\n${asha[0]};P;21;\r\n${bala[0]};P;4;\r\n`;
+    const r = await upload(faculty, q, Buffer.from(bad, 'utf8'), 'marks.xlsx');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.fileName).toBe('marks.csv');
+    expect((r.body.issues as Issue[]).map((i) => [i.row, i.column, i.message])).toEqual([
+      [0, 'Enrolment No', expect.stringMatching(/is missing from the file/)],
+      [2, 'Total Marks', 'Must be from 0 to 20'],
+    ]);
+    const original = await binary(faculty, `/imports/${r.body.id}/file`);
+    expect(original.headers['content-type']).toMatch(/^text\/csv/);
+    expect((original.body as Buffer).toString('utf8')).toBe(bad);
+    const report = await binary(faculty, `/imports/${r.body.id}/errors`);
+    expect(report.headers['content-disposition']).toContain('marks-errors.xlsx');
+    const back = readXlsx(report.body as Buffer);
+    expect([...back.sheets[0].rows[1].slice(0, 3), back.sheets[0].rows[1].at(-1)]).toEqual([asha[0], "P", "21", "Total Marks: Must be from 0 to 20"]);
+
+    const good = writeCsv([head, [...asha.slice(0, 7), '17', ''], [...bala.slice(0, 6), 'P', '6', 'Recovered'], chitra]);
+    const ok = await upload(faculty, q, good, 'marks.csv');
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.issues).toEqual([]);
+    expect((await faculty.postIf(`/imports/${ok.body.id}/confirm`, ok.body.version)).status).toBe(200);
+    const roster = (await faculty.get(`/mark-sheets/${sheetId}`)).body.roster as { marks: number | null }[];
+    expect(roster.map((x) => (x.marks === null ? null : Number(x.marks)))).toEqual([17, 6, 12.5]);
+    // Another teacher's college cannot use the page at all, CSV or not.
+    expect((await upload(instB, q, good, 'marks.csv')).status).toBe(404);
+    // Binary that is neither a workbook nor UTF-8 text is refused.
+    expect((await upload(faculty, q, Buffer.from([0x4e, 0x61, 0x6d, 0xe9, 0x0a]))).body.detail).toBe('Not an Excel workbook or a CSV file');
+  });
+
   it('refuses files that are not this template, damaged files and closed mark sheets', async () => {
     const wb = await template(faculty, `/imports/templates/MK-v1?sheetId=${sheetId}`);
     const q = `template=MK-v1&sheetId=${sheetId}`;
@@ -223,7 +285,7 @@ describe('offline marks (MK-v1)', () => {
     const missing = await upload(faculty, q, refill(wb, 'Marks', [['Enrolment No', 'Attendance', 'Remarks']]));
     expect(missing.body.errors.map((e: { message: string }) => e.message)).toEqual(['the "Total Marks" column is missing']);
     const pdf = await upload(faculty, q, Buffer.from('%PDF-1.4 hello'));
-    expect([pdf.status, pdf.body.detail]).toEqual([422, 'Not an Excel workbook']);
+    expect([pdf.status, pdf.body.detail]).toEqual([422, 'Not an Excel workbook or a CSV file']);
     const good = refill(wb, 'Marks', wb.sheets[0].rows);
     const cut = await upload(faculty, q, good.subarray(0, good.length - 40));
     expect(cut.status).toBe(422);
@@ -327,14 +389,14 @@ describe('question bank (QB-v1)', () => {
 describe('import history', () => {
   it("shows people their own imports, and admins every import in their institution only", async () => {
     const mine = (await faculty.get('/imports')).body;
-    expect(mine.items.length).toBe(5);
+    expect(mine.items.length).toBe(7);
     expect(mine.canSeeAll).toBe(false);
     expect(new Set(mine.items.map((x: { templateTitle: string }) => x.templateTitle))).toEqual(new Set(['Offline marks', 'Question bank']));
     const admin = (await instA.get('/imports')).body;
-    expect(admin.items.length).toBe(5);
+    expect(admin.items.length).toBe(7);
     expect(admin.canSeeAll).toBe(true);
     expect((await instA.get('/imports?mine=true')).body.items).toEqual([]);
-    expect((await instA.get('/imports?status=imported')).body.items.length).toBe(2);
+    expect((await instA.get('/imports?status=imported')).body.items.length).toBe(3);
     expect((await hod.get('/imports')).body.items).toEqual([]);
     expect((await instB.get('/imports')).body.items).toEqual([]);
     const id = mine.items[0].id;
