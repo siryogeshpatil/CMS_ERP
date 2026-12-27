@@ -48,6 +48,13 @@ export const flagQuery = z.object({
   status: z.enum(['live', 'open', 'in_progress', 'closed', 'cleared', 'all']).default('live'),
   mine: z.enum(['true', 'false']).optional(),
 });
+export const trendQuery = z
+  .object({
+    institutionId: uuid.optional(),
+    weeks: z.coerce.number().int().min(4).max(52).default(12),
+    mine: z.enum(['true', 'false']).optional(),
+  })
+  .refine((q) => q.institutionId || q.mine === 'true', { message: 'Choose an institution, or ask for your own mentees', path: ['institutionId'] });
 export const interventionCreate = z.strictObject({
   kind: z.enum(['meeting', 'phone_call', 'parent_contact', 'counselling', 'remedial_class', 'other']),
   happenedOn: z.iso.date(),
@@ -164,6 +171,75 @@ export class EarlyWarningService implements OnModuleInit, OnModuleDestroy {
         [q.institutionId ?? null, statuses, q.mine === 'true' ? access.user.id : null],
       );
       return { data: rows.filter((f) => this.canSee(access, f)).map((f) => this.withRights(access, f)) };
+    });
+  }
+
+  /**
+   * Week by week, in the institution's time zone (weeks start on Monday, the last one ends today):
+   * how many flags were live at the end of the week, by severity, and how many were raised, closed
+   * by staff and cleared by themselves during it; and per rule, those raised in the period and live now.
+   * Counts only flags the caller may see, worked out from each flag's dates.
+   */
+  trends(access: AccessContext, q: z.infer<typeof trendQuery>) {
+    return this.db.tx(access, async (tx) => {
+      if (q.institutionId) await this.institution(tx, access, q.institutionId, [...VIEW, 'ews.flag.own']);
+      // Weeks follow the institution's calendar; a mentor's own view uses their mentees' institution.
+      const tz =
+        (
+          await tx.query(
+            `select o.timezone from org.institutions o
+              where o.id = $1 or ($1::uuid is null and o.id in (select e.institution_id from ews.mentors m join stu.enrolments e on e.id = m.enrolment_id where m.mentor_user_id = $2))
+              order by o.id limit 1`,
+            [q.institutionId ?? null, access.user.id],
+          )
+        ).rows[0]?.timezone ?? 'Asia/Kolkata';
+      const weeks = (
+        await tx.query(
+          `with t as (select (now() at time zone $1::text)::date as today)
+           select to_char(w, 'YYYY-MM-DD') as "weekStart", to_char(least(w + 6, t.today), 'YYYY-MM-DD') as "weekEnd"
+             from t cross join generate_series(date_trunc('week', t.today)::date - 7 * ($2 - 1), date_trunc('week', t.today)::date, interval '7 days') as g(w0)
+             cross join lateral (select g.w0::date as w) x order by 1`,
+          [tz, q.weeks],
+        )
+      ).rows as { weekStart: string; weekEnd: string }[];
+      const from = weeks[0].weekStart;
+      const flags = (
+        await tx.query(
+          `select f.id, f.group_id as "groupId", f.institution_id as "institutionId", p.department_id as "departmentId", m.mentor_user_id as "mentorUserId",
+                  f.rule_id as "ruleId", r.name as "ruleName", f.severity, f.status,
+                  to_char((f.raised_at at time zone o.timezone)::date, 'YYYY-MM-DD') as raised,
+                  to_char((f.closed_at at time zone o.timezone)::date, 'YYYY-MM-DD') as closed
+             from ews.flags f join ews.rules r on r.id = f.rule_id join org.institutions o on o.id = f.institution_id
+             join stu.enrolments e on e.id = f.enrolment_id join acad.programme_versions v on v.id = e.programme_version_id
+             join acad.programmes p on p.id = v.programme_id left join ews.mentors m on m.enrolment_id = f.enrolment_id
+            where ($1::uuid is null or f.institution_id = $1) and (f.closed_at is null or (f.closed_at at time zone o.timezone)::date >= $2::date)
+              and ($3::uuid is null or m.mentor_user_id = $3)`,
+          [q.institutionId ?? null, from, q.mine === 'true' ? access.user.id : null],
+        )
+      ).rows.filter((f) => this.canSee(access, f)) as { ruleId: string; ruleName: string; severity: 'high' | 'medium' | 'low'; status: string; raised: string; closed: string | null }[];
+      const liveAt = (f: (typeof flags)[number], day: string) => f.raised <= day && (f.closed === null || f.closed > day);
+      const within = (d: string | null, w: { weekStart: string; weekEnd: string }) => d !== null && d >= w.weekStart && d <= w.weekEnd;
+      const data = weeks.map((w) => {
+        const live = flags.filter((f) => liveAt(f, w.weekEnd));
+        return {
+          ...w,
+          live: live.length,
+          high: live.filter((f) => f.severity === 'high').length,
+          medium: live.filter((f) => f.severity === 'medium').length,
+          low: live.filter((f) => f.severity === 'low').length,
+          raised: flags.filter((f) => within(f.raised, w)).length,
+          closed: flags.filter((f) => f.status === 'closed' && within(f.closed, w)).length,
+          cleared: flags.filter((f) => f.status === 'cleared' && within(f.closed, w)).length,
+        };
+      });
+      const rules = new Map<string, { ruleId: string; ruleName: string; raised: number; live: number }>();
+      for (const f of flags) {
+        const x = rules.get(f.ruleId) ?? { ruleId: f.ruleId, ruleName: f.ruleName, raised: 0, live: 0 };
+        if (f.raised >= from) x.raised++;
+        if (f.status === 'open' || f.status === 'in_progress') x.live++;
+        rules.set(f.ruleId, x);
+      }
+      return { weeks: data, byRule: [...rules.values()].sort((a, b) => b.raised - a.raised || b.live - a.live || a.ruleName.localeCompare(b.ruleName)) };
     });
   }
 
