@@ -31,11 +31,14 @@ interface Detail {
   reopenCount: number;
   satisfaction: number | null;
   createdAt: string;
-  raisedBy: { studentName: string; enrolmentNo: string; batchCode: string | null } | null;
+  raisedBy: Raiser | null;
+  fromStaff: boolean;
   actions: TrailItem[];
   canHandle: boolean;
   canReveal: boolean;
 }
+
+type Raiser = { kind: 'student' | 'staff'; studentName: string; enrolmentNo: string | null; batchCode: string | null; employeeCode?: string; designation?: string };
 
 type Mode = 'reply' | 'note' | 'resolved' | 'rejected' | 'assign' | 'reveal' | null;
 
@@ -45,7 +48,7 @@ export default function GrievancePage() {
   const [mode, setMode] = useState<Mode>(null);
   const [text, setText] = useState('');
   const [assignee, setAssignee] = useState('');
-  const [who, setWho] = useState<{ studentName: string; enrolmentNo: string; batchCode: string | null } | null>(null);
+  const [who, setWho] = useState<Raiser | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const g = r.data;
@@ -78,10 +81,10 @@ export default function GrievancePage() {
     else if (mode === 'assign')
       void run(() => api('POST', `/grievances/${id}/assign`, { body: { userId: assignee, ...(text.trim() ? { note: text } : {}) }, ifMatch: g.version }));
     else if (mode === 'reveal')
-      void run(async () => setWho(await post<{ studentName: string; enrolmentNo: string; batchCode: string | null }>(`/grievances/${id}/reveal`, { reason: text })));
+      void run(async () => setWho(await post<Raiser>(`/grievances/${id}/reveal`, { reason: text })));
   };
   const titles: Record<string, string> = {
-    reply: 'Reply to the student', note: 'Internal note (staff only)', resolved: 'Resolve', rejected: 'Do not uphold', assign: 'Assign', reveal: 'Reveal who raised it',
+    reply: g.fromStaff ? 'Reply to the staff member' : 'Reply to the student', note: 'Internal note (staff only)', resolved: 'Resolve', rejected: 'Do not uphold', assign: 'Assign', reveal: 'Reveal who raised it',
   };
   const raiser = g.raisedBy ?? who;
 
@@ -110,7 +113,13 @@ export default function GrievancePage() {
         <div>
           <p className="text-muted">Raised by</p>
           <p className="font-medium">
-            {raiser ? `${raiser.studentName} · ${raiser.enrolmentNo}${raiser.batchCode ? ` · ${raiser.batchCode}` : ''}` : 'Confidential'}
+            {raiser
+              ? raiser.kind === 'staff'
+                ? `${raiser.studentName} · staff ${raiser.employeeCode} · ${raiser.designation}`
+                : `${raiser.studentName} · ${raiser.enrolmentNo}${raiser.batchCode ? ` · ${raiser.batchCode}` : ''}`
+              : g.fromStaff
+                ? 'Confidential (a member of staff)'
+                : 'Confidential'}
           </p>
         </div>
         <div>
@@ -144,7 +153,7 @@ export default function GrievancePage() {
           {g.canHandle && g.status !== 'closed' ? (
             <>
               <Button variant="secondary" onClick={() => setMode('reply')}>
-                Reply to student
+                {g.fromStaff ? 'Reply to staff member' : 'Reply to student'}
               </Button>
               <Button variant="secondary" onClick={() => setMode('note')}>
                 Internal note

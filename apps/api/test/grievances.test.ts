@@ -374,3 +374,62 @@ describe('the action-taken report', () => {
     expect(empty.body.summary.total).toBe(0);
   });
 });
+
+describe('grievances from staff', () => {
+  const staffOf = (userId: string, code: string) =>
+    owner(async (c) =>
+      (await c.query(
+        `insert into hrm.staff (group_id, institution_id, user_id, employee_code, category, employment, designation, joined_on)
+         values ($1, $2, $3, $4, 'teaching', 'permanent', 'Assistant Professor', '2021-07-01') returning id`,
+        [w.groups.g1, w.institutions.a, userId, code],
+      )).rows[0].id as string,
+    );
+
+  it('a teacher raises one from My HR, and the office sees it is from staff', async () => {
+    const staffId = await staffOf(w.users.facultyA.id, 'GRV-T1');
+    const base = `/me/hr/${staffId}/grievances`;
+    expect((await faculty.get(`${base}/categories`)).body.data.map((x: { name: string }) => x.name)).toEqual(['Academic', 'Facilities']);
+    expect((await students.s1.get(base)).status).toBe(404);
+    expect((await support.post(base, { categoryId: ids.fac, subject: 'Not mine', description: 'Raising for someone else.' })).status).toBe(404);
+    const g = await faculty.post(base, { categoryId: ids.fac, subject: 'Staff room projector', description: 'The staff room projector has not worked for a month.' });
+    expect(g.status, JSON.stringify(g.body)).toBe(201);
+    expect(g.body).toMatchObject({ status: 'open', categoryName: 'Facilities', actions: [{ kind: 'submitted', by: 'You' }] });
+    expect((await faculty.get(base)).body.data).toEqual([expect.objectContaining({ id: g.body.id, subject: 'Staff room projector' })]);
+    expect((await inbox(instA)).find((x) => x.link === `/grievances/${g.body.id}`)?.title).toBe(`${g.body.ref}: new grievance from staff (Facilities)`);
+
+    const seen = (await instA.get(`/grievances/${g.body.id}`)).body;
+    expect(seen).toMatchObject({ fromStaff: true, raisedBy: { kind: 'staff', studentName: 'faculty-a', employeeCode: 'GRV-T1' } });
+    expect(seen.actions[0].by).toBe('Staff member');
+    expect((await instA.postIf(`/grievances/${g.body.id}/assign`, seen.version, { userId: w.users.facultyA.id })).status).toBe(409);
+    const done = await instA.postIf(`/grievances/${g.body.id}/status`, seen.version, { status: 'resolved', note: 'The projector lamp was replaced.' });
+    expect(done.status).toBe(200);
+    expect((await inbox(faculty)).find((x) => x.kind === 'grievance.update')).toMatchObject({ link: `/my-hr/grievances/${g.body.id}` });
+    const closed = await faculty.post(`${base}/${g.body.id}/respond`, { action: 'close', satisfaction: 5 });
+    expect(closed.status, JSON.stringify(closed.body)).toBe(200);
+    expect(closed.body.status).toBe('closed');
+    expect((await instA.get(`/grievances/${g.body.id}`)).body.actions.at(-1)).toMatchObject({ kind: 'closed', by: 'Staff member' });
+  });
+
+  it('a handler who raises a confidential one cannot see who they are told about, or handle it themselves', async () => {
+    const staffId = await staffOf(supportUser.id, 'GRV-T2');
+    const base = `/me/hr/${staffId}/grievances`;
+    const g = await support.post(base, { categoryId: ids.acad, subject: 'Unfair duty roster', description: 'I am always given the Saturday duty.', confidential: true });
+    expect(g.status, JSON.stringify(g.body)).toBe(201);
+    // The category's handler raised it, so it is left unassigned and the other handlers are told.
+    const seen = (await instA.get(`/grievances/${g.body.id}`)).body;
+    expect(seen).toMatchObject({ fromStaff: true, raisedBy: null, assignedTo: null, confidential: true });
+    expect((await inbox(instA)).some((x) => x.link === `/grievances/${g.body.id}` && x.kind === 'grievance.new')).toBe(true);
+    expect((await inbox(support)).some((x) => x.link === `/grievances/${g.body.id}` && x.kind === 'grievance.new')).toBe(false);
+    expect((await support.postIf(`/grievances/${g.body.id}/status`, seen.version, { status: 'in_progress' })).status).toBe(409);
+    expect((await instA.postIf(`/grievances/${g.body.id}/assign`, seen.version, { userId: supportUser.id })).status).toBe(409);
+    const audit = await owner(async (c) =>
+      (await c.query(`select actor_id, after from ops.audit_logs where entity_type = 'grv.grievances' and entity_id = $1`, [g.body.id])).rows,
+    );
+    expect(JSON.stringify(audit)).not.toContain(staffId);
+    expect(JSON.stringify(audit)).not.toContain(supportUser.id);
+
+    expect((await support.post(`${base}/${g.body.id}/replies`, { body: 'It has happened six Saturdays in a row.' })).status).toBe(200);
+    const w2 = await support.post(`${base}/${g.body.id}/respond`, { action: 'withdraw', body: 'Sorted out with the head of department.' });
+    expect(w2.body.status).toBe('closed');
+  });
+});

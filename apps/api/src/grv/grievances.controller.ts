@@ -90,6 +90,42 @@ export class GrievancesController {
   }
 }
 
+/** A member of staff's own grievances, from My HR (the functions check the staff record is theirs). */
+@Controller('me/hr/:staffId/grievances')
+export class MyStaffGrievancesController {
+  constructor(private readonly s: GrievancesService) {}
+
+  @Get('categories')
+  categories(@Access() a: AccessContext, @Param('staffId') id: string) {
+    return this.s.staffCategories(a, parseId(id));
+  }
+
+  @Get()
+  list(@Access() a: AccessContext, @Param('staffId') id: string) {
+    return this.s.staffList(a, parseId(id));
+  }
+
+  @Post()
+  raise(@Access() a: AccessContext, @Param('staffId') id: string, @Body() b: unknown) {
+    return this.s.staffRaise(a, parseId(id), parse(S.raisePost, b));
+  }
+
+  @Get(':gid')
+  one(@Access() a: AccessContext, @Param('staffId') id: string, @Param('gid') gid: string) {
+    return this.s.staffOne(a, parseId(id), parseId(gid));
+  }
+
+  @Post(':gid/replies') @HttpCode(200)
+  reply(@Access() a: AccessContext, @Param('staffId') id: string, @Param('gid') gid: string, @Body() b: unknown) {
+    return this.s.staffReply(a, parseId(id), parseId(gid), parse(S.replyPost, b).body);
+  }
+
+  @Post(':gid/respond') @HttpCode(200)
+  respond(@Access() a: AccessContext, @Param('staffId') id: string, @Param('gid') gid: string, @Body() b: unknown) {
+    return this.s.staffRespond(a, parseId(id), parseId(gid), parse(S.respondPost, b));
+  }
+}
+
 /** A student's own grievances, through the portal functions (they never read the tables). */
 @Controller('me/enrolments/:id/grievances')
 export class MyGrievancesController {
