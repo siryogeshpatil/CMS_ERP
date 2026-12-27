@@ -39,7 +39,7 @@ export default function DevGatewayPage() {
             <Button busy={busy} onClick={() => void pay()} disabled={p.status !== 'created'}>
               Pay now
             </Button>
-            <Button variant="secondary" onClick={() => router.push(p.invoiceNumber ? '/portal/fees' : p.fineId ? '/portal/library' : '/portal/alumni')}>
+            <Button variant="secondary" onClick={() => router.back()}>
               Cancel
             </Button>
           </div>

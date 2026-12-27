@@ -71,7 +71,7 @@ import { DeliveryService } from './ntf/delivery.service';
 import { WaitingRemindersService } from './ntf/reminders.service';
 import { Transport } from './ntf/transport';
 import { Gateway } from './fin/gateway/gateway';
-import { GatewayController, MyOnlinePaymentsController, OnlinePaymentsController } from './fin/online-payments.controller';
+import { GatewayController, MyOnlinePaymentsController, OnlinePaymentsController, StaffOnlinePaymentsController } from './fin/online-payments.controller';
 import { OnlinePaymentsService } from './fin/online-payments.service';
 import { ExamSessionsController, HallTicketsController, MyExamsController } from './exm/schedule.controller';
 import { ScheduleService } from './exm/schedule.service';
@@ -316,6 +316,7 @@ export class AppModule implements OnModuleInit {
         ReexamAttemptsController,
         MyReexamsController,
         MyOnlinePaymentsController,
+        StaffOnlinePaymentsController,
         GatewayController,
         OnlinePaymentsController,
         HallTicketsController,

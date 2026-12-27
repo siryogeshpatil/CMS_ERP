@@ -35,11 +35,15 @@ export const onlineQuery = z.object({ institutionId: uuid, status: z.enum(['crea
 const ONLINE = `
   select o.id, o.version, o.group_id as "groupId", o.institution_id as "institutionId", o.invoice_id as "invoiceId", o.fine_id as "fineId",
          coalesce(i.number, case when o.fine_id is not null then 'Library fine' end) as "invoiceNumber",
-         e.enrolment_no::text as "enrolmentNo", concat_ws(' ', st.first_name, st.middle_name, st.last_name) as "studentName",
+         coalesce(e.enrolment_no::text, u.email::text) as "enrolmentNo", coalesce(concat_ws(' ', st.first_name, st.middle_name, st.last_name), u.display_name::text) as "studentName",
+         case when o.enrolment_id is null then 'staff' else 'student' end as "payer",
          o.amount::float8 as amount, o.gateway, o.gateway_ref as "gatewayRef", o.status, o.gateway_payment_id as "gatewayPaymentId",
          o.payment_id as "paymentId", coalesce(p.receipt_no, f.receipt_no) as "receiptNo", o.note, o.created_at as "createdAt", o.paid_at as "paidAt", o.expires_at as "expiresAt"
     from fin.online_payments o left join fin.invoices i on i.id = o.invoice_id left join lib.fines f on f.id = o.fine_id
-    join stu.enrolments e on e.id = o.enrolment_id join stu.students st on st.id = e.student_id left join fin.payments p on p.id = o.payment_id`;
+    left join stu.enrolments e on e.id = o.enrolment_id left join stu.students st on st.id = e.student_id left join iam.users u on u.id = f.user_id
+    left join fin.payments p on p.id = o.payment_id`;
+// Gifts are the alumni office's; the fee office sees fees and library fines.
+const NOT_GIFT = 'o.contribution_id is null';
 
 const unavailable = () => new Problem(409, 'conflict', 'Conflict', 'Online payments are not set up on this server');
 
@@ -138,6 +142,18 @@ export class OnlinePaymentsService {
     if (started.payUrl) return { id: started.id as string, payUrl: started.payUrl as string };
     const name = [started.first_name, started.last_name].filter(Boolean).join(' ');
     return this.link(access, started, String(started.purpose).slice(0, 200), { name, email: started.email, contact: started.mobile }, '/portal/library/paid');
+  }
+
+  /** A member of staff pays one of their own library fines in full, from My library. */
+  async startStaffFine(access: AccessContext, fineId: string) {
+    const gw = this.gateway.name;
+    if (!gw) throw unavailable();
+    const started = await this.mine(access, async (tx) => {
+      const id = (await tx.query('select lib.my_staff_start_online_payment($1, $2, $3) as id', [fineId, gw, this.gateway.linkMinutes])).rows[0].id as string;
+      return (await tx.query(`select id, amount::float8 as amount, expires_at as "expiresAt", pay_url as "payUrl", purpose from portal.my_online_payment($1)`, [id])).rows[0];
+    });
+    if (started.payUrl) return { id: started.id as string, payUrl: started.payUrl as string };
+    return this.link(access, started, String(started.purpose).slice(0, 200), { name: access.user.displayName, email: access.user.email, contact: null }, '/my-library/paid');
   }
 
   /** Creates the gateway's hosted page for a payment just started, and records it (or the failure) on the payment. */
@@ -245,8 +261,8 @@ export class OnlinePaymentsService {
     if (!o) throw notFound('Payment');
     if (o.status !== 'created') throw new Problem(409, 'conflict', 'Conflict', 'This payment is no longer open');
     const r = await this.settle('dev', o.gateway_ref, `devpay_${Date.now()}`, o.amount, 'callback', 'dev', { id });
-    const o2 = (await this.db.tx(access, (tx) => tx.query('select contribution_id, fine_id from portal.my_online_payment($1)', [id]))).rows[0];
-    const page = o2?.contribution_id ? '/portal/alumni/paid' : o2?.fine_id ? '/portal/library/paid' : '/portal/fees/paid';
+    const o2 = (await this.db.tx(access, (tx) => tx.query('select contribution_id, fine_id, enrolment_id from portal.my_online_payment($1)', [id]))).rows[0];
+    const page = o2?.contribution_id ? '/portal/alumni/paid' : o2?.fine_id ? (o2.enrolment_id ? '/portal/library/paid' : '/my-library/paid') : '/portal/fees/paid';
     return { ...r, next: `${page}?payment=${id}` };
   }
 
@@ -281,7 +297,7 @@ export class OnlinePaymentsService {
     return this.db.tx(access, async (tx) => {
       const g = (await tx.query('select group_id from org.institutions where id = $1', [q.institutionId])).rows[0];
       if (!g || !access.hasInInstitution('fin.invoice.view', g.group_id, q.institutionId)) throw notFound('Institution');
-      const { rows } = await tx.query(`${ONLINE} where o.institution_id = $1 and ($2::fin.online_status is null or o.status = $2) order by o.created_at desc limit 500`, [
+      const { rows } = await tx.query(`${ONLINE} where ${NOT_GIFT} and o.institution_id = $1 and ($2::fin.online_status is null or o.status = $2) order by o.created_at desc limit 500`, [
         q.institutionId,
         q.status ?? null,
       ]);
@@ -292,7 +308,7 @@ export class OnlinePaymentsService {
   /** Asks the gateway about an open payment, for when its confirmation never arrived. */
   async check(access: AccessContext, id: string) {
     const o = await this.db.tx(access, async (tx) => {
-      const r = (await tx.query(`${ONLINE} where o.id = $1`, [id])).rows[0];
+      const r = (await tx.query(`${ONLINE} where ${NOT_GIFT} and o.id = $1`, [id])).rows[0];
       if (!r || !access.hasInInstitution('fin.invoice.view', r.groupId, r.institutionId)) throw notFound('Online payment');
       access.assert('fin.payment.record', { groupId: r.groupId, institutionId: r.institutionId });
       return r;
