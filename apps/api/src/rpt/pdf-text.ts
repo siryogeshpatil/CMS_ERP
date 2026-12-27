@@ -1,9 +1,10 @@
 /**
  * Text in the generated PDFs. Latin text uses the standard Helvetica fonts (/F1 and /F2), as before.
- * Devanagari (Marathi, Hindi, Sanskrit, Konkani and others) is shaped with HarfBuzz, so conjuncts,
- * matras and reph come out right, and drawn in Noto Sans Devanagari (/F3 and /F4), which is embedded
- * in the file only when the document uses it, with a ToUnicode map so the text can be copied and
- * searched. The fonts are under the SIL Open Font License (assets/fonts/OFL.txt).
+ * Text in the Indian scripts (Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada and
+ * Malayalam) is shaped with HarfBuzz, so conjuncts, matras and reph come out right, and drawn in that
+ * script's Noto Sans font (/F3 onwards), embedded in the file only when the document uses it, with a
+ * ToUnicode map and ActualText so the text can be copied and searched. The fonts are under the SIL Open
+ * Font License (assets/fonts/OFL.txt).
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -35,6 +36,7 @@ export function winAnsi(s: string): string {
     .replaceAll('–', '-')
     .replaceAll('—', '-')
     .replaceAll('…', '...')
+    .replace(/[\u200c\u200d]/g, '')
     .replace(/[^\u0020-\u007E\u00A0-\u00FF]/g, '?');
 }
 
@@ -53,9 +55,21 @@ export const pdfString = (s: string) => `(${s.replaceAll('\\', '\\\\').replaceAl
 
 // ------------------------------------------------------------------ Devanagari
 
-const DEVANAGARI = /[\u0900-\u097F\uA8E0-\uA8FF\u1CD0-\u1CFF]/;
-const JOINERS = new Set([0x200c, 0x200d]);
-export const hasDevanagari = (s: string) => DEVANAGARI.test(s);
+/** The Indian scripts with a font, by Unicode block, and the Noto font each is drawn in. */
+const SCRIPTS = [
+  { font: 'NotoSansDevanagari', test: /[\u0900-\u097F\uA8E0-\uA8FF\u1CD0-\u1CFF]/ },
+  { font: 'NotoSansBengali', test: /[\u0980-\u09FF]/ },
+  { font: 'NotoSansGurmukhi', test: /[\u0A00-\u0A7F]/ },
+  { font: 'NotoSansGujarati', test: /[\u0A80-\u0AFF]/ },
+  { font: 'NotoSansOriya', test: /[\u0B00-\u0B7F]/ },
+  { font: 'NotoSansTamil', test: /[\u0B80-\u0BFF]/ },
+  { font: 'NotoSansTelugu', test: /[\u0C00-\u0C7F]/ },
+  { font: 'NotoSansKannada', test: /[\u0C80-\u0CFF]/ },
+  { font: 'NotoSansMalayalam', test: /[\u0D00-\u0D7F]/ },
+];
+/** Zero-width joiners and the danda, shared by several scripts, stay with the run they are in. */
+const SHARED = new Set([0x200c, 0x200d, 0x0964, 0x0965]);
+const scriptOf = (ch: string) => SCRIPTS.findIndex((x) => x.test.test(ch));
 
 interface HbFont {
   nominalGlyph(unicode: number): number | undefined;
@@ -75,6 +89,9 @@ interface HbModule {
 
 interface Face {
   name: string;
+  /** The font resource name on every page: /F3 and /F4 for Devanagari, /F5 and /F6 for Bengali, and so on. */
+  ref: string;
+  bold: boolean;
   file: Buffer;
   font: HbFont;
   upem: number;
@@ -84,7 +101,8 @@ interface Face {
   metrics: { bbox: number[]; ascent: number; descent: number };
 }
 let hb: HbModule | null = null;
-let faces: { regular: Face; bold: Face } | null = null;
+/** Per script, in the order of SCRIPTS. */
+let faces: { regular: Face; bold: Face }[] | null = null;
 let loading: Promise<void> | null = null;
 
 const FONT_DIR = path.resolve(__dirname, '../../assets/fonts');
@@ -105,14 +123,14 @@ function metricsOf(ttf: Buffer, upem: number) {
 }
 
 /**
- * Loads HarfBuzz and the Devanagari fonts once. Call it before making a PDF that may hold Devanagari;
- * if it has not run, or fails, such text is shown as "?" as before.
+ * Loads HarfBuzz and the Indian-script fonts once (the app does so at start). If it has not run, or
+ * failed, such text is shown as "?" as before.
  */
 export function loadIndicFonts(): Promise<void> {
   loading ??= (async () => {
     // harfbuzzjs is an ES module that initialises itself with top-level await, so it is imported, not required.
     hb = (await import('harfbuzzjs')) as unknown as HbModule;
-    const open = (name: string): Face => {
+    const open = (name: string, ref: string, bold: boolean): Face => {
       const file = readFileSync(path.join(FONT_DIR, `${name}.ttf`));
       const face = new hb!.Face(new hb!.Blob(new Uint8Array(file)));
       const font = new hb!.Font(face);
@@ -122,9 +140,9 @@ export function loadIndicFonts(): Promise<void> {
         const gid = font.nominalGlyph(cp);
         if (gid !== undefined && !chars.has(gid)) chars.set(gid, String.fromCodePoint(cp));
       }
-      return { name, file, font, upem: face.upem, covers, chars, metrics: metricsOf(file, face.upem) };
+      return { name, ref, bold, file, font, upem: face.upem, covers, chars, metrics: metricsOf(file, face.upem) };
     };
-    faces = { regular: open('NotoSansDevanagari-Regular'), bold: open('NotoSansDevanagari-Bold') };
+    faces = SCRIPTS.map((x, i) => ({ regular: open(`${x.font}-Regular`, `F${3 + 2 * i}`, false), bold: open(`${x.font}-Bold`, `F${4 + 2 * i}`, true) }));
   })().catch((e) => {
     loading = null;
     throw e;
@@ -143,41 +161,41 @@ interface Glyph {
   /** Index into the run's text where the glyph's cluster starts. */
   cluster: number;
 }
-type Run = { kind: 'latin'; text: string } | { kind: 'indic'; text: string; glyphs: Glyph[] };
+type Run = { kind: 'latin'; text: string } | { kind: 'indic'; text: string; face: Face; glyphs: Glyph[] };
 
 /**
- * One document's text: measures, fits and draws strings, and remembers which Devanagari glyphs it
- * used so assemble() can embed the fonts with their widths and ToUnicode maps.
+ * One document's text: measures, fits and draws strings, and remembers which glyphs of which
+ * Indian-script fonts it used so assemble() can embed those fonts with their widths and ToUnicode maps.
  */
 export class PdfText {
-  private used = { regular: new Map<number, string>(), bold: new Map<number, string>() };
-  private advances = { regular: new Map<number, number>(), bold: new Map<number, number>() };
+  private used = new Map<Face, Map<number, string>>();
+  private advances = new Map<Face, Map<number, number>>();
   private cache = new Map<string, Run[]>();
 
-  /** Splits text into Latin runs (Helvetica) and Devanagari runs (shaped), keeping spaces, digits and punctuation the font has with Devanagari next to them. */
+  /** Splits text into Latin runs (Helvetica) and runs of one Indian script (shaped), keeping spaces, digits and punctuation the font has with the script next to them. */
   runs(s: string, bold: boolean): Run[] {
     const key = `${bold ? 1 : 0}${s}`;
     const hit = this.cache.get(key);
     if (hit) return hit;
     const text = s.normalize('NFC');
-    const face = faces ? (bold ? faces.bold : faces.regular) : null;
-    const parts: { kind: 'latin' | 'indic'; text: string }[] = [];
+    const parts: { face: Face | null; text: string }[] = [];
     for (const ch of text) {
       const cp = ch.codePointAt(0)!;
-      const indic = !!face && (DEVANAGARI.test(ch) || JOINERS.has(cp));
       const last = parts.at(-1);
-      // Neutral characters (in the font but not Devanagari) stay with a Devanagari run already going.
-      const kind = indic ? 'indic' : last?.kind === 'indic' && face!.covers.has(cp) ? 'indic' : 'latin';
-      if (last && last.kind === kind) last.text += ch;
-      else parts.push({ kind, text: ch });
+      const script = faces ? scriptOf(ch) : -1;
+      const own = script >= 0 ? (bold ? faces![script].bold : faces![script].regular) : null;
+      // A character the running script's font has, and that belongs to no other script, stays in that run.
+      const keep = !!last?.face && last.face.covers.has(cp) && (script < 0 || own === last.face || SHARED.has(cp));
+      const face = keep ? last!.face : own;
+      if (last && last.face === face) last.text += ch;
+      else parts.push({ face, text: ch });
     }
-    const out: Run[] = parts.map((p) => (p.kind === 'latin' ? { kind: 'latin', text: p.text } : { kind: 'indic', text: p.text, glyphs: this.shape(p.text, bold) }));
+    const out: Run[] = parts.map((p) => (p.face ? { kind: 'indic', text: p.text, face: p.face, glyphs: this.shape(p.text, p.face) } : { kind: 'latin', text: p.text }));
     this.cache.set(key, out);
     return out;
   }
 
-  private shape(text: string, bold: boolean): Glyph[] {
-    const face = bold ? faces!.bold : faces!.regular;
+  private shape(text: string, face: Face): Glyph[] {
     const buf = new hb!.Buffer();
     buf.addText(text);
     buf.guessSegmentProperties();
@@ -210,10 +228,10 @@ export class PdfText {
     );
   }
 
-  /** The text, cut short with "..." at a whole character (or Devanagari cluster) if it is wider than the space. */
+  /** The text, cut short with "..." at a whole character (or cluster, in an Indian script) if it is wider than the space. */
   fit(s: string, width: number, size: number, bold = false): string {
     if (this.width(s, size, bold) <= width) return s;
-    // Cut points: every code point in Latin runs, every cluster start in Devanagari runs.
+    // Cut points: every code point in Latin runs, every cluster start in shaped runs.
     const cuts: number[] = [];
     let at = 0;
     const text = s.normalize('NFC');
@@ -246,8 +264,9 @@ export class PdfText {
         cx += widthOf(t, size, bold);
         continue;
       }
-      const which = bold ? 'bold' : 'regular';
-      const face = faces![which];
+      const face = r.face;
+      let used = this.used.get(face);
+      if (!used) this.used.set(face, (used = new Map()));
       const parts: string[] = [];
       let segment: string[] = [];
       let segX = cx;
@@ -257,8 +276,8 @@ export class PdfText {
       };
       for (const g of r.glyphs) {
         // For copying text out: a glyph of one character maps to it, a conjunct to its cluster.
-        if (!this.used[which].get(g.gid)) this.used[which].set(g.gid, face.chars.get(g.gid) ?? g.text);
-        const natural = this.glyphAdvance(which, g.gid, face);
+        if (!used.get(g.gid)) used.set(g.gid, face.chars.get(g.gid) ?? g.text);
+        const natural = this.glyphAdvance(face, g.gid);
         const hex = `<${g.gid.toString(16).padStart(4, '0')}>`;
         if (g.dx || g.dy) {
           flush();
@@ -275,44 +294,44 @@ export class PdfText {
       }
       flush();
       // ActualText gives viewers the text in logical order, whatever order the glyphs are drawn in.
-      ops.push(`/Span << /ActualText <feff${utf16(r.text)}> >> BDC BT /${bold ? 'F4' : 'F3'} ${size} Tf ${parts.join(' ')} ET EMC`);
+      ops.push(`/Span << /ActualText <feff${utf16(r.text)}> >> BDC BT /${face.ref} ${size} Tf ${parts.join(' ')} ET EMC`);
     }
     return ops.join('\n');
   }
 
   /** The glyph's own advance (hmtx), which the PDF viewer applies; TJ adjusts it to the shaped advance. */
-  private glyphAdvance(which: 'regular' | 'bold', gid: number, face: Face): number {
-    let w = this.advances[which].get(gid);
+  private glyphAdvance(face: Face, gid: number): number {
+    let known = this.advances.get(face);
+    if (!known) this.advances.set(face, (known = new Map()));
+    let w = known.get(gid);
     if (w === undefined) {
       w = hmtxAdvance(face, gid);
-      this.advances[which].set(gid, w);
+      known.set(gid, w);
     }
     return w;
   }
 
-  /** PDF objects for the Devanagari fonts this document used, numbered from `first`, and the font resources naming them. */
+  /** PDF objects for the Indian-script fonts this document used, numbered from `first`, and the font resources naming them. */
   fontObjects(first: number): { objects: string[]; resources: string } {
     const objects: string[] = [];
     let resources = '';
     let id = first;
-    for (const [which, ref] of [['regular', 'F3'], ['bold', 'F4']] as const) {
-      const used = this.used[which];
-      if (!used.size || !faces) continue;
-      const face = faces[which];
+    for (const [face, used] of [...this.used].sort((a, b) => a[0].ref.localeCompare(b[0].ref, 'en', { numeric: true }))) {
+      if (!used.size) continue;
       const [type0, cid, desc, file, cmap] = [id, id + 1, id + 2, id + 3, id + 4];
       id += 5;
       const gids = [...used.keys()].sort((a, b) => a - b);
-      const widths = gids.map((g) => `${g} [${Math.round(this.glyphAdvance(which, g, face))}]`).join(' ');
+      const widths = gids.map((g) => `${g} [${Math.round(this.glyphAdvance(face, g))}]`).join(' ');
       const name = face.name;
       const packed = deflateSync(face.file);
       objects.push(
         `<< /Type /Font /Subtype /Type0 /BaseFont /${name} /Encoding /Identity-H /DescendantFonts [${cid} 0 R] /ToUnicode ${cmap} 0 R >>`,
         `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${desc} 0 R /DW 0 /W [${widths}] /CIDToGIDMap /Identity >>`,
-        `<< /Type /FontDescriptor /FontName /${name} /Flags 4 /FontBBox [${face.metrics.bbox.join(' ')}] /ItalicAngle 0 /Ascent ${face.metrics.ascent} /Descent ${face.metrics.descent} /CapHeight ${face.metrics.ascent} /StemV ${which === 'bold' ? 120 : 80} /FontFile2 ${file} 0 R >>`,
+        `<< /Type /FontDescriptor /FontName /${name} /Flags 4 /FontBBox [${face.metrics.bbox.join(' ')}] /ItalicAngle 0 /Ascent ${face.metrics.ascent} /Descent ${face.metrics.descent} /CapHeight ${face.metrics.ascent} /StemV ${face.bold ? 120 : 80} /FontFile2 ${file} 0 R >>`,
         `<< /Length ${packed.length} /Length1 ${face.file.length} /Filter /FlateDecode >>\nstream\n${packed.toString('latin1')}\nendstream`,
         toUnicode(used),
       );
-      resources += ` /${ref} ${type0} 0 R`;
+      resources += ` /${face.ref} ${type0} 0 R`;
     }
     return { objects, resources };
   }
