@@ -274,7 +274,8 @@ export class DeliveryService implements OnModuleInit, OnModuleDestroy {
     return this.db.tx(access, async (tx) => {
       const t = await this.institution(tx, access, q.institutionId, ['ntf.delivery.view', 'ntf.delivery.manage']);
       const { rows } = await tx.query(
-        `select d.id, d.kind, e.label as "kindLabel", d.channel, d.language, d.status, d.skip_reason as "skipReason", d.to_masked as "to",
+        `select d.id, d.kind,
+                coalesce(e.label, case d.kind when 'account.invite' then 'Account invite' when 'account.password_reset' then 'Password reset link' end) as "kindLabel", d.channel, d.language, d.status, d.skip_reason as "skipReason", d.to_masked as "to",
                 u.display_name as "recipient", d.attempts, d.last_error as "lastError", d.provider_ref as "providerRef",
                 d.created_at as "createdAt", d.sent_at as "sentAt", d.next_attempt_at as "nextAttemptAt"
            from ntf.deliveries d join iam.users u on u.id = d.user_id left join ntf.event_types e on e.kind = d.kind

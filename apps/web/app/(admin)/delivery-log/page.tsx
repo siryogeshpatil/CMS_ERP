@@ -162,10 +162,12 @@ export default function DeliveryLogPage() {
                     </td>
                     <td className="px-3 py-2">{r.attempts}</td>
                     <td className="px-3 py-2">
-                      {r.status === 'failed' && d.canManage ? (
+                      {r.status === 'failed' && d.canManage && !r.kind.startsWith('account.') ? (
                         <button type="button" className="text-brand underline" onClick={() => void retry(r.id)}>
                           Send again
                         </button>
+                      ) : r.status === 'failed' && r.kind.startsWith('account.') ? (
+                        <span className="text-xs text-muted">Send a new invite or reset link</span>
                       ) : null}
                     </td>
                   </tr>

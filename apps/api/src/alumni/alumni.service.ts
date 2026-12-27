@@ -3,7 +3,7 @@ import { APP_CONFIG, type AppConfig } from '../common/config';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { hashPassword, newToken, sha256 } from '../auth/crypto';
-import { Mailer } from '../auth/mailer';
+import { AccountMail } from '../ntf/account-mail.service';
 import { DbService, type Tx } from '../common/db.service';
 import { conflict, notFound, Problem, unprocessable } from '../common/problem';
 import { uuid } from '../common/validation';
@@ -239,7 +239,7 @@ const CONTRIBUTION = `
 export class AlumniService {
   constructor(
     private readonly db: DbService,
-    private readonly mailer: Mailer,
+    private readonly mail: AccountMail,
     private readonly students: StudentsService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
@@ -503,9 +503,9 @@ export class AlumniService {
           [userId, sha256(token)],
         );
       }
-      return { to: seen.email as string, invite, alumnus: await this.detail(tx, access, id) };
+      return { userId, to: seen.email as string, invite, alumnus: await this.detail(tx, access, id) };
     });
-    if (out.invite) await this.mailer.send({ to: out.to, template: 'account_invite', data: { token } });
+    if (out.invite) await this.mail.send(out.userId, out.to, 'account_invite', token);
     return out.alumnus;
   }
 

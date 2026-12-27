@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { AccessContext, Target } from '../auth/access';
 import { hashPassword, newToken, sha256 } from '../auth/crypto';
-import { Mailer } from '../auth/mailer';
+import { AccountMail } from '../ntf/account-mail.service';
 import { type AttendanceRules, add, classify, percent, standing, type Tally, ZERO } from '../att/calc';
 import { getRow } from '../common/crud';
 import { DbService, type Tx } from '../common/db.service';
@@ -19,7 +19,7 @@ type Row = { id: string; version: number; [k: string]: unknown };
 export class PortalService {
   constructor(
     private readonly db: DbService,
-    private readonly mailer: Mailer,
+    private readonly mail: AccountMail,
   ) {}
 
   // ------------------------------------------------------------ staff side
@@ -79,9 +79,9 @@ export class PortalService {
           [userId, sha256(token)],
         );
       }
-      return { email, invite, status: await this.statusIn(tx, (await getRow<Row>(tx, STUDENTS_U, studentId, 'Student')) as Row) };
+      return { userId, email, invite, status: await this.statusIn(tx, (await getRow<Row>(tx, STUDENTS_U, studentId, 'Student')) as Row) };
     });
-    if (out.invite) await this.mailer.send({ to: out.email, template: 'account_invite', data: { token } });
+    if (out.invite) await this.mail.send(out.userId, out.email, 'account_invite', token);
     return out.status;
   }
 
