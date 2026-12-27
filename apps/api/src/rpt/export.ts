@@ -1,3 +1,4 @@
+import type { PdfImage } from './image';
 /**
  * RPT-01 exports: CSV, Excel (.xlsx) and PDF, written here without third-party libraries so the
  * output is predictable and the dependency tree stays small.
@@ -378,7 +379,7 @@ function chartPages(charts: Chart[], W: number, H: number, M: number): string[] 
 }
 
 /** Writes a PDF of pages of content streams in Helvetica (/F1) and Helvetica-Bold (/F2). */
-export function assemble(pages: string[], W: number, H: number): Buffer {
+export function assemble(pages: string[], W: number, H: number, images: PdfImage[] = []): Buffer {
   // 1 catalog, 2 pages, 3 font, 4 bold font, then a page and its content per page.
   const objects: string[] = [];
   const pageIds = pages.map((_, i) => 5 + i * 2);
@@ -386,9 +387,16 @@ export function assemble(pages: string[], W: number, H: number): Buffer {
   objects[2] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>`;
   objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
   objects[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
+  // Images come after the pages, and every page may draw them as /Im1, /Im2 and so on.
+  const imageIds = images.map((_, i) => 5 + pages.length * 2 + i);
+  const xobjects = images.length ? ` /XObject << ${imageIds.map((id, i) => `/Im${i + 1} ${id} 0 R`).join(' ')} >>` : '';
+  images.forEach((img, i) => {
+    objects[imageIds[i]] =
+      `<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} ${img.dict} /Length ${img.data.length} >>\nstream\n${img.data.toString('latin1')}\nendstream`;
+  });
   pages.forEach((content, i) => {
     objects[pageIds[i]] =
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${pageIds[i] + 1} 0 R >>`;
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xobjects} >> /Contents ${pageIds[i] + 1} 0 R >>`;
     objects[pageIds[i] + 1] = `<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`;
   });
   let out = '%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n';

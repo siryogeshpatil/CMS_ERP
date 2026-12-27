@@ -17,6 +17,7 @@ interface DocType {
   studentUpload: boolean;
   expires: boolean;
   remindDays: number | null;
+  photo: boolean;
   active: boolean;
 }
 interface Pending {
@@ -50,6 +51,7 @@ export default function DocumentTypesPage() {
       hint: 'From 1 to 180. Leave it empty to send no reminder. The student is also told once it has expired.',
       when: (v: Record<string, string>) => v.expires === 'true',
     },
+    { name: 'photo', label: "The student's photo (printed on hall tickets once verified)", type: 'checkbox' as const },
     ...(editing !== 'new' ? [{ name: 'active', label: 'In use', type: 'checkbox' as const }] : []),
   ];
 
@@ -73,6 +75,7 @@ export default function DocumentTypesPage() {
                 {t.required ? 'Required' : 'Optional'} · {t.studentUpload ? 'students may upload' : 'the office adds it'}
                 {t.expires ? ' · expires' : ''}
                 {t.expires && t.remindDays ? `, reminder ${t.remindDays} days before` : ''}
+                {t.photo ? ' · photo on hall tickets' : ''}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -116,10 +119,10 @@ export default function DocumentTypesPage() {
           initial={
             editing === 'new'
               ? { studentUpload: 'true' }
-              : { label: editing.label, required: String(editing.required), studentUpload: String(editing.studentUpload), expires: String(editing.expires), remindDays: editing.remindDays ? String(editing.remindDays) : '', active: String(editing.active) }
+              : { label: editing.label, required: String(editing.required), studentUpload: String(editing.studentUpload), expires: String(editing.expires), remindDays: editing.remindDays ? String(editing.remindDays) : '', photo: String(editing.photo), active: String(editing.active) }
           }
           submit={(v) => {
-            const body = { label: v.label.trim(), required: v.required === 'true', studentUpload: v.studentUpload === 'true', expires: v.expires === 'true', remindDays: v.expires === 'true' && v.remindDays?.trim() ? Number(v.remindDays) : null };
+            const body = { label: v.label.trim(), required: v.required === 'true', studentUpload: v.studentUpload === 'true', expires: v.expires === 'true', remindDays: v.expires === 'true' && v.remindDays?.trim() ? Number(v.remindDays) : null, photo: v.photo === 'true' };
             return editing === 'new'
               ? post('/document-types', { ...body, institutionId, code: v.code.trim() })
               : api('PATCH', `/document-types/${editing.id}`, { body: { ...body, active: v.active === 'true' }, ifMatch: editing.version });

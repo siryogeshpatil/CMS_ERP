@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
 
-// Runs last. An invigilator scans a hall ticket issued in the exam session stories, and a donor's
+// Runs after the receipt check stories. An invigilator scans a hall ticket issued in the exam session stories, and a donor's
 // employer scans Rohan's donation receipt from the alumni stories, both on a phone without
 // signing in.
 test('anyone checks a hall ticket and a donation receipt online', async ({ browser }) => {

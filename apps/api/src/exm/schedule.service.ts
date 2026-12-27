@@ -4,6 +4,8 @@ import type { AccessContext, Target } from '../auth/access';
 import { AttendanceService } from '../att/attendance.service';
 import { APP_CONFIG, type AppConfig } from '../common/config';
 import { DbService, type Tx } from '../common/db.service';
+import { FileStore } from '../files/file-store';
+import { pdfImage } from '../rpt/image';
 import { notFound, Problem } from '../common/problem';
 import { uuid } from '../common/validation';
 import { toPdf } from '../rpt/export';
@@ -81,6 +83,7 @@ export class ScheduleService {
     private readonly db: DbService,
     private readonly attendance: AttendanceService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    private readonly store: FileStore,
   ) {}
 
   // ------------------------------------------------------------ sessions and papers
@@ -626,6 +629,9 @@ export class ScheduleService {
         ).rows[0];
     if (!row) throw notFound('Hall ticket');
     if (row.status === 'withheld') throw conflict('The hall ticket is withheld');
+    // The student's verified photo, when the college keeps one; a file we cannot draw is left out.
+    const pic = (await tx.query('select storage_key as key from exm.ticket_photo($1)', [ticketId])).rows[0];
+    const photo = pic ? pdfImage(await this.store.read(pic.key)) : null;
     type P = { date: string; startsAt: string; endsAt: string; subjectCode: string; subjectName: string; room: string | null; seat: number | null };
     return {
       filename: `hall-ticket-${row.number}.pdf`,
@@ -639,6 +645,7 @@ export class ScheduleService {
         programme: row.programme,
         batch: row.batch,
         verify: { url: verifyUrl(this.config.WEB_BASE_URL, row.number, row.verifyCode), code: row.verifyCode },
+        photo,
         papers: ((row.papers ?? []) as P[]).map((p) => ({ ...p, date: String(p.date).slice(0, 10), room: p.room ?? null, seat: p.seat ?? null })),
       }),
     };
