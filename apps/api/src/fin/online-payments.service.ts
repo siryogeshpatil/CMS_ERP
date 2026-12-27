@@ -33,12 +33,13 @@ export const callbackPost = z.strictObject({
 export const onlineQuery = z.object({ institutionId: uuid, status: z.enum(['created', 'paid', 'review', 'failed', 'expired', 'cancelled']).optional() });
 
 const ONLINE = `
-  select o.id, o.version, o.group_id as "groupId", o.institution_id as "institutionId", o.invoice_id as "invoiceId", i.number as "invoiceNumber",
+  select o.id, o.version, o.group_id as "groupId", o.institution_id as "institutionId", o.invoice_id as "invoiceId", o.fine_id as "fineId",
+         coalesce(i.number, case when o.fine_id is not null then 'Library fine' end) as "invoiceNumber",
          e.enrolment_no::text as "enrolmentNo", concat_ws(' ', st.first_name, st.middle_name, st.last_name) as "studentName",
          o.amount::float8 as amount, o.gateway, o.gateway_ref as "gatewayRef", o.status, o.gateway_payment_id as "gatewayPaymentId",
-         o.payment_id as "paymentId", p.receipt_no as "receiptNo", o.note, o.created_at as "createdAt", o.paid_at as "paidAt", o.expires_at as "expiresAt"
-    from fin.online_payments o join fin.invoices i on i.id = o.invoice_id join stu.enrolments e on e.id = o.enrolment_id
-    join stu.students st on st.id = e.student_id left join fin.payments p on p.id = o.payment_id`;
+         o.payment_id as "paymentId", coalesce(p.receipt_no, f.receipt_no) as "receiptNo", o.note, o.created_at as "createdAt", o.paid_at as "paidAt", o.expires_at as "expiresAt"
+    from fin.online_payments o left join fin.invoices i on i.id = o.invoice_id left join lib.fines f on f.id = o.fine_id
+    join stu.enrolments e on e.id = o.enrolment_id join stu.students st on st.id = e.student_id left join fin.payments p on p.id = o.payment_id`;
 
 const unavailable = () => new Problem(409, 'conflict', 'Conflict', 'Online payments are not set up on this server');
 
@@ -117,15 +118,45 @@ export class OnlinePaymentsService {
       return { id, ...o, name: me?.name ?? '', email: me?.email ?? null, mobile: me?.mobile ?? null };
     });
     if (started.payUrl) return { id: started.id, payUrl: started.payUrl as string };
+    return this.link(access, started, `Gift: ${started.purpose}`, { name: started.name, email: started.email, contact: started.mobile }, '/portal/alumni/paid');
+  }
+
+  /** A student pays one of their library fines in full; an open link for it is reused. */
+  async startFine(access: AccessContext, enrolmentId: string, fineId: string) {
+    const gw = this.gateway.name;
+    if (!gw) throw unavailable();
+    const started = await this.mine(access, async (tx) => {
+      const id = (await tx.query('select portal.library_start_online_payment($1, $2, $3, $4) as id', [enrolmentId, fineId, gw, this.gateway.linkMinutes])).rows[0].id as string;
+      return (
+        await tx.query(
+          `select o.id, o.amount::float8 as amount, o.expires_at as "expiresAt", o.pay_url as "payUrl", o.purpose, e.first_name, e.last_name, e.email, e.mobile
+             from portal.my_online_payment($1) o join portal.my_enrolments() e on e.enrolment_id = o.enrolment_id`,
+          [id],
+        )
+      ).rows[0];
+    });
+    if (started.payUrl) return { id: started.id as string, payUrl: started.payUrl as string };
+    const name = [started.first_name, started.last_name].filter(Boolean).join(' ');
+    return this.link(access, started, String(started.purpose).slice(0, 200), { name, email: started.email, contact: started.mobile }, '/portal/library/paid');
+  }
+
+  /** Creates the gateway's hosted page for a payment just started, and records it (or the failure) on the payment. */
+  private async link(
+    access: AccessContext,
+    started: { id: string; amount: number; expiresAt: string | Date },
+    description: string,
+    customer: { name: string; email: string | null; contact: string | null },
+    page: string,
+  ) {
     let link: { ref: string; url: string } | null = null;
     let error: string | null = null;
     try {
       link = await this.gateway.createLink({
         id: started.id,
         amount: started.amount,
-        description: `Gift: ${started.purpose}`,
-        customer: { name: started.name, email: started.email, contact: started.mobile },
-        callbackUrl: `${this.callbackBase()}/portal/alumni/paid?payment=${started.id}`,
+        description,
+        customer,
+        callbackUrl: `${this.callbackBase()}${page}?payment=${started.id}`,
         expiresAt: new Date(started.expiresAt),
       });
     } catch (e) {
@@ -214,14 +245,15 @@ export class OnlinePaymentsService {
     if (!o) throw notFound('Payment');
     if (o.status !== 'created') throw new Problem(409, 'conflict', 'Conflict', 'This payment is no longer open');
     const r = await this.settle('dev', o.gateway_ref, `devpay_${Date.now()}`, o.amount, 'callback', 'dev', { id });
-    const gift = (await this.db.tx(access, (tx) => tx.query('select contribution_id from portal.my_online_payment($1)', [id]))).rows[0]?.contribution_id;
-    return { ...r, next: gift ? `/portal/alumni/paid?payment=${id}` : `/portal/fees/paid?payment=${id}` };
+    const o2 = (await this.db.tx(access, (tx) => tx.query('select contribution_id, fine_id from portal.my_online_payment($1)', [id]))).rows[0];
+    const page = o2?.contribution_id ? '/portal/alumni/paid' : o2?.fine_id ? '/portal/library/paid' : '/portal/fees/paid';
+    return { ...r, next: `${page}?payment=${id}` };
   }
 
   devDetail(access: AccessContext, id: string) {
     if (this.gateway.name !== 'dev') throw unavailable();
     return this.db.tx(access, async (tx) => {
-      const o = (await tx.query(`select id, amount::float8 as amount, status, invoice_number as "invoiceNumber", purpose from portal.my_online_payment($1)`, [id])).rows[0];
+      const o = (await tx.query(`select id, amount::float8 as amount, status, invoice_number as "invoiceNumber", purpose, fine_id as "fineId" from portal.my_online_payment($1)`, [id])).rows[0];
       if (!o) throw notFound('Payment');
       return o;
     });
@@ -233,7 +265,7 @@ export class OnlinePaymentsService {
       const o = (
         await tx.query(
           `select id, enrolment_id as "enrolmentId", amount::float8 as amount, status, invoice_number as "invoiceNumber", receipt_id as "receiptId", receipt_no as "receiptNo", note,
-                  contribution_id as "contributionId", alumni_id as "alumniId", purpose
+                  contribution_id as "contributionId", alumni_id as "alumniId", purpose, fine_id as "fineId"
              from portal.my_online_payment($1)`,
           [id],
         )
@@ -304,7 +336,7 @@ export class OnlinePaymentsService {
         const code = (e as { code?: string }).code;
         const msg = (e as Error).message ?? '';
         if (code === 'P0002') throw notFound(
-            msg.startsWith('enrolment') ? 'Enrolment' : msg.startsWith('invoice') ? 'Invoice' : msg.startsWith('alumni') ? 'Alumni record' : msg.startsWith('contribution') ? 'Contribution' : 'Payment',
+            msg.startsWith('enrolment') ? 'Enrolment' : msg.startsWith('invoice') ? 'Invoice' : msg.startsWith('alumni') ? 'Alumni record' : msg.startsWith('contribution') ? 'Contribution' : msg.startsWith('fine') ? 'Fine' : 'Payment',
           );
         if (code === '22023') throw new Problem(422, 'validation', 'Validation failed', msg.charAt(0).toUpperCase() + msg.slice(1));
         throw e;

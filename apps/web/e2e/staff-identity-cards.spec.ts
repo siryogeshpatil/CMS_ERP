@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. HR uploads Faculty One's photo and prints the staff identity cards for the college;
+// Runs after report-recipients. HR uploads Faculty One's photo and prints the staff identity cards for the college;
 // Faculty One downloads their own card from My HR, and a gate desk checks it online.
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026!' };

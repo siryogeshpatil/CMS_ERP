@@ -16,7 +16,7 @@ export const COPY_STATUS: Record<string, ['good' | 'warn' | 'bad' | 'neutral', s
   lost: ['bad', 'Lost'], withdrawn: ['neutral', 'Withdrawn'],
 };
 export const FINE_KIND: Record<string, string> = { overdue: 'Overdue', lost: 'Lost item', damaged: 'Damage' };
-export const FINE_MODE: Record<string, string> = { cash: 'Cash', upi: 'UPI', card: 'Card', bank_transfer: 'Bank transfer', cheque: 'Cheque' };
+export const FINE_MODE: Record<string, string> = { cash: 'Cash', upi: 'UPI', card: 'Card', bank_transfer: 'Bank transfer', cheque: 'Cheque', online: 'Online' };
 export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export function CopyBadge({ status }: { status: string }) {
@@ -116,12 +116,15 @@ export function MyLibraryView({
   onRenew,
   onCancel,
   receiptHref,
+  onPay,
   busy,
 }: {
   d: MyLibraryData;
   onRenew: (loanId: string) => void;
   onCancel?: (reservationId: string) => void;
   receiptHref: (fineId: string) => string;
+  /** Paying a fine online, where the college takes payments online. */
+  onPay?: (fineId: string) => void;
   busy: string | null;
 }) {
   const owed = d.fines.filter((f) => f.status === 'due').reduce((t, f) => t + f.amount, 0);
@@ -135,7 +138,7 @@ export function MyLibraryView({
       ) : null}
       {owed > 0 ? (
         <p className="rounded border border-accent/50 bg-accent/10 p-2 text-sm">
-          You owe <span className="font-semibold">{rupees(owed)}</span> in library fines. Pay at the library counter.
+          You owe <span className="font-semibold">{rupees(owed)}</span> in library fines. {onPay ? 'Pay online below, or at the library counter.' : 'Pay at the library counter.'}
         </p>
       ) : null}
       <section aria-label="On loan" className="rounded-lg border border-line bg-white p-4 text-sm">
@@ -219,6 +222,17 @@ export function MyLibraryView({
                 <div className="shrink-0 text-right">
                   <p className="font-medium">{rupees(f.amount)}</p>
                   <FineBadge status={f.status} />
+                  {onPay && f.status === 'due' ? (
+                    <button
+                      type="button"
+                      aria-label={`Pay ${rupees(f.amount)} online`}
+                      className="mt-1 block rounded border border-line px-3 py-1 text-sm hover:bg-surface disabled:opacity-50"
+                      disabled={busy === f.id}
+                      onClick={() => onPay(f.id)}
+                    >
+                      Pay online
+                    </button>
+                  ) : null}
                 </div>
               </li>
             ))}
