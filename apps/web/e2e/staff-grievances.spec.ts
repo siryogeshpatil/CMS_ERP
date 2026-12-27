@@ -3,13 +3,14 @@ import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. Faculty One raises a grievance from My HR in the Academic category (grievances story);
+// Runs last. Faculty One raises a grievance from My HR in the Academic category (grievances story), with a photo of the room;
 // the office sees it is from a member of staff, resolves it, and Faculty One accepts the outcome.
 test.describe.configure({ mode: 'serial' });
 
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026!' };
 const SUBJECT = 'No projector in room 14';
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
 
 test('Faculty One raises a grievance from My HR', async ({ page }) => {
   await signIn(page, faculty.email, faculty.password);
@@ -23,6 +24,8 @@ test('Faculty One raises a grievance from My HR', async ({ page }) => {
   await form.getByRole('button', { name: 'Submit' }).click();
   await expect(page.getByRole('heading', { name: SUBJECT })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Grievance' })).toContainText('Open');
+  await page.getByLabel('Add a file').setInputFiles({ name: 'Room 14.pdf', mimeType: 'application/pdf', buffer: PDF });
+  await expect(page.getByRole('region', { name: 'Grievance' }).getByRole('link', { name: 'Room 14.pdf' })).toBeVisible();
 });
 
 test('the office sees it is from staff and resolves it, and Faculty One accepts it', async ({ page, browser }) => {
@@ -33,6 +36,9 @@ test('the office sees it is from staff and resolves it, and Faculty One accepts 
   await item.getByRole('link').click();
   const details = page.getByRole('region', { name: 'Details' });
   await expect(details).toContainText('staff FAC-01');
+  const dl = page.waitForEvent('download');
+  await details.getByRole('list', { name: 'Files' }).getByRole('link', { name: 'Room 14.pdf' }).click();
+  expect(readFileSync(await (await dl).path()).equals(PDF)).toBe(true);
   await page.getByRole('button', { name: 'Resolve' }).click();
   await page.getByRole('dialog').getByLabel(/Action taken/).fill('A new projector was fitted in room 14.');
   await page.getByRole('dialog').getByRole('button', { name: 'Resolve' }).click();
