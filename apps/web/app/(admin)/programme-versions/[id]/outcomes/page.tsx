@@ -70,7 +70,12 @@ export default function OutcomesPage() {
   const setCell = (co: CourseOutcome, poId: string, value: number) => {
     const row = pos.map((p) => ({ poId: p.id, strength: p.id === poId ? value : (strength.get(`${co.id}:${p.id}`) ?? 0) })).filter((m) => m.strength > 0);
     setSaving(co.id);
-    void run(() => api('PUT', `/course-outcomes/${co.id}/mappings`, { body: { mappings: row } })).finally(() => setSaving(null));
+    void run(async () => {
+      await api('PUT', `/course-outcomes/${co.id}/mappings`, { body: { mappings: row } });
+      // Show the saved row at once, so a quick change to the next cell builds on it rather than on the
+      // matrix as it was before the reload lands (which would drop this change).
+      o.setData((d) => d && { ...d, mappings: [...d.mappings.filter((m) => m.coId !== co.id), ...row.map((m) => ({ coId: co.id, poId: m.poId, strength: m.strength }))] });
+    }).finally(() => setSaving(null));
   };
 
   return (

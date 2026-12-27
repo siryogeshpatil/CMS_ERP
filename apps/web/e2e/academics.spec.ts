@@ -157,9 +157,14 @@ test('the admin builds a six-semester programme, adds subjects and publishes it'
   await d.getByRole('button', { name: 'Cancel' }).click();
 
   const matrix = page.getByRole('region', { name: 'CO-PO matrix' });
+  const saved = () => page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/mappings'));
+  let put = saved();
   await matrix.getByLabel('COM101 CO1 to PO1').selectOption('3');
+  await put;
   await expect(matrix.getByLabel('COM101 CO1 to PO1')).toBeEnabled();
+  put = saved();
   await matrix.getByLabel('COM101 CO1 to PO2').selectOption('1');
+  await put;
   await expect(matrix.getByLabel('COM101 CO1 to PO2')).toBeEnabled();
   await page.reload();
   await expect(page.getByRole('region', { name: 'CO-PO matrix' }).getByLabel('COM101 CO1 to PO1')).toHaveValue('3');
