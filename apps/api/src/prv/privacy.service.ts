@@ -64,10 +64,14 @@ export const breachQuery = z.object({ institutionId: uuid });
 const REQUEST = `
   select r.id, r.version, r.group_id as "groupId", r.institution_id as "institutionId", r.kind, r.details, r.status, r.due_at as "dueAt",
          r.status = 'open' and r.due_at < now() as overdue, r.resolution, r.erased, r.created_at as "createdAt", r.decided_at as "decidedAt",
-         du.display_name as "decidedByName", r.student_id as "studentId", s.student_no as "studentNo",
-         concat_ws(' ', s.first_name, s.middle_name, s.last_name) as "studentName", e.enrolment_no as "enrolmentNo",
+         du.display_name as "decidedByName", case when r.staff_id is null then 'student' else 'staff' end as "subject",
+         r.student_id as "studentId", s.student_no as "studentNo",
+         case when r.staff_id is null then concat_ws(' ', s.first_name, s.middle_name, s.last_name) else su.display_name::text end as "studentName", e.enrolment_no as "enrolmentNo",
+         r.staff_id as "staffId", st.employee_code::text as "employeeCode", st.designation,
          cc.changes as "contactChanges", cc.applied_at as "contactAppliedAt"
-    from prv.requests r left join prv.contact_corrections cc on cc.request_id = r.id join stu.students s on s.id = r.student_id join stu.enrolments e on e.id = r.enrolment_id
+    from prv.requests r left join prv.contact_corrections cc on cc.request_id = r.id
+    left join stu.students s on s.id = r.student_id left join stu.enrolments e on e.id = r.enrolment_id
+    left join hrm.staff st on st.id = r.staff_id left join iam.users su on su.id = st.user_id
     left join iam.users du on du.id = r.decided_by`;
 
 const BREACH_ROW = `
@@ -168,6 +172,9 @@ export class PrivacyService {
         if (r.version !== version) throw precondition();
         if (r.status !== 'open') throw new Problem(409, 'conflict', 'Conflict', 'This request is already decided');
         if (input.erase.length && r.kind !== 'erasure') throw new Problem(422, 'validation', 'Validation failed', 'Only an erasure request erases data');
+        if (input.erase.length && r.subject === 'staff') {
+          throw new Problem(422, 'validation', 'Validation failed', 'Nothing is erased automatically for staff; record in the resolution what was removed or why it is kept');
+        }
         const sid = r.studentId as string;
         const erase = new Set(input.erase);
         if (erase.has('aadhaar')) await tx.query('update stu.students set aadhaar_enc = null, aadhaar_hash = null, aadhaar_last4 = null where id = $1', [sid]);
@@ -286,6 +293,23 @@ export class PrivacyService {
     return this.run(access, async (tx) => (await tx.query('select portal.my_personal_data($1) as d', [requestId])).rows[0].d);
   }
 
+  // ------------------------------------------------------------ staff (My HR)
+
+  staffMine(access: AccessContext, staffId: string) {
+    return this.run(access, async (tx) => (await tx.query('select prv.my_staff_privacy($1) as x', [staffId])).rows[0].x);
+  }
+
+  staffAsk(access: AccessContext, staffId: string, input: z.infer<typeof myRequestPost>) {
+    return this.run(access, async (tx) => {
+      await tx.query('select prv.staff_request($1, $2::prv.request_kind, $3)', [staffId, input.kind, input.details]);
+      return (await tx.query('select prv.my_staff_privacy($1) as x', [staffId])).rows[0].x;
+    });
+  }
+
+  staffData(access: AccessContext, requestId: string) {
+    return this.run(access, async (tx) => (await tx.query('select prv.my_staff_personal_data($1) as d', [requestId])).rows[0].d);
+  }
+
   // ------------------------------------------------------------ helpers
 
   private async institution(tx: Tx, id: string): Promise<{ groupId: string; institutionId: string }> {
@@ -318,7 +342,7 @@ export class PrivacyService {
           const code = (e as { code?: string }).code;
           const msg = (e as Error).message ?? '';
           const nice = msg.charAt(0).toUpperCase() + msg.slice(1);
-          if (code === 'P0002') throw notFound(msg.startsWith('enrolment') ? 'Enrolment' : 'Request');
+          if (code === 'P0002') throw notFound(msg.startsWith('enrolment') ? 'Enrolment' : msg.startsWith('staff') ? 'Staff record' : 'Request');
           if (code === '55000') throw new Problem(409, 'conflict', 'Conflict', nice);
           if (code === '23514') throw new Problem(422, 'validation', 'Validation failed', 'The dates or values do not fit together; check them');
           if (code === '23505') throw new Problem(409, 'conflict', 'Conflict', 'Already set up');

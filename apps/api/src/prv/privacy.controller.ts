@@ -78,6 +78,27 @@ export class PrivacyBreachesController {
   }
 }
 
+/** A member of staff's own privacy requests, from My HR. */
+@Controller('me/hr')
+export class MyStaffPrivacyController {
+  constructor(private readonly s: PrivacyService) {}
+
+  @Get(':staffId/privacy')
+  mine(@Access() a: AccessContext, @Param('staffId') id: string) {
+    return this.s.staffMine(a, parseId(id));
+  }
+
+  @Post(':staffId/privacy-requests')
+  ask(@Access() a: AccessContext, @Param('staffId') id: string, @Body() b: unknown) {
+    return this.s.staffAsk(a, parseId(id), parse(myRequestPost, b));
+  }
+
+  @Get('privacy-requests/:id/data')
+  async data(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    return json(res, 'my-personal-data.json', await this.s.staffData(a, parseId(id)));
+  }
+}
+
 @Controller('me')
 export class MyPrivacyController {
   constructor(private readonly s: PrivacyService) {}
