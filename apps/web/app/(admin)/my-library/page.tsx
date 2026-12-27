@@ -6,7 +6,7 @@ import { type MyLibraryData, MyLibraryView } from '@/components/library';
 import { Alert, PageHeader } from '@/components/ui';
 import { post } from '@/lib/api';
 
-type Mine = { data: (MyLibraryData & { institutionId: string; institutionName: string })[] };
+type Mine = { data: (MyLibraryData & { institutionId: string; institutionName: string; payOnline: boolean })[] };
 
 /** Staff as borrowers: what they have out, and their fines, at each institution where they work. */
 export default function MyLibraryPage() {
@@ -21,6 +21,17 @@ export default function MyLibraryPage() {
     } catch (e) {
       setError(errorText(e));
     } finally {
+      setBusy(null);
+    }
+  };
+  const payOnline = async (fineId: string) => {
+    setBusy(fineId);
+    setError(null);
+    try {
+      const p = await post<{ payUrl: string }>(`/me/library/fines/${fineId}/pay`);
+      window.location.assign(p.payUrl);
+    } catch (e) {
+      setError(errorText(e));
       setBusy(null);
     }
   };
@@ -43,7 +54,13 @@ export default function MyLibraryPage() {
           {r.data.data.map((d) => (
             <section key={d.institutionId} aria-label={d.institutionName}>
               {r.data!.data.length > 1 ? <h2 className="mb-2 text-lg font-semibold text-navy">{d.institutionName}</h2> : null}
-              <MyLibraryView d={d} busy={busy} onRenew={renew} receiptHref={(id) => `/my-library/receipts/${id}`} />
+              <MyLibraryView
+                d={d}
+                busy={busy}
+                onRenew={renew}
+                onPay={d.payOnline ? (id) => void payOnline(id) : undefined}
+                receiptHref={(id) => `/my-library/receipts/${id}`}
+              />
             </section>
           ))}
         </div>

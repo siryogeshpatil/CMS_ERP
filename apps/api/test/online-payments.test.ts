@@ -371,4 +371,40 @@ describe('library fines paid online (LIB with FIN)', () => {
     expect((await payFine(third.id)).status).toBe(409);
     await owner((c) => c.query('update fin.settings set online_payments = true where institution_id = $1', [w.institutions.a]));
   });
+
+  it('lets a member of staff pay their own library fine online from My library', async () => {
+    const faculty = await Client.signIn(t, w.users.facultyA);
+    const fine = await owner(async (c) =>
+      (await c.query(`insert into lib.fines (group_id, institution_id, borrower_kind, user_id, kind, amount) values ($1, $2, 'staff', $3, 'lost', 320) returning id`, [
+        w.groups.g1, w.institutions.a, w.users.facultyA.id,
+      ])).rows[0].id as string,
+    );
+    const mine = (await faculty.get('/me/library')).body.data.find((d: { institutionId: string }) => d.institutionId === w.institutions.a);
+    expect(mine).toMatchObject({ payOnline: true, fines: [expect.objectContaining({ id: fine, status: 'due' })] });
+    // Nobody else can pay it: not a student with an enrolment, not another member of staff.
+    expect((await chitra.post(`/me/library/fines/${fine}/pay`, {})).status).toBe(404);
+    expect((await instA.post(`/me/library/fines/${fine}/pay`, {})).status).toBe(404);
+
+    const before = created.length;
+    const started = await faculty.post(`/me/library/fines/${fine}/pay`, {});
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    expect(created.at(-1)?.body).toMatchObject({
+      amount: 32000,
+      description: 'Library fine',
+      callback_url: `https://erp.college.test/my-library/paid?payment=${started.body.id}`,
+      customer: expect.objectContaining({ email: w.users.facultyA.email }),
+    });
+    expect((await faculty.post(`/me/library/fines/${fine}/pay`, {})).body).toEqual(started.body);
+    expect(created).toHaveLength(before + 1);
+
+    const l = pay(started.body.payUrl.split('/').at(-1) as string);
+    expect((await hook(webhookOf(l), hmac(webhookOf(l), HOOK_SECRET))).body.outcome).toBe('paid');
+    const outcome = (await faculty.get(`/me/online-payments/${started.body.id}`)).body;
+    expect(outcome).toMatchObject({ status: 'paid', fineId: fine, enrolmentId: null });
+    const receipt = (await faculty.get(`/me/library/receipts/${fine}`)).body;
+    expect(receipt).toMatchObject({ receiptNo: outcome.receiptNo, mode: 'online', reference: `pay_${l.id.slice(6)}`, amount: 320 });
+    expect((await faculty.post(`/me/library/fines/${fine}/pay`, {})).status).toBe(409);
+    const office = (await instA.get(`/online-payments?institutionId=${w.institutions.a}`)).body.data.find((o: { id: string }) => o.id === started.body.id);
+    expect(office).toMatchObject({ payer: 'staff', invoiceNumber: 'Library fine', enrolmentNo: w.users.facultyA.email, receiptNo: outcome.receiptNo, status: 'paid' });
+  });
 });

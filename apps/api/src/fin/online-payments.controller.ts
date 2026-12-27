@@ -6,6 +6,17 @@ import { parse, parseId } from '../common/validation';
 import { Problem } from '../common/problem';
 import * as S from './online-payments.service';
 
+/** A member of staff pays a library fine from My library. */
+@Controller('me/library')
+export class StaffOnlinePaymentsController {
+  constructor(private readonly s: S.OnlinePaymentsService) {}
+
+  @Post('fines/:fid/pay') @HttpCode(200)
+  pay(@Access() a: AccessContext, @Param('fid') fid: string) {
+    return this.s.startStaffFine(a, parseId(fid));
+  }
+}
+
 /** The student pays from the portal. */
 @Controller('me')
 export class MyOnlinePaymentsController {

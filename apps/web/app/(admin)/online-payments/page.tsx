@@ -122,7 +122,7 @@ export default function OnlinePaymentsPage() {
             <table aria-label="Online payments" className="w-full text-sm">
               <thead className="bg-surface text-left text-muted">
                 <tr>
-                  {['Started', 'Student', 'For', 'Amount', 'Status', 'Receipt', ''].map((h) => (
+                  {['Started', 'Paid by', 'For', 'Amount', 'Status', 'Receipt', ''].map((h) => (
                     <th key={h} className="px-3 py-2">
                       {h}
                     </th>
