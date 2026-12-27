@@ -81,13 +81,13 @@ export interface GrievanceFile {
 }
 
 /** Files with a grievance, as download links. */
-export function GrievanceFiles({ files, base }: { files: GrievanceFile[]; base: string }) {
+export function GrievanceFiles({ files, base, q = '' }: { files: GrievanceFile[]; base: string; q?: string }) {
   if (!files.length) return null;
   return (
     <ul aria-label="Files" className="mt-3 space-y-1 text-sm">
       {files.map((f) => (
         <li key={f.id}>
-          <a className="text-brand hover:underline" href={`/api/v1${base}/files/${f.id}`}>
+          <a className="text-brand hover:underline" href={`/api/v1${base}/files/${f.id}${q}`}>
             {f.name}
           </a>{' '}
           <span className="text-muted">{f.sizeBytes >= 1048576 ? `${(f.sizeBytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.sizeBytes / 1024))} KB`}</span>

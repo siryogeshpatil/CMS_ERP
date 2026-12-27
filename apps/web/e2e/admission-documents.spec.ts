@@ -185,6 +185,8 @@ test('the applicant raises a grievance from the tracking page, and accepts the o
   await form.getByLabel('What happened').fill('My percentage is 81 but my rank is below applicants with lower marks.');
   await form.getByRole('button', { name: 'Submit' }).click();
   await expect(box.getByRole('heading', { name: SUBJECT })).toBeVisible();
+  await box.getByLabel('Add a file').setInputFiles({ name: 'Merit list.pdf', mimeType: 'application/pdf', buffer: PDF });
+  await expect(box.getByRole('list', { name: 'Files' }).getByRole('link', { name: 'Merit list.pdf' })).toBeVisible();
 
   const office = await browser.newPage();
   await asAdmin(office);
@@ -192,6 +194,9 @@ test('the applicant raises a grievance from the tracking page, and accepts the o
   const item = office.getByRole('listitem', { name: SUBJECT });
   await expect(item).toContainText('Tanvi Joshi (applicant');
   await item.getByRole('link').click();
+  const dl = office.waitForEvent('download');
+  await office.getByRole('region', { name: 'Details' }).getByRole('list', { name: 'Files' }).getByRole('link', { name: 'Merit list.pdf' }).click();
+  expect(readFileSync(await (await dl).path()).equals(PDF)).toBe(true);
   await office.getByRole('button', { name: 'Resolve' }).click();
   await office.getByRole('dialog').getByLabel(/Action taken/).fill('The rank was rechecked: ties are broken by date of birth, as the rules say.');
   await office.getByRole('dialog').getByRole('button', { name: 'Resolve' }).click();

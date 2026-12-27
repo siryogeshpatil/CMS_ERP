@@ -276,6 +276,16 @@ describe('grievances from applicants', () => {
     expect(revealed.body).toMatchObject({ kind: 'applicant', studentName: 'Sana', applicationNo: ids.scNo });
 
     expect((await pub().post(url(`/${id}/replies`)).send({ body: 'I can send the original if needed.' })).status).toBe(200);
+    // A scan of the marksheet, which the office downloads; another application's link cannot reach it.
+    const up = await pub().post(url(`/${id}/files`)).set('Content-Type', 'application/octet-stream').set('X-File-Name', encodeURIComponent('HSC original.pdf')).send(PDF);
+    expect(up.status, JSON.stringify(up.body)).toBe(201);
+    expect(up.body.files).toEqual([expect.objectContaining({ name: 'HSC original.pdf', kind: 'pdf' })]);
+    const fid = up.body.files[0].id as string;
+    expect((await pub().get(url(`/${id}/files/${fid}`))).status).toBe(200);
+    expect((await pub().get(`/api/v1/public/application-grievances/${id}/files/${fid}?no=${ids.openNo}&token=${ids.openToken}`)).status).toBe(404);
+    expect((await pub().post(`/api/v1/public/application-grievances/${id}/files?no=${ids.openNo}&token=${ids.openToken}`)
+      .set('Content-Type', 'application/octet-stream').set('X-File-Name', 'x.pdf').send(PDF)).status).toBe(404);
+    expect((await instA.agent.get(`/api/v1/grievances/${id}/files/${fid}`)).status).toBe(200);
     const now = (await instA.get(`/grievances/${id}`)).body;
     const done = await instA.postIf(`/grievances/${id}/status`, now.version, { status: 'resolved', note: 'We checked the original and accepted the marksheet.' });
     expect(done.status, JSON.stringify(done.body)).toBe(200);
