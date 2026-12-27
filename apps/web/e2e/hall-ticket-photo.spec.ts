@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. The college marks a photograph as the student's photo, the office adds and verifies
+// Runs after the hall ticket and donation receipt check stories. The college marks a photograph as the student's photo, the office adds and verifies
 // Rohan's, and his hall ticket from the exam session stories now prints it.
 const rohan = { email: 'rohan.deshmukh@student.test', password: 'Rohan-studies-2026!' };
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
