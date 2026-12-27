@@ -1,4 +1,5 @@
-import { assemble, pdfString, widthOf, winAnsi } from '../rpt/export';
+import { assemble } from '../rpt/export';
+import { PdfText } from '../rpt/pdf-text';
 import type { PdfImage } from '../rpt/image';
 import { longDate, qrOps, wrap } from '../wfl/letter-pdf';
 
@@ -23,12 +24,13 @@ export function hallTicketPdf(h: HallTicket): Buffer {
   const W = 595;
   const H = 842;
   const M = 48;
+  const pt = new PdfText();
   const pages: string[] = [];
   let ops: string[] = [];
   let y = H - M;
   const text = (s: string, x: number, size: number, bold = false) =>
-    ops.push(`BT /F${bold ? 2 : 1} ${size} Tf ${x.toFixed(2)} ${(y - size).toFixed(2)} Td ${pdfString(winAnsi(s))} Tj ET`);
-  const centre = (s: string, size: number, bold = false) => text(s, (W - widthOf(winAnsi(s), size, bold)) / 2, size, bold);
+    ops.push(pt.draw(s, x, y - size, size, bold));
+  const centre = (s: string, size: number, bold = false) => text(s, (W - pt.width(s, size, bold)) / 2, size, bold);
   const rule = () => ops.push(`0.6 w ${M} ${y.toFixed(2)} m ${W - M} ${y.toFixed(2)} l S`);
   const newPage = () => {
     pages.push(ops.join('\n'));
@@ -45,8 +47,8 @@ export function hallTicketPdf(h: HallTicket): Buffer {
   if (h.verify) {
     const QR = 72;
     ops.push(qrOps(h.verify.url, W - M - QR, y - QR, QR));
-    const label = winAnsi(`Check code ${h.verify.code}`);
-    ops.push(`BT /F1 7 Tf ${(W - M - QR + (QR - widthOf(label, 7)) / 2).toFixed(2)} ${(y - QR - 10).toFixed(2)} Td ${pdfString(label)} Tj ET`);
+    const label = `Check code ${h.verify.code}`;
+    ops.push(pt.draw(label, W - M - QR + (QR - pt.width(label, 7)) / 2, y - QR - 10, 7));
   }
   if (h.photo) {
     // Fit the photo in a passport-sized box left of the QR code, keeping its shape.
@@ -94,7 +96,7 @@ export function hallTicketPdf(h: HallTicket): Buffer {
       newPage();
       header();
     }
-    const subject = wrap(winAnsi(`${p.subjectCode} ${p.subjectName}`), cols[2].w, 9);
+    const subject = wrap(`${p.subjectCode} ${p.subjectName}`, cols[2].w, 9, pt);
     text(longDate(p.date), cols[0].x, 9);
     text(`${p.startsAt} to ${p.endsAt}`, cols[1].x, 9);
     text(p.room ?? 'To be told', cols[3].x, 9);
@@ -110,7 +112,7 @@ export function hallTicketPdf(h: HallTicket): Buffer {
     if (y < M + 80) newPage();
     text('Instructions', M, 10, true);
     y -= 15;
-    for (const line of wrap(h.instructions.split(/\r?\n/).map(winAnsi).join('\n'), W - 2 * M, 9)) {
+    for (const line of wrap(h.instructions, W - 2 * M, 9, pt)) {
       if (y < M + 70) newPage();
       if (line) text(line, M, 9);
       y -= 12;
@@ -120,15 +122,14 @@ export function hallTicketPdf(h: HallTicket): Buffer {
   y = M + 50;
   text('Signature of the candidate', M, 9);
   const right = 'Controller of Examinations';
-  text(right, W - M - widthOf(right, 9), 9);
+  text(right, W - M - pt.width(right, 9), 9);
   pages.push(ops.join('\n'));
-  const footer = winAnsi(
-    `Hall ticket ${h.number}. Bring it to every paper with your college identity card.${h.verify ? ` Check it at ${h.verify.url.split('?')[0]} with check code ${h.verify.code}.` : ''}`,
-  );
+  const footer = `Hall ticket ${h.number}. Bring it to every paper with your college identity card.${h.verify ? ` Check it at ${h.verify.url.split('?')[0]} with check code ${h.verify.code}.` : ''}`;
   return assemble(
-    pages.map((p) => `${p}\nBT /F1 8 Tf ${M} ${M - 20} Td ${pdfString(footer)} Tj ET`),
+    pages.map((p) => `${p}\n${pt.draw(footer, M, M - 20, 8)}`),
     W,
     H,
     h.photo ? [h.photo] : [],
+    pt,
   );
 }

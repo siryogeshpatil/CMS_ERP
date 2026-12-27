@@ -1,4 +1,5 @@
-import { assemble, fit, pdfString, widthOf, winAnsi } from '../rpt/export';
+import { assemble } from '../rpt/export';
+import { PdfText } from '../rpt/pdf-text';
 import { barcodeOps } from './code128';
 
 export interface CopyLabel {
@@ -39,6 +40,7 @@ export function copyLabelsPdf(labels: CopyLabel[], skip = 0, sheet: Sheet = A4_2
   const perPage = sheet.columns * sheet.rows;
   const slots = [...Array(skip).fill(null), ...labels] as (CopyLabel | null)[];
   const pages: string[] = [];
+  const pt = new PdfText();
   for (let p = 0; p < slots.length; p += perPage) {
     const ops: string[] = [];
     slots.slice(p, p + perPage).forEach((l, i) => {
@@ -51,8 +53,8 @@ export function copyLabelsPdf(labels: CopyLabel[], skip = 0, sheet: Sheet = A4_2
       const h = sheet.labelHeight * MM;
       const inner = w - 2 * QUIET;
       const text = (s: string, y: number, size: number, bold = false) => {
-        const t = fit(winAnsi(s), inner, size, bold);
-        ops.push(`BT /F${bold ? 2 : 1} ${size} Tf ${(x + (w - widthOf(t, size, bold)) / 2).toFixed(2)} ${y.toFixed(2)} Td ${pdfString(t)} Tj ET`);
+        const t = pt.fit(s, inner, size, bold);
+        ops.push(pt.draw(t, x + (w - pt.width(t, size, bold)) / 2, y, size, bold));
       };
       text(l.institution, top - 9, 6);
       text(l.callNumber ? `${l.callNumber}  ${l.title}` : l.title, top - 17, 7, true);
@@ -61,5 +63,5 @@ export function copyLabelsPdf(labels: CopyLabel[], skip = 0, sheet: Sheet = A4_2
     });
     pages.push(ops.join('\n'));
   }
-  return assemble(pages, W, H);
+  return assemble(pages, W, H, [], pt);
 }

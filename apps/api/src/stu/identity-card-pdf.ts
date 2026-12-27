@@ -1,4 +1,5 @@
-import { assemble, fit, pdfString, widthOf, winAnsi } from '../rpt/export';
+import { assemble } from '../rpt/export';
+import { PdfText } from '../rpt/pdf-text';
 import type { PdfImage } from '../rpt/image';
 import { longDate, qrOps, verifyUrl } from '../wfl/letter-pdf';
 
@@ -20,16 +21,17 @@ export function identityCardsPdf(cards: IdentityCard[], verifyBase: string): Buf
   const W = 242.6;
   const H = 153;
   const images: PdfImage[] = [];
+  const pt = new PdfText();
   const pages = cards.map((c) => {
     const ops: string[] = [];
     const text = (s: string, x: number, y: number, size: number, bold = false, width = W - x - 8) =>
-      ops.push(`BT /F${bold ? 2 : 1} ${size} Tf ${x.toFixed(2)} ${y.toFixed(2)} Td ${pdfString(fit(winAnsi(s), width, size, bold))} Tj ET`);
+      ops.push(pt.draw(pt.fit(s, width, size, bold), x, y, size, bold));
     // A navy band with the college's name.
     ops.push(`0.12 0.2 0.38 rg 0 ${H - 30} ${W} 30 re f 1 g`);
-    const inst = fit(winAnsi(c.institution), W - 16, 9, true);
-    ops.push(`BT /F2 9 Tf ${((W - widthOf(inst, 9, true)) / 2).toFixed(2)} ${H - 15} Td ${pdfString(inst)} Tj ET`);
+    const inst = pt.fit(c.institution, W - 16, 9, true);
+    ops.push(pt.draw(inst, (W - pt.width(inst, 9, true)) / 2, H - 15, 9, true));
     const sub = 'Student identity card';
-    ops.push(`BT /F1 6.5 Tf ${((W - widthOf(sub, 6.5)) / 2).toFixed(2)} ${H - 25} Td ${pdfString(sub)} Tj ET 0 g`);
+    ops.push(pt.draw(sub, (W - pt.width(sub, 6.5)) / 2, H - 25, 6.5), '0 g');
 
     // The photo in a passport-sized box, or an empty box to paste one in.
     const box = { x: 10, y: 40, w: 52, h: 66 };
@@ -66,5 +68,5 @@ export function identityCardsPdf(cards: IdentityCard[], verifyBase: string): Buf
     text('If found, please return it to the college office.', 10, 10, 5, false, W - 70);
     return ops.join('\n');
   });
-  return assemble(pages, W, H, images);
+  return assemble(pages, W, H, images, pt);
 }
