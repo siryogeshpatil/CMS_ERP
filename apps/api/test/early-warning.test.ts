@@ -104,6 +104,11 @@ describe('early warning (DSH-02)', () => {
       expect(d.to_masked).not.toContain('12345');
       expect(d.to_masked).toMatch(/678$/);
     }
+    // The sender is shared by every test file: pause the template and drop these messages so no other test sends them.
+    await owner(async (c) => {
+      await c.query(`update ntf.templates set active = false where id = $1`, [tpl.body.id]);
+      await c.query(`delete from ntf.deliveries where user_id = $1 and kind = 'ews.flag'`, [w.users.facultyA.id]);
+    });
     // The mentor sees their mentees' flags; HOD sees the department's; another institution sees nothing.
     expect(await flags(faculty, '&mine=true')).toHaveLength(4);
     expect(await flags(hod)).toHaveLength(4);
