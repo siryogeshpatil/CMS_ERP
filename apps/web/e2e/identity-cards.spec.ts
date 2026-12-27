@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { MFA_FILE } from "../playwright.config";
 import { E2E, signIn } from "./fixtures";
 
-// Runs last. The office prints Tanvi's identity card from her record, she downloads her own on her phone,
+// Runs after the hall ticket photo story. The office prints Tanvi's identity card from her record, she downloads her own on her phone,
 // and a library desk scans its code and sees that she is enrolled.
 const tanvi = {
   email: "tanvi.joshi@student.test",

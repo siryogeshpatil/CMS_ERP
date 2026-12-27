@@ -94,6 +94,7 @@ export default defineConfig({
     { name: 'ticket-donation-verification', testMatch: 'ticket-donation-verification.spec.ts', dependencies: ['receipt-verification'] },
     { name: 'hall-ticket-photo', testMatch: 'hall-ticket-photo.spec.ts', dependencies: ['ticket-donation-verification'] },
     { name: 'identity-cards', testMatch: 'identity-cards.spec.ts', dependencies: ['hall-ticket-photo'] },
+    { name: 'library-labels', testMatch: 'library-labels.spec.ts', dependencies: ['identity-cards'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,
