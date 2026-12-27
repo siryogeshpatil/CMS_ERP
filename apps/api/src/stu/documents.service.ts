@@ -17,6 +17,8 @@ export const typeCreate = z.strictObject({
   expires: z.boolean().default(false),
   /** Days before the valid-until date the student is reminded; null sends no reminder. */
   remindDays: z.number().int().min(1).max(180).nullable().default(null),
+  /** The student's photo, printed on hall tickets once verified; one type per institution. */
+  photo: z.boolean().default(false),
 });
 export const typePatch = z.strictObject({
   label: z.string().trim().min(2).max(100).optional(),
@@ -24,6 +26,7 @@ export const typePatch = z.strictObject({
   studentUpload: z.boolean().optional(),
   expires: z.boolean().optional(),
   remindDays: z.number().int().min(1).max(180).nullable().optional(),
+  photo: z.boolean().optional(),
   active: z.boolean().optional(),
 });
 export const institutionQuery = z.object({ institutionId: uuid });
@@ -31,7 +34,8 @@ export const uploadQuery = z.object({ typeId: uuid });
 export const acceptPost = z.strictObject({ validUntil: z.iso.date().nullable().default(null) });
 export const rejectPost = z.strictObject({ note: z.string().trim().min(3).max(500) });
 
-const TYPE_COLS = `id, version, institution_id as "institutionId", code, label, required, student_upload as "studentUpload", expires, remind_days as "remindDays", active`;
+const TYPE_COLS = `id, version, institution_id as "institutionId", code, label, required, student_upload as "studentUpload", expires, remind_days as "remindDays", photo, active`;
+const PHOTO_TAKEN = 'Another document type is already the student\'s photo; turn that off first';
 /** How often the server sends expiry reminders that are due. */
 const REMIND_EVERY_MS = 60 * 60_000;
 
@@ -85,12 +89,13 @@ export class StudentDocumentsService implements OnModuleInit, OnModuleDestroy {
       access.assert('stu.document.manage', t);
       try {
         const { rows } = await tx.query(
-          `insert into stu.document_types (group_id, institution_id, code, label, required, student_upload, expires, remind_days, created_by, updated_by)
-           values ($1, $2, $3, $4, $5, $6, $8, $9, $7, $7) returning ${TYPE_COLS}`,
-          [t.groupId, t.institutionId, input.code, input.label, input.required, input.studentUpload, access.user.id, input.expires, input.remindDays],
+          `insert into stu.document_types (group_id, institution_id, code, label, required, student_upload, expires, remind_days, photo, created_by, updated_by)
+           values ($1, $2, $3, $4, $5, $6, $8, $9, $10, $7, $7) returning ${TYPE_COLS}`,
+          [t.groupId, t.institutionId, input.code, input.label, input.required, input.studentUpload, access.user.id, input.expires, input.remindDays, input.photo],
         );
         return rows[0];
       } catch (e) {
+        if ((e as { code?: string; constraint?: string }).constraint === 'document_types_one_photo') throw conflict(PHOTO_TAKEN);
         if ((e as { code?: string }).code === '23505') throw conflict(`This institution already keeps a document with the code ${input.code}`);
         throw e;
       }
@@ -102,12 +107,18 @@ export class StudentDocumentsService implements OnModuleInit, OnModuleDestroy {
       const cur = (await tx.query('select group_id as "groupId", institution_id as "institutionId" from stu.document_types where id = $1', [id])).rows[0] as Target | undefined;
       if (!cur) throw notFound('Document type');
       access.assert('stu.document.manage', cur);
-      const cols: Record<string, string> = { label: 'label', required: 'required', studentUpload: 'student_upload', expires: 'expires', remindDays: 'remind_days', active: 'active' };
+      const cols: Record<string, string> = { label: 'label', required: 'required', studentUpload: 'student_upload', expires: 'expires', remindDays: 'remind_days', photo: 'photo', active: 'active' };
       const entries = Object.entries(input).filter(([, v]) => v !== undefined);
       const sets = [...entries.map(([k], i) => `${cols[k]} = $${i + 3}`), `updated_by = app.current_user_id()`];
-      const { rows } = await tx.query(`update stu.document_types set ${sets.join(', ')} where id = $1 and version = $2 returning ${TYPE_COLS}`, [
-        id, version, ...entries.map(([, v]) => v),
-      ]);
+      let rows;
+      try {
+        ({ rows } = await tx.query(`update stu.document_types set ${sets.join(', ')} where id = $1 and version = $2 returning ${TYPE_COLS}`, [
+          id, version, ...entries.map(([, v]) => v),
+        ]));
+      } catch (e) {
+        if ((e as { constraint?: string }).constraint === 'document_types_one_photo') throw conflict(PHOTO_TAKEN);
+        throw e;
+      }
       if (!rows[0]) throw new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
       return rows[0];
     });

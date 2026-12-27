@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client, owner, PASSWORD, seedWorld, startApp, type TestApp, type World } from './helpers';
+import { makePng } from './png';
 import { day, seedClass } from './seed-class';
 
 let t: TestApp;
@@ -227,6 +228,26 @@ describe('publishing and the student portal (EXM-07)', () => {
     const held = codes.find((x) => x.status === 'withheld')!;
     expect((await check(held.number, held.code)).body).toMatchObject({ cancelled: true, details: { Status: 'Withheld' } });
     expect((await check(mine.number, held.code)).status).toBe(404);
+
+    // Once the college marks a document type as the student's photo and verifies hers, it is printed.
+    expect(text).not.toContain('/Im1 Do');
+    const ty = await instA.post('/document-types', { institutionId: w.institutions.a, code: 'photo', label: 'Photograph', photo: true });
+    expect(ty.status, JSON.stringify(ty.body)).toBe(201);
+    expect(ty.body.photo).toBe(true);
+    expect((await instA.post('/document-types', { institutionId: w.institutions.a, code: 'photo2', label: 'Another photo', photo: true })).status).toBe(409);
+    const studentId = (await owner((c) => c.query('select student_id from stu.enrolments where id = $1', [ids.Asha]))).rows[0].student_id;
+    const up = await instA.agent
+      .post(`/api/v1/students/${studentId}/documents?typeId=${ty.body.id}`)
+      .set('X-CSRF-Token', instA.csrf).set('Content-Type', 'application/octet-stream').set('X-File-Name', 'asha.png')
+      .send(makePng(6, 8, 2, [0, 2]));
+    expect(up.status, JSON.stringify(up.body)).toBe(200);
+    const photoDoc = up.body.data[0].documents.find((d: { typeCode: string }) => d.typeCode === 'photo').file;
+    const pending = (await binary(asha, `/me/enrolments/${ids.Asha}/exams/${s.ticketId}/hall-ticket`)).body as Buffer;
+    expect(pending.toString('latin1')).not.toContain('/Im1 Do');
+    expect((await instA.postIf(`/student-documents/${photoDoc.id}/accept`, photoDoc.version, {})).status).toBe(200);
+    const withPhoto = ((await binary(asha, `/me/enrolments/${ids.Asha}/exams/${s.ticketId}/hall-ticket`)).body as Buffer).toString('latin1');
+    expect(withPhoto).toContain('/Im1 Do');
+    expect(withPhoto).toContain('/Subtype /Image /Width 6 /Height 8');
     // Not someone else's.
     expect((await asha.get(`/me/enrolments/${ids.Bala}/exams`)).status).toBe(404);
     const bala = await ticketOf(ids.Bala);

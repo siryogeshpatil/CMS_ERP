@@ -1,4 +1,5 @@
 import { assemble, pdfString, widthOf, winAnsi } from '../rpt/export';
+import type { PdfImage } from '../rpt/image';
 import { longDate, qrOps, wrap } from '../wfl/letter-pdf';
 
 export interface HallTicket {
@@ -12,6 +13,8 @@ export interface HallTicket {
   instructions: string;
   /** Where an invigilator checks it online, and its check code; printed with a QR code. */
   verify?: { url: string; code: string };
+  /** The student's verified photo, printed beside the details. */
+  photo?: PdfImage | null;
   papers: { date: string; startsAt: string; endsAt: string; subjectCode: string; subjectName: string; room: string | null; seat: number | null }[];
 }
 
@@ -44,6 +47,19 @@ export function hallTicketPdf(h: HallTicket): Buffer {
     ops.push(qrOps(h.verify.url, W - M - QR, y - QR, QR));
     const label = winAnsi(`Check code ${h.verify.code}`);
     ops.push(`BT /F1 7 Tf ${(W - M - QR + (QR - widthOf(label, 7)) / 2).toFixed(2)} ${(y - QR - 10).toFixed(2)} Td ${pdfString(label)} Tj ET`);
+  }
+  if (h.photo) {
+    // Fit the photo in a passport-sized box left of the QR code, keeping its shape.
+    const boxW = 60;
+    const boxH = 76;
+    const scale = Math.min(boxW / h.photo.width, boxH / h.photo.height);
+    const w = h.photo.width * scale;
+    const ph = h.photo.height * scale;
+    const right = W - M - (h.verify ? 72 + 14 : 0);
+    const x = right - boxW + (boxW - w) / 2;
+    const top = y - (boxH - ph) / 2;
+    ops.push(`0.5 w ${(right - boxW - 1).toFixed(2)} ${(y - boxH - 1).toFixed(2)} ${boxW + 2} ${boxH + 2} re S`);
+    ops.push(`q ${w.toFixed(2)} 0 0 ${ph.toFixed(2)} ${x.toFixed(2)} ${(top - ph).toFixed(2)} cm /Im1 Do Q`);
   }
   const pairs: [string, string][] = [
     ['Hall ticket no.', h.number],
@@ -113,5 +129,6 @@ export function hallTicketPdf(h: HallTicket): Buffer {
     pages.map((p) => `${p}\nBT /F1 8 Tf ${M} ${M - 20} Td ${pdfString(footer)} Tj ET`),
     W,
     H,
+    h.photo ? [h.photo] : [],
   );
 }
