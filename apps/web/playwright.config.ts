@@ -101,6 +101,7 @@ export default defineConfig({
     { name: 'staff-identity-cards', testMatch: 'staff-identity-cards.spec.ts', dependencies: ['report-recipients'] },
     { name: 'library-fines-online', testMatch: 'library-fines-online.spec.ts', dependencies: ['staff-identity-cards'] },
     { name: 'staff-privacy-requests', testMatch: 'staff-privacy-requests.spec.ts', dependencies: ['library-fines-online'] },
+    { name: 'staff-grievances', testMatch: 'staff-grievances.spec.ts', dependencies: ['staff-privacy-requests'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

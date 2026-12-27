@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. Faculty One asks the college for a copy of the personal data it holds about them, from My HR.
+// Runs after library-fines-online. Faculty One asks the college for a copy of the personal data it holds about them, from My HR.
 // The office sees the request from staff, completes it, and Faculty One downloads the copy.
 test.describe.configure({ mode: 'serial' });
 

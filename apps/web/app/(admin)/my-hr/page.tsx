@@ -110,6 +110,9 @@ function Profile({ s, reload }: { s: Mine; reload: () => void }) {
             <Link className="mt-2 ml-4 inline-block font-medium text-brand hover:underline" href={`/my-hr/privacy?staff=${s.id}`}>
               My privacy
             </Link>
+            <Link className="mt-2 ml-4 inline-block font-medium text-brand hover:underline" href={`/my-hr/grievances?staff=${s.id}`}>
+              My grievances
+            </Link>
           </div>
           {active ? (
             <Button variant="secondary" onClick={() => setEditing(true)}>
