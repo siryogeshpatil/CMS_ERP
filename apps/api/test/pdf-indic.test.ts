@@ -2,7 +2,13 @@ import { inflateSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Column } from '../src/rpt/catalogue';
 import { toPdf } from '../src/rpt/export';
+import { gradeCardsPdf } from '../src/exm/grade-card';
+import { hallTicketPdf } from '../src/exm/hall-ticket-pdf';
+import { copyLabelsPdf } from '../src/library/label-pdf';
+import { payslipPdf } from '../src/pay/payslip-pdf';
 import { loadIndicFonts, PdfText } from '../src/rpt/pdf-text';
+import { identityCardsPdf } from '../src/stu/identity-card-pdf';
+import { letterPdf } from '../src/wfl/letter-pdf';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 import { seedClass } from './seed-class';
 
@@ -54,6 +60,31 @@ describe('Devanagari in PDFs', () => {
     const m = /\/Length (\d+) \/Length1 (\d+) \/Filter \/FlateDecode >>\nstream\n/.exec(pdf)!;
     const at = pdf.indexOf(m[0]) + m[0].length;
     expect(inflateSync(Buffer.from(pdf.slice(at, at + Number(m[1])), 'latin1')).length).toBe(Number(m[2]));
+  });
+
+  it('prints Devanagari on letters, certificates, grade cards, hall tickets, identity cards, payslips and labels', () => {
+    const inst = 'श्री शिवाजी महाविद्यालय';
+    const name = 'क्षितिज कुलकर्णी';
+    const files: Record<string, Buffer> = {
+      letter: letterPdf({ number: 'L1', title: 'चारित्र्य प्रमाणपत्र', body: `${name} हा विद्यार्थी आहे.`, signatory: 'प्राचार्य', institutionName: inst, issuedOn: '2026-12-27' }),
+      gradeCard: gradeCardsPdf([
+        { resultId: 'r', institution: inst, programme: 'B.Com.', versionLabel: '2024', batch: 'B', periodSeq: 1, periodLabel: 'Semester 1', revision: 1, publishedAt: '2026-12-01',
+          enrolmentNo: 'E1', name, status: 'pass', sgpa: 8, cgpa: 8, creditsAttempted: 4, creditsEarned: 4, backlogs: 0,
+          subjects: [{ code: 'M1', name: 'मराठी साहित्य', credits: 4, total: 70, max: 100, grade: 'A', points: 9, passed: true }] } as never,
+      ]),
+      hallTicket: hallTicketPdf({ institutionName: inst, sessionName: 'Winter 2026', number: 'H1', name, enrolmentNo: 'E1', programme: 'B.Com.', batch: 'B', instructions: 'वेळेवर या.', papers: [] }),
+      identityCard: identityCardsPdf([{ enrolmentId: 'e', institution: inst, name, enrolmentNo: 'E1', programme: 'B.Com.', batch: 'B', dateOfBirth: '2006-05-01', verifyCode: 'V', photo: null }], 'https://x.test'),
+      payslip: payslipPdf({ institutionName: inst, monthName: 'December 2026', status: 'finalised', name, employeeCode: 'S1', designation: 'प्राध्यापक', departmentName: 'मराठी',
+        daysInMonth: 31, payableDays: 31, lopDays: 0, gross: 100, deductions: 0, net: 100, lines: [{ name: 'मूळ वेतन', kind: 'earning', amount: 100 }] }),
+      labels: copyLabelsPdf([{ institution: inst, callNumber: '891.46', title: 'श्यामची आई', accessionNo: 'A1' } as never]),
+    };
+    for (const [kind, f] of Object.entries(files)) {
+      const pdf = f.toString('latin1');
+      expect(pdf, kind).toContain('/BaseFont /NotoSansDevanagari');
+      expect(pdf, kind).toContain(`/ActualText <feff${hex(inst)}>`);
+    }
+    expect(files.letter.toString('latin1')).toContain(`/ActualText <feff${hex(`${name} हा विद्यार्थी आहे.`)}>`);
+    expect(files.labels.toString('latin1')).toContain(`/ActualText <feff${hex('श्यामची आई')}>`);
   });
 
   it('still writes the rupee sign as Rs in Latin text', () => {

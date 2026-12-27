@@ -1,4 +1,5 @@
-import { assemble, fit, pdfString, widthOf, winAnsi } from '../rpt/export';
+import { assemble } from '../rpt/export';
+import { PdfText } from '../rpt/pdf-text';
 import { qrOps, verifyUrl } from '../wfl/letter-pdf';
 
 /** One student's published result for a period, as exm.grade_cards returns it. */
@@ -42,7 +43,7 @@ const num = (v: number | null | undefined, digits = 2) => (v === null || v === u
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
 
 /** Draws one A4 portrait page for a grade card. */
-function page(c: GradeCard, verifyBase?: string): string {
+function page(c: GradeCard, pt: PdfText, verifyBase?: string): string {
   const W = 595;
   const H = 842;
   const M = 48;
@@ -50,10 +51,10 @@ function page(c: GradeCard, verifyBase?: string): string {
   const ops: string[] = [];
   let y = H - M;
   const textAt = (x: number, s: string, size: number, bold = false) =>
-    ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${x.toFixed(2)} ${(y - size).toFixed(2)} Td ${pdfString(s)} Tj ET`);
+    ops.push(pt.draw(s, x, y - size, size, bold));
   const centre = (s: string, size: number, bold = false) => {
-    const t = fit(winAnsi(s), usable, size, bold);
-    textAt(M + (usable - widthOf(t, size, bold)) / 2, t, size, bold);
+    const t = pt.fit(s, usable, size, bold);
+    textAt(M + (usable - pt.width(t, size, bold)) / 2, t, size, bold);
   };
   const rule = (w = 0.5) => ops.push(`${w} w ${M} ${y.toFixed(2)} m ${W - M} ${y.toFixed(2)} l S`);
 
@@ -77,8 +78,8 @@ function page(c: GradeCard, verifyBase?: string): string {
     ['Published on', date(c.publishedAt)],
   ];
   for (const [k, v] of pairs) {
-    textAt(M, winAnsi(k), 9, true);
-    textAt(M + 90, fit(winAnsi(v), valueWidth, 10), 10);
+    textAt(M, k, 9, true);
+    textAt(M + 90, pt.fit(v, valueWidth, 10), 10);
     y -= 15;
   }
   y -= 6;
@@ -97,9 +98,9 @@ function page(c: GradeCard, verifyBase?: string): string {
   const row = (cells: string[], bold = false, size = 9) => {
     let x = M;
     cells.forEach((cell, i) => {
-      const s = fit(winAnsi(cell), cols[i].w - 6, size, bold);
-      const tx = cols[i].right ? x + cols[i].w - 3 - widthOf(s, size, bold) : x + 3;
-      ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${tx.toFixed(2)} ${(y - size).toFixed(2)} Td ${pdfString(s)} Tj ET`);
+      const s = pt.fit(cell, cols[i].w - 6, size, bold);
+      const tx = cols[i].right ? x + cols[i].w - 3 - pt.width(s, size, bold) : x + 3;
+      ops.push(pt.draw(s, tx, y - size, size, bold));
       x += cols[i].w;
     });
     y -= 16;
@@ -136,24 +137,22 @@ function page(c: GradeCard, verifyBase?: string): string {
         ...(c.backlogs ? ([['Subjects to clear', String(c.backlogs)]] as [string, string][]) : []),
       ];
   for (const [k, v] of summary) {
-    textAt(M, winAnsi(k), 10, true);
-    textAt(M + 110, winAnsi(v), 10);
+    textAt(M, k, 10, true);
+    textAt(M + 110, v, 10);
     y -= 16;
   }
 
   y = M + 40;
   rule();
   y -= 8;
-  textAt(M, fit(winAnsi(`Printed from the published result. Reference ${c.resultId}.`), usable, 7.5), 7.5);
+  textAt(M, pt.fit(`Printed from the published result. Reference ${c.resultId}.`, usable, 7.5), 7.5);
   y -= 11;
   textAt(
     M,
-    fit(
-      winAnsi(
-        verify
-          ? `Check it is genuine: scan the code, or open ${verify.split('?')[0]} and enter the reference above with check code ${c.verifyCode}.`
-          : "The college's records prevail; ask the examination office to verify this grade card.",
-      ),
+    pt.fit(
+      verify
+        ? `Check it is genuine: scan the code, or open ${verify.split('?')[0]} and enter the reference above with check code ${c.verifyCode}.`
+        : "The college's records prevail; ask the examination office to verify this grade card.",
       usable,
       7.5,
     ),
@@ -164,9 +163,12 @@ function page(c: GradeCard, verifyBase?: string): string {
 
 /** A PDF with one grade card per page. */
 export function gradeCardsPdf(cards: GradeCard[], verifyBase?: string): Buffer {
+  const pt = new PdfText();
   return assemble(
-    cards.map((c) => page(c, verifyBase)),
+    cards.map((c) => page(c, pt, verifyBase)),
     595,
     842,
+    [],
+    pt,
   );
 }

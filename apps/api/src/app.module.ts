@@ -1,4 +1,5 @@
-import { type DynamicModule, Module } from '@nestjs/common';
+import { type DynamicModule, Logger, Module, type OnModuleInit } from '@nestjs/common';
+import { loadIndicFonts } from './rpt/pdf-text';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { AuditController } from './audit/audit.controller';
 import { AuthController } from './auth/auth.controller';
@@ -150,7 +151,12 @@ import {
 import { OrgService } from './org/org.service';
 
 @Module({})
-export class AppModule {
+export class AppModule implements OnModuleInit {
+  /** Loads the Devanagari fonts for PDFs up front, so every PDF can print Marathi and Hindi; without them such text shows as "?". */
+  async onModuleInit() {
+    await loadIndicFonts().catch((e: unknown) => new Logger('Pdf').warn(`Devanagari fonts not loaded: ${(e as Error).message}`));
+  }
+
   static forRoot(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
