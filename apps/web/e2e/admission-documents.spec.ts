@@ -140,3 +140,36 @@ test('the office turns down a document, accepts the new one, verifies and enrols
   await expect(pub.getByRole('listitem', { name: 'HSC marksheet' })).toContainText('Accepted');
   await expect(pub.getByRole('button', { name: 'Upload' })).toHaveCount(0);
 });
+
+test('the applicant asks for a copy of their data from the tracking page, and downloads it once the office completes it', async ({ page, browser }) => {
+  await page.goto(statusLink);
+  const privacy = page.getByRole('region', { name: 'Privacy' });
+  await expect(privacy).toContainText('Digital Personal Data Protection Act');
+  await privacy.getByRole('button', { name: 'Make a privacy request' }).click();
+  const form = privacy.getByRole('form', { name: 'Make a privacy request' });
+  await form.getByLabel('What do you want?').selectOption({ label: 'Copy of my personal data' });
+  await form.getByLabel('Details').fill('Please send me a copy of the data you hold about my application.');
+  await form.getByRole('button', { name: 'Send request' }).click();
+  await expect(privacy.getByRole('listitem', { name: 'Copy of my personal data' })).toContainText('Open');
+
+  const office = await browser.newPage();
+  await asAdmin(office);
+  await nav(office).getByRole('link', { name: 'Privacy requests', exact: true }).click();
+  await expect(office.getByRole('heading', { name: 'Privacy requests' })).toBeVisible();
+  await office.getByLabel('Institution').selectOption({ label: 'Demo Arts and Commerce College' });
+  const row = office.getByRole('table', { name: 'Privacy requests' }).getByRole('row', { name: /Tanvi Joshi/ }).filter({ hasText: 'Applicant' });
+  await row.getByRole('link', { name: 'Copy of my personal data' }).click();
+  await expect(office.getByRole('link', { name: 'Open the application' })).toBeVisible();
+  const decide = office.getByRole('form', { name: 'Decide' });
+  await decide.getByLabel('Reply to the applicant').fill('Your copy is ready to download from the tracking page.');
+  await decide.getByRole('button', { name: 'Save decision' }).click();
+  await expect(office.getByText('Your copy is ready to download from the tracking page.')).toBeVisible();
+
+  await page.goto(statusLink);
+  const item = page.getByRole('region', { name: 'Privacy' }).getByRole('listitem', { name: 'Copy of my personal data' });
+  await expect(item).toContainText('Your copy is ready to download from the tracking page.');
+  const file = page.waitForEvent('download');
+  await item.getByRole('link', { name: 'Download my data' }).click();
+  const copy = JSON.parse(readFileSync(await (await file).path(), 'utf8'));
+  expect(copy.application).toMatchObject({ firstName: 'Tanvi', lastName: 'Joshi' });
+});

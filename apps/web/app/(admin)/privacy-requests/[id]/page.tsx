@@ -22,12 +22,14 @@ interface Detail {
   createdAt: string;
   decidedAt: string | null;
   decidedByName: string | null;
-  subject: 'student' | 'staff';
+  subject: 'student' | 'staff' | 'applicant';
   studentId: string | null;
   studentNo: string | null;
   studentName: string;
   enrolmentNo: string | null;
   staffId: string | null;
+  applicationId: string | null;
+  applicationNo: string | null;
   employeeCode: string | null;
   designation: string | null;
   canDecide: boolean;
@@ -72,14 +74,28 @@ export default function PrivacyRequestPage() {
           Privacy requests
         </Link>
       </p>
-      <PageHeader title={KIND_LABELS[d.kind]} description={d.subject === 'staff' ? `${d.studentName} · staff ${d.employeeCode} · ${d.designation}` : `${d.studentName} · ${d.enrolmentNo} · student ${d.studentNo}`} actions={<RequestBadge status={d.status} overdue={d.overdue} />} />
+      <PageHeader title={KIND_LABELS[d.kind]} description={
+          d.subject === 'staff'
+            ? `${d.studentName} · staff ${d.employeeCode} · ${d.designation}`
+            : d.subject === 'applicant'
+              ? `${d.studentName} · applicant ${d.applicationNo}`
+              : `${d.studentName} · ${d.enrolmentNo} · student ${d.studentNo}`
+        } actions={<RequestBadge status={d.status} overdue={d.overdue} />} />
       <section aria-label="Request" className="rounded-lg border border-line bg-white p-4 text-sm">
         <p className="whitespace-pre-line">{d.details}</p>
         <p className="mt-2 text-muted">
           Received {when(d.createdAt)} · {d.status === 'open' ? `due ${when(d.dueAt)}` : `decided ${when(d.decidedAt)} by ${d.decidedByName ?? '—'}`}
         </p>
         <p className="mt-2 text-muted">
-          {d.subject === 'staff' ? (
+          {d.subject === 'applicant' ? (
+            <>
+              <Link href={`/applications/${d.applicationId}`} className="text-brand hover:underline">
+                Open the application
+              </Link>{' '}
+              to make a correction. Nothing is erased automatically for applicants: make any agreed change in the application, then record what you did here. The applicant
+              sees your reply on their tracking page.
+            </>
+          ) : d.subject === 'staff' ? (
             <>
               <Link href={`/staff/${d.staffId}`} className="text-brand hover:underline">
                 Open the staff record
@@ -117,7 +133,7 @@ export default function PrivacyRequestPage() {
       ) : null}
       {d.kind === 'access' ? (
         <section aria-label="Copy of personal data" className="rounded-lg border border-line bg-white p-4 text-sm">
-          <p className="mb-2">{d.subject === 'staff' ? 'They can download this copy from My HR once the request is completed.' : 'The student can download this copy from the portal once the request is completed.'}</p>
+          <p className="mb-2">{d.subject === 'applicant' ? 'The applicant can download this copy from their tracking page once the request is completed.' : d.subject === 'staff' ? 'They can download this copy from My HR once the request is completed.' : 'The student can download this copy from the portal once the request is completed.'}</p>
           {copy ? <pre className="max-h-80 overflow-auto rounded bg-surface p-3 text-xs">{copy}</pre> : <Button variant="secondary" onClick={preview}>Preview the copy</Button>}
         </section>
       ) : null}
@@ -155,9 +171,13 @@ export default function PrivacyRequestPage() {
             </fieldset>
           ) : null}
           <Field
-            label={d.subject === 'staff' ? 'Reply to the staff member' : 'Reply to the student'}
+            label={d.subject === 'staff' ? 'Reply to the staff member' : d.subject === 'applicant' ? 'Reply to the applicant' : 'Reply to the student'}
             required
-            hint={`${d.subject === 'staff' ? 'They see this in My HR and get' : 'The student sees this in the portal and gets'} it as a notification. When declining, give the reason.`}
+            hint={
+              d.subject === 'applicant'
+                ? 'The applicant sees this on their tracking page. When declining, give the reason.'
+                : `${d.subject === 'staff' ? 'They see this in My HR and get' : 'The student sees this in the portal and gets'} it as a notification. When declining, give the reason.`
+            }
           >
             {(fid, desc) => (
               <Textarea id={fid} aria-describedby={desc} required minLength={5} maxLength={5000} rows={4} value={v.resolution} onChange={(e) => setV({ ...v, resolution: e.target.value })} />

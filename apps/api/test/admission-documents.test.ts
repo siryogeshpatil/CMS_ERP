@@ -199,3 +199,49 @@ describe('documents on the student record', () => {
     expect((await docs()).find((d) => d.typeCode === 'marksheet')!.file).toMatchObject({ status: 'accepted', uploadedVia: 'admission' });
   });
 });
+
+describe('privacy requests from applicants', () => {
+  it('an applicant asks with the tracking link, the office completes it, and the applicant downloads the copy', async () => {
+    const q = `no=${ids.openNo}&token=${ids.openToken}`;
+    const ask = (body: unknown, query = q) => pub().post(`/api/v1/public/application-privacy/requests?${query}`).send(body);
+    const access = { kind: 'access', details: 'Please send me a copy of the data you hold about my application.' };
+    // Not before the college names its privacy contact.
+    expect((await ask(access)).body.detail).toMatch(/has not set up its privacy contact/);
+    expect(
+      (await instA.put('/privacy-settings', { institutionId: w.institutions.a, officerName: 'Admissions Privacy', officerEmail: 'privacy@college-a.test', responseDays: 20 })).status,
+    ).toBe(200);
+    expect((await pub().get(`/api/v1/public/application-privacy?no=${ids.openNo}&token=wrong-token-value`)).status).toBe(404);
+    expect((await ask(access, `no=${ids.openNo}&token=wrong-token-value`)).status).toBe(404);
+    expect((await ask({ kind: 'access', details: 'short' })).status).toBe(422);
+
+    const r = await ask(access);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({ settings: { officerName: 'Admissions Privacy', responseDays: 20 }, requests: [{ kind: 'access', status: 'open', canDownload: false }] });
+    const id = r.body.requests[0].id as string;
+    expect((await ask(access)).status).toBe(409);
+    const told = (await instA.get('/me/notifications')).body.data.find((n: { link: string }) => n.link === `/privacy-requests/${id}`);
+    expect(told.title).toBe('Privacy request from an applicant: Copy of my personal data');
+
+    const listed = (await instA.get(`/privacy-requests?institutionId=${w.institutions.a}&status=open`)).body.data.find((x: { id: string }) => x.id === id);
+    expect(listed).toMatchObject({ subject: 'applicant', studentName: 'Om', applicationNo: ids.openNo, studentId: null, staffId: null });
+    expect((await instB.get(`/privacy-requests/${id}`)).status).toBe(404);
+    const preview = (await instA.get(`/privacy-requests/${id}/data`)).body;
+    expect(preview.application).toMatchObject({ applicationNo: ids.openNo, firstName: 'Om', details: { hsc: 80 } });
+    expect(preview.privacyRequests).toEqual([expect.objectContaining({ kind: 'access', status: 'open' })]);
+
+    const req = (await instA.get(`/privacy-requests/${id}`)).body;
+    expect((await instA.postIf(`/privacy-requests/${id}/decide`, req.version, { status: 'completed', resolution: 'Ready.', erase: ['mobile'] })).status).toBe(422);
+    const done = await instA.postIf(`/privacy-requests/${id}/decide`, req.version, { status: 'completed', resolution: 'Your copy is ready on the tracking page.' });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+
+    const mine = (await pub().get(`/api/v1/public/application-privacy?${q}`)).body;
+    expect(mine.requests[0]).toMatchObject({ status: 'completed', resolution: 'Your copy is ready on the tracking page.', canDownload: true });
+    const file = await pub().get(`/api/v1/public/application-privacy/requests/${id}/data?${q}`).buffer(true);
+    expect(file.status).toBe(200);
+    expect(file.headers['content-disposition']).toContain('my-application-data.json');
+    const copy = JSON.parse(file.body instanceof Buffer ? file.body.toString() : file.text);
+    expect(copy.application.firstName).toBe('Om');
+    // Another applicant's link does not reach it.
+    expect((await pub().get(`/api/v1/public/application-privacy/requests/${id}/data?no=${ids.scNo}&token=${ids.scToken}`)).status).toBe(404);
+  });
+});
