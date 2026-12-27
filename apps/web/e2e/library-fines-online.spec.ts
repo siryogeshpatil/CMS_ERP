@@ -88,6 +88,8 @@ test('the library lends to staff and charges Faculty One for a damaged book', as
   await expect(page.getByRole('form', { name: 'Lending rules for staff' })).not.toContainText('Not set yet');
 
   await nav(page).getByRole('link', { name: 'Circulation desk' }).click();
+  // Wait for the desk itself: the settings page has an Institution picker too.
+  await expect(page.getByRole('heading', { name: 'Circulation desk' })).toBeVisible();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
   await page.getByLabel('Find a borrower').fill(faculty.email);
   await page.getByRole('button', { name: 'Find' }).click();
