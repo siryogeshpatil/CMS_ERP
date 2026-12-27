@@ -203,7 +203,7 @@ describe('documents on the student record', () => {
 describe('privacy requests from applicants', () => {
   it('an applicant asks with the tracking link, the office completes it, and the applicant downloads the copy', async () => {
     const q = `no=${ids.openNo}&token=${ids.openToken}`;
-    const ask = (body: unknown, query = q) => pub().post(`/api/v1/public/application-privacy/requests?${query}`).send(body);
+    const ask = (body: object, query = q) => pub().post(`/api/v1/public/application-privacy/requests?${query}`).send(body);
     const access = { kind: 'access', details: 'Please send me a copy of the data you hold about my application.' };
     // Not before the college names its privacy contact.
     expect((await ask(access)).body.detail).toMatch(/has not set up its privacy contact/);
