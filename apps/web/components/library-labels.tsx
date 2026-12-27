@@ -8,7 +8,7 @@ import { query } from '@/lib/api';
  * Prints barcode labels on an A4 sheet of 24 (63.5 x 33.9 mm). With a title, its copies on the shelf;
  * otherwise the copies added on a chosen day. Labels already used on the sheet are skipped.
  */
-export function LabelsDialog({ open, onClose, institutionId, titleId, picker }: { open: boolean; onClose: () => void; institutionId: string; titleId?: string; picker?: React.ReactNode }) {
+export function LabelsDialog({ open, onClose, institutionId, titleId }: { open: boolean; onClose: () => void; institutionId: string; titleId?: string }) {
   const [addedOn, setAddedOn] = useState(() => new Date().toLocaleDateString('en-CA'));
   const [skip, setSkip] = useState('0');
   const used = Math.min(23, Math.max(0, Number.parseInt(skip, 10) || 0));
@@ -20,7 +20,6 @@ export function LabelsDialog({ open, onClose, institutionId, titleId, picker }: 
           For A4 sheets of 24 labels (63.5 x 33.9 mm, 3 across and 8 down). Each label has the call number, title, a barcode of the accession number for the circulation desk, and the
           number itself. {titleId ? 'Copies lost or withdrawn are left out.' : ''}
         </p>
-        {picker}
         {!titleId ? (
           <Field label="Copies added on">{(id) => <Input id={id} type="date" value={addedOn} onChange={(e) => setAddedOn(e.target.value)} />}</Field>
         ) : null}
@@ -32,7 +31,7 @@ export function LabelsDialog({ open, onClose, institutionId, titleId, picker }: 
             Download labels
           </a>
         ) : (
-          <p className="text-sm text-muted">Choose the institution first.</p>
+          <p className="text-sm text-muted">Choose the institution on the catalogue page first.</p>
         )}
       </div>
     </Dialog>
