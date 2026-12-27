@@ -203,7 +203,7 @@ export function MyGrievanceDetail({
     setUploading(true);
     setError(null);
     try {
-      for (const f of Array.from(list)) await upload(`${url}/files`, f);
+      for (const f of Array.from(list)) await upload(`${url}/files${q}`, f);
       r.reload();
     } catch (err) {
       setError(errorText(err));
@@ -260,7 +260,7 @@ export function MyGrievanceDetail({
         </div>
         <p className="mt-3 whitespace-pre-line text-sm">{g.description}</p>
         {g.escalationLevel > 0 && active ? <p className="mt-2 text-sm text-muted">Escalated for a faster decision.</p> : null}
-        {files ? <GrievanceFiles files={g.files ?? []} base={url} /> : null}
+        {files ? <GrievanceFiles files={g.files ?? []} base={url} q={q} /> : null}
         {files && active && (g.files?.length ?? 0) < 5 ? (
           <div className="mt-3">
             <Field label="Add a file" hint="A photo, a receipt or a letter that supports your grievance: PDF, Word, Excel, PNG, JPEG, text or zip; 5 at most.">

@@ -134,7 +134,7 @@ function ApplicantGrievances({ creds }: { creds: { no: string; token: string } }
   return (
     <section aria-label="Grievances" className="rounded-lg border border-line bg-white p-6">
       {open ? (
-        <MyGrievanceDetail url={`${base}/${open}`} q={q} backHref="#" onBack={() => setOpen(null)} files={false} />
+        <MyGrievanceDetail url={`${base}/${open}`} q={q} backHref="#" onBack={() => setOpen(null)} files />
       ) : (
         <MyGrievanceList base={base} q={q} linkPrefix="#" who="applicant" onOpen={setOpen} />
       )}
