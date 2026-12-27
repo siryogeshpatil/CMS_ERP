@@ -29,6 +29,11 @@ export interface Step {
   /** The step applies only to students of these reservation categories. */
   categoryIds?: string[] | null;
   categoryNames?: string[] | null;
+  /** The step applies only to students of these programmes. */
+  programmeIds?: string[] | null;
+  programmeNames?: string[] | null;
+  /** The step applies only to students in these years of study. */
+  studyYears?: number[] | null;
 }
 export interface RequestRow {
   id: string;
@@ -216,6 +221,8 @@ export function RequestDetail({ id }: { id: string }) {
                 {s.minDays ? `, for leave of ${s.minDays} day${s.minDays === 1 ? '' : 's'} or more` : ''}
                 {s.leaveTypeNames?.length ? `, for ${s.leaveTypeNames.join(', ')}` : ''}
                 {s.categoryNames?.length ? `, for students in ${s.categoryNames.join(', ')}` : ''}
+                {s.programmeNames?.length ? `, for ${s.programmeNames.join(', ')} students` : ''}
+                {s.studyYears?.length ? `, for year ${s.studyYears.join(', ')}` : ''}
                 {s.escalateRoleName ? `, then ${s.escalateRoleName} if overdue` : ''})
                 {current ? (
                   <span className="block pl-5 text-xs text-muted">
