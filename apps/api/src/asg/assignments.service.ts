@@ -12,6 +12,7 @@ type Row = Record<string, unknown> & { id: string; version: number };
 
 /** How often the server looks for assignment reminders that are due. */
 const REMIND_EVERY_MS = 10 * 60_000;
+const CLEAR_EVERY_MS = 60 * 60_000;
 
 const VIEW = `
   select x.id, x.version, x.title, x.instructions, x.max_marks::text as "maxMarks", x.opens_at as "opensAt", x.due_at as "dueAt",
@@ -55,6 +56,7 @@ const COLUMNS: Record<string, string> = {
 export class AssignmentsService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Assignments');
   private timer?: NodeJS.Timeout;
+  private clearTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly db: DbService,
@@ -64,10 +66,29 @@ export class AssignmentsService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     this.timer = setInterval(() => void this.remindDue().catch((e) => this.log.error(`Assignment reminders failed: ${(e as Error).message}`)), REMIND_EVERY_MS);
     this.timer.unref();
+    this.clearTimer = setInterval(
+      () => void this.clearUnsubmitted().catch((e) => this.log.error(`Clearing uploads never handed in failed: ${(e as Error).message}`)),
+      CLEAR_EVERY_MS,
+    );
+    this.clearTimer.unref();
   }
 
   onModuleDestroy() {
     clearInterval(this.timer);
+    clearInterval(this.clearTimer);
+  }
+
+  /**
+   * Deletes student uploads that were never handed in, once their assignment can no longer take work:
+   * the database record first, then the stored file. Returns how many were cleared.
+   */
+  async clearUnsubmitted(): Promise<number> {
+    const keys = await this.db.authTx(async (tx) => (await tx.query('select storage_key as key from asg.clear_unsubmitted_uploads()')).rows.map((r) => r.key as string));
+    for (const key of keys) {
+      await this.store.discard(key).catch((e) => this.log.warn(`Could not remove a stored upload: ${(e as Error).message}`));
+    }
+    if (keys.length) this.log.log(`Cleared ${keys.length} upload(s) never handed in`);
+    return keys.length;
   }
 
   /** Reminds students who have not handed in, for every assignment whose reminder time has come. */
