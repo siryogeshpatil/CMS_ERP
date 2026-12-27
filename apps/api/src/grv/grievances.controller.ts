@@ -1,8 +1,13 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Req, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Inject, Param, Patch, Post, Query, Req, Res, StreamableFile } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
-import { Access, RequirePermission } from '../auth/decorators';
+import { statusQuery } from '../adm/admissions.schemas';
+import type { RequestMeta } from '../auth/auth.service';
+import { sha256 } from '../auth/crypto';
+import { Access, Meta, Public, RequirePermission } from '../auth/decorators';
+import { RateLimiter } from '../auth/rate-limit';
+import { APP_CONFIG, type AppConfig } from '../common/config';
 import { withEtag } from '../common/http';
 import { parse, parseId, parseIfMatch, uuid } from '../common/validation';
 import * as S from './grievances.service';
@@ -87,6 +92,56 @@ export class GrievancesController {
   @Post(':id/status') @HttpCode(200) @RequirePermission(HANDLE)
   async status(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown, @Res({ passthrough: true }) res: Response) {
     return withEtag(res, await this.s.decide(a, parseId(id), parseIfMatch(m), parse(S.statusPost, b)));
+  }
+}
+
+/** An applicant's own grievances, with the application number and tracking token: no sign-in, rate-limited per IP address. */
+@Controller('public/application-grievances')
+export class ApplicantGrievancesController {
+  constructor(
+    private readonly s: GrievancesService,
+    private readonly limiter: RateLimiter,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
+
+  private who(q: Record<string, unknown>, meta: RequestMeta) {
+    this.limiter.check(`grievance:${meta.ip ?? 'unknown'}`, this.config.AUTH_RATE_LIMIT_PER_MINUTE);
+    const { no, token } = parse(statusQuery, q);
+    return [no, sha256(token)] as const;
+  }
+
+  @Public() @Get('categories')
+  async categories(@Query() q: Record<string, unknown>, @Meta() meta: RequestMeta) {
+    return { data: (await this.s.applicantList(...this.who(q, meta))).categories };
+  }
+
+  @Public() @Get()
+  async list(@Query() q: Record<string, unknown>, @Meta() meta: RequestMeta) {
+    return { data: (await this.s.applicantList(...this.who(q, meta))).grievances };
+  }
+
+  @Public() @Post()
+  raise(@Query() q: Record<string, unknown>, @Meta() meta: RequestMeta, @Body() b: unknown) {
+    const [no, hash] = this.who(q, meta);
+    return this.s.applicantRaise(no, hash, parse(S.raisePost, b));
+  }
+
+  @Public() @Get(':gid')
+  one(@Query() q: Record<string, unknown>, @Meta() meta: RequestMeta, @Param('gid') gid: string) {
+    const [no, hash] = this.who(q, meta);
+    return this.s.applicantOne(no, hash, parseId(gid));
+  }
+
+  @Public() @Post(':gid/replies') @HttpCode(200)
+  reply(@Query() q: Record<string, unknown>, @Meta() meta: RequestMeta, @Param('gid') gid: string, @Body() b: unknown) {
+    const [no, hash] = this.who(q, meta);
+    return this.s.applicantReply(no, hash, parseId(gid), parse(S.replyPost, b).body);
+  }
+
+  @Public() @Post(':gid/respond') @HttpCode(200)
+  respond(@Query() q: Record<string, unknown>, @Meta() meta: RequestMeta, @Param('gid') gid: string, @Body() b: unknown) {
+    const [no, hash] = this.who(q, meta);
+    return this.s.applicantRespond(no, hash, parseId(gid), parse(S.respondPost, b));
   }
 }
 

@@ -29,28 +29,42 @@ interface Category {
 }
 
 /** The person's own grievances: a student's in the portal, a member of staff's in My HR. */
-export function MyGrievanceList({ base, linkPrefix, who }: { base: string; linkPrefix: string; who: 'student' | 'staff' }) {
-  const r = useResource<{ data: Mine[] }>(base);
+export function MyGrievanceList({
+  base, linkPrefix, who, q = '', onOpen,
+}: {
+  base: string;
+  linkPrefix: string;
+  who: 'student' | 'staff' | 'applicant';
+  /** A query string added to every request (an applicant's number and tracking code). */
+  q?: string;
+  /** Opens a grievance on the same page instead of following a link. */
+  onOpen?: (id: string) => void;
+}) {
+  const r = useResource<{ data: Mine[] }>(`${base}${q}`);
   const [raising, setRaising] = useState(false);
   if (r.error) return <Alert>{errorText(r.error)}</Alert>;
   if (!r.data) return <p className="text-sm text-muted">Loading…</p>;
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <h1 className="text-lg font-semibold text-navy">Grievances</h1>
+        {who === 'applicant' ? <h2 className="font-semibold text-navy">Grievances</h2> : <h1 className="text-lg font-semibold text-navy">Grievances</h1>}
         {!raising ? <Button onClick={() => setRaising(true)}>Raise a grievance</Button> : null}
       </div>
       <p className="text-sm text-muted">
-        {who === 'staff' ? 'Tell the institution about a problem at work.' : 'Tell the college about a problem.'} You can follow what is done about it here, and you can ask for your name to be kept confidential.
+        {who === 'staff' ? 'Tell the institution about a problem at work.' : who === 'applicant' ? 'Tell the college about a problem with your admission.' : 'Tell the college about a problem.'} You can follow what is done about it here, and you can ask for your name to be kept confidential.
       </p>
-      {raising ? <RaiseForm base={base} linkPrefix={linkPrefix} onCancel={() => setRaising(false)} /> : null}
+      {raising ? <RaiseForm base={base} q={q} open={(id) => (onOpen ? onOpen(id) : undefined)} linkPrefix={onOpen ? null : linkPrefix} onCancel={() => setRaising(false)} /> : null}
       {!r.data.data.length ? (
         <p className="text-sm text-muted">You have not raised any grievances.</p>
       ) : (
         <ul aria-label="My grievances" className="divide-y divide-line rounded-lg border border-line bg-white">
           {r.data.data.map((g) => (
             <li key={g.id} aria-label={g.subject}>
-              <Link href={`${linkPrefix}/${g.id}`} className="block p-4 hover:bg-surface">
+              <Link
+                href={onOpen ? '#' : `${linkPrefix}/${g.id}`}
+                onClick={onOpen ? (ev) => { ev.preventDefault(); onOpen(g.id); } : undefined}
+                className="block p-4 hover:bg-surface"
+              >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="font-medium text-brand">{g.subject}</p>
@@ -71,9 +85,9 @@ export function MyGrievanceList({ base, linkPrefix, who }: { base: string; linkP
   );
 }
 
-function RaiseForm({ base, linkPrefix, onCancel }: { base: string; linkPrefix: string; onCancel: () => void }) {
+function RaiseForm({ base, q, linkPrefix, open, onCancel }: { base: string; q: string; linkPrefix: string | null; open: (id: string) => void; onCancel: () => void }) {
   const router = useRouter();
-  const cats = useResource<{ data: Category[] }>(`${base}/categories`);
+  const cats = useResource<{ data: Category[] }>(`${base}/categories${q}`);
   const [v, setV] = useState({ categoryId: '', subject: '', description: '', confidential: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -83,8 +97,9 @@ function RaiseForm({ base, linkPrefix, onCancel }: { base: string; linkPrefix: s
     setBusy(true);
     setError(null);
     try {
-      const g = await post<{ id: string }>(base, { ...v, confidential: !!cat?.allowConfidential && v.confidential });
-      router.push(`${linkPrefix}/${g.id}`);
+      const g = await post<{ id: string }>(`${base}${q}`, { ...v, confidential: !!cat?.allowConfidential && v.confidential });
+      if (linkPrefix) router.push(`${linkPrefix}/${g.id}`);
+      else open(g.id);
     } catch (err) {
       setError(errorText(err));
       setBusy(false);
@@ -159,8 +174,16 @@ interface Detail {
 }
 
 /** One of the person's own grievances. Files can be attached where the caller allows it. */
-export function MyGrievanceDetail({ url, backHref, files }: { url: string; backHref: string; files: boolean }) {
-  const r = useResource<Detail>(url);
+export function MyGrievanceDetail({
+  url, backHref, files, q = '', onBack,
+}: {
+  url: string;
+  backHref: string;
+  files: boolean;
+  q?: string;
+  onBack?: () => void;
+}) {
+  const r = useResource<Detail>(`${url}${q}`);
   const [text, setText] = useState('');
   const [mode, setMode] = useState<'reply' | 'reopen' | 'close' | 'withdraw' | null>(null);
   const [rating, setRating] = useState('');
@@ -195,9 +218,9 @@ export function MyGrievanceDetail({ url, backHref, files }: { url: string; backH
     setBusy(true);
     setError(null);
     try {
-      if (mode === 'reply') await post(`${url}/replies`, { body: text });
+      if (mode === 'reply') await post(`${url}/replies${q}`, { body: text });
       else
-        await post(`${url}/respond`, {
+        await post(`${url}/respond${q}`, {
           action: mode,
           ...(text.trim() ? { body: text } : {}),
           ...(mode === 'close' && rating ? { satisfaction: Number(rating) } : {}),
@@ -216,7 +239,11 @@ export function MyGrievanceDetail({ url, backHref, files }: { url: string; backH
   return (
     <div className="space-y-4">
       <p className="text-sm">
-        <Link href={backHref} className="text-brand hover:underline">
+        <Link
+          href={onBack ? '#' : backHref}
+          onClick={onBack ? (ev) => { ev.preventDefault(); onBack(); } : undefined}
+          className="text-brand hover:underline"
+        >
           Grievances
         </Link>
       </p>
