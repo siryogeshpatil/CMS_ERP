@@ -1,5 +1,7 @@
 'use client';
 
+import QRCode from 'qrcode';
+import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui';
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -38,6 +40,31 @@ export interface ReceiptData {
   studentName: string;
   enrolmentNo: string;
   batchCode: string;
+  /** Printed with a QR code so anyone shown the receipt can check it online. */
+  verifyCode?: string;
+}
+
+/** A QR code linking to the public check page for this receipt, and the code to type there. */
+function ReceiptCheck({ number, code }: { number: string; code: string }) {
+  const [qr, setQr] = useState<string | null>(null);
+  const [origin, setOrigin] = useState('');
+  useEffect(() => {
+    const url = `${window.location.origin}/verify?number=${encodeURIComponent(number)}&code=${encodeURIComponent(code)}`;
+    setOrigin(window.location.origin);
+    void QRCode.toDataURL(url, { margin: 1, width: 160 }).then(setQr);
+  }, [number, code]);
+  return (
+    <div aria-label="Check this receipt" className="mt-4 flex items-center gap-3 border-t border-line pt-3 text-xs text-muted">
+      {qr ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={qr} alt="QR code to check this receipt online" width={80} height={80} />
+      ) : null}
+      <p>
+        Check that this receipt is genuine: scan the code, or open {origin}/verify and enter the receipt number with check code{' '}
+        <span className="font-mono font-semibold text-ink">{code}</span>.
+      </p>
+    </div>
+  );
 }
 
 /** A receipt as it prints: one page, no navigation. */
@@ -72,6 +99,7 @@ export function Receipt({ r }: { r: ReceiptData }) {
       </dl>
       <p className="mt-4 border-t border-line pt-3 text-right text-lg font-semibold text-navy">Amount received: {rupees(r.amount)}</p>
       <p className="text-right text-muted">Balance on this invoice now: {rupees(r.balanceAfter)}</p>
+      {r.verifyCode ? <ReceiptCheck number={r.receiptNo} code={r.verifyCode} /> : null}
     </article>
   );
 }

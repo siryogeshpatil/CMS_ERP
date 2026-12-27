@@ -168,6 +168,15 @@ describe('payments and receipts', () => {
     const again = await instA.post(url, { amount: 10000, mode: 'upi', reference: 'UPI-4471', paidOn: day(-1) });
     expect(again.body.receiptNo).toMatch(/\/RCT\/\d{4}\/00002$/);
     expect((await inv('s1'))).toMatchObject({ paid: 10000, balance: 27000.5 });
+
+    // Anyone shown a receipt can check it online with the code printed on it; a cancelled one says so.
+    const check = (number: string, code: string) => request(t.http).get('/api/v1/public/verify').query({ number, code });
+    expect(again.body.verifyCode).toMatch(/^[0-9A-F]{12}$/);
+    const ok = await check(again.body.receiptNo, again.body.verifyCode);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toMatchObject({ kind: 'fee receipt', number: again.body.receiptNo, issuedTo: 'Asha Rao', cancelled: false, details: { Amount: '₹10,000.00' } });
+    expect((await check(c.body.receiptNo, c.body.verifyCode)).body).toMatchObject({ cancelled: true, cancelledOn: expect.any(String) });
+    expect((await check(again.body.receiptNo, c.body.verifyCode)).status).toBe(404);
   });
 });
 
