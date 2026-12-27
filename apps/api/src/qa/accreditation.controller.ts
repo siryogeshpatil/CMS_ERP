@@ -7,6 +7,7 @@ import * as S from './accreditation.schemas';
 import { AccreditationService } from './accreditation.service';
 import { SOURCES } from './sources';
 import { toCsv, toPdf, toXlsx } from '../rpt/export';
+import { loadIndicFonts } from '../rpt/pdf-text';
 
 const ALL = ['qa.framework.manage', 'qa.data.view', 'qa.data.manage', 'qa.data.verify'];
 const DATA = ['qa.data.view', 'qa.data.manage', 'qa.data.verify'];
@@ -132,6 +133,7 @@ export class AccreditationController {
   async export(@Access() a: AccessContext, @Query() q: Record<string, unknown>, @Res({ passthrough: true }) res: Response) {
     const { format, ...rest } = parse(S.exportQuery, q);
     const t = await this.s.exportTable(a, rest);
+    if (format === 'pdf') await loadIndicFonts();
     const content = format === 'pdf' ? toPdf(t) : format === 'csv' ? toCsv(t) : toXlsx(t);
     const type = { pdf: 'application/pdf', csv: 'text/csv; charset=utf-8', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }[format];
     const name = t.title.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 100).toLowerCase();

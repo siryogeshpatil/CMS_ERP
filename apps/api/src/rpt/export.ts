@@ -6,6 +6,7 @@ import type { PdfImage } from './image';
 import { deflateRawSync } from 'node:zlib';
 import type { Column } from './catalogue';
 import type { Chart } from './charts';
+import { PdfText, pdfString, widthOf } from './pdf-text';
 
 export interface Table {
   title: string;
@@ -327,45 +328,9 @@ function chartParts(charts: Chart[], sheetName: string) {
 
 // ------------------------------------------------------------------ PDF
 
-// Glyph widths (per 1000 em) of the standard Helvetica fonts for characters 32 to 126.
-const HELV = [
-  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584,
-  556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278,
-  469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260,
-  334, 584,
-];
-const HELV_BOLD = [
-  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584,
-  611, 975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333,
-  584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280,
-  389, 584,
-];
+export { pdfString, widthOf, winAnsi } from './pdf-text';
 
-/** Text the standard PDF fonts can show (WinAnsi): the rupee sign becomes "Rs", other characters outside Latin-1 become "?". */
-export function winAnsi(s: string): string {
-  return s
-    .normalize('NFC')
-    .replaceAll('₹', 'Rs ')
-    .replaceAll('’', "'")
-    .replaceAll('‘', "'")
-    .replaceAll('“', '"')
-    .replaceAll('”', '"')
-    .replaceAll('–', '-')
-    .replaceAll('—', '-')
-    .replaceAll('…', '...')
-    .replace(/[^\u0020-\u007E\u00A0-\u00FF]/g, '?');
-}
-
-export const widthOf = (s: string, size: number, bold = false) => {
-  const w = bold ? HELV_BOLD : HELV;
-  let total = 0;
-  for (const ch of s) {
-    const c = ch.charCodeAt(0);
-    total += c >= 32 && c <= 126 ? w[c - 32] : 556;
-  }
-  return (total * size) / 1000;
-};
-
+/** Latin text cut short with "..." to fit a width (for the PDFs that use only Helvetica). */
 export function fit(s: string, width: number, size: number, bold = false): string {
   if (widthOf(s, size, bold) <= width) return s;
   let out = s;
@@ -373,7 +338,6 @@ export function fit(s: string, width: number, size: number, bold = false): strin
   return `${out}...`;
 }
 
-export const pdfString = (s: string) => `(${s.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)')})`;
 
 /** A landscape A4 table: title, filters, a repeated header row, and page numbers. */
 export function toPdf(t: Table): Buffer {
@@ -383,27 +347,29 @@ export function toPdf(t: Table): Buffer {
   const size = 8;
   const lineH = 12;
   const usable = W - 2 * M;
-  const cells = t.rows.map((r) => t.columns.map((c) => winAnsi(text(c, r[c.key]))));
-  const labels = t.columns.map((c) => winAnsi(c.label));
+  // Text is drawn through PdfText, which shows Devanagari in an embedded font and the rest in Helvetica.
+  const pt = new PdfText();
+  const cells = t.rows.map((r) => t.columns.map((c) => text(c, r[c.key])));
+  const labels = t.columns.map((c) => c.label);
   // Column widths: by the widest content (sampled), shrunk to fit the page.
-  const natural = t.columns.map((_, i) => Math.max(widthOf(labels[i], size, true), ...cells.slice(0, 300).map((r) => widthOf(r[i], size))) + 8);
+  const natural = t.columns.map((_, i) => Math.max(pt.width(labels[i], size, true), ...cells.slice(0, 300).map((r) => pt.width(r[i], size))) + 8);
   const sum = natural.reduce((a, b) => a + b, 0);
   const widths = sum <= usable ? natural : natural.map((w) => Math.max(30, (w * usable) / sum));
   const right = t.columns.map((c) => c.type !== 'text' && c.type !== 'date');
 
   const pages: string[] = [];
   const top = H - M;
-  const headerLines = [winAnsi(t.title), ...t.subtitle.map(winAnsi)];
+  const headerLines = [t.title, ...t.subtitle];
   let ops: string[] = [];
   let y = 0;
   const startPage = (first: boolean) => {
     ops = [];
     y = top;
     if (first) {
-      ops.push(`BT /F2 14 Tf ${M} ${y - 14} Td ${pdfString(fit(headerLines[0], usable, 14, true))} Tj ET`);
+      ops.push(pt.draw(pt.fit(headerLines[0], usable, 14, true), M, y - 14, 14, true));
       y -= 24;
       for (const l of headerLines.slice(1)) {
-        ops.push(`BT /F1 9 Tf ${M} ${y - 9} Td ${pdfString(fit(l, usable, 9))} Tj ET`);
+        ops.push(pt.draw(pt.fit(l, usable, 9), M, y - 9, 9));
         y -= 13;
       }
       y -= 6;
@@ -411,9 +377,9 @@ export function toPdf(t: Table): Buffer {
     // Header row with a rule under it.
     let x = M;
     for (let i = 0; i < labels.length; i++) {
-      const s = fit(labels[i], widths[i] - 6, size, true);
-      const tx = right[i] ? x + widths[i] - 3 - widthOf(s, size, true) : x + 3;
-      ops.push(`BT /F2 ${size} Tf ${tx.toFixed(2)} ${(y - size - 2).toFixed(2)} Td ${pdfString(s)} Tj ET`);
+      const s = pt.fit(labels[i], widths[i] - 6, size, true);
+      const tx = right[i] ? x + widths[i] - 3 - pt.width(s, size, true) : x + 3;
+      ops.push(pt.draw(s, tx, y - size - 2, size, true));
       x += widths[i];
     }
     y -= lineH + 2;
@@ -429,20 +395,22 @@ export function toPdf(t: Table): Buffer {
     }
     let x = M;
     for (let i = 0; i < row.length; i++) {
-      const s = fit(row[i], widths[i] - 6, size);
-      const tx = right[i] ? x + widths[i] - 3 - widthOf(s, size) : x + 3;
-      if (s) ops.push(`BT /F1 ${size} Tf ${tx.toFixed(2)} ${(y - size - 1).toFixed(2)} Td ${pdfString(s)} Tj ET`);
+      const s = pt.fit(row[i], widths[i] - 6, size);
+      const tx = right[i] ? x + widths[i] - 3 - pt.width(s, size) : x + 3;
+      if (s) ops.push(pt.draw(s, tx, y - size - 1, size));
       x += widths[i];
     }
     y -= lineH;
   }
   pages.push(ops.join('\n'));
-  pages.push(...chartPages(t.charts ?? [], W, H, M));
+  pages.push(...chartPages(t.charts ?? [], W, H, M, pt));
 
   return assemble(
     pages.map((body, i) => `${body}\nBT /F1 8 Tf ${W - M - 60} ${M - 12} Td ${pdfString(`Page ${i + 1} of ${pages.length}`)} Tj ET`),
     W,
     H,
+    [],
+    pt,
   );
 }
 
@@ -450,7 +418,7 @@ const chartValue = (c: Chart, v: number) =>
   c.valueType === 'money' ? `Rs ${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}` : c.valueType === 'percent' ? `${v}%` : v.toLocaleString('en-IN');
 
 /** Horizontal bar charts, one under another, in the brand blue, each bar labelled with its value. */
-function chartPages(charts: Chart[], W: number, H: number, M: number): string[] {
+function chartPages(charts: Chart[], W: number, H: number, M: number, pt: PdfText): string[] {
   const pages: string[] = [];
   let ops: string[] = [];
   let y = H - M;
@@ -463,13 +431,13 @@ function chartPages(charts: Chart[], W: number, H: number, M: number): string[] 
       ops = [];
       y = H - M;
     }
-    ops.push(`BT /F2 11 Tf ${M} ${(y - 11).toFixed(2)} Td ${pdfString(fit(winAnsi(c.title), W - 2 * M, 11, true))} Tj ET`);
-    ops.push(`BT /F1 8 Tf ${M} ${(y - 24).toFixed(2)} Td ${pdfString(fit(winAnsi(c.unit), W - 2 * M, 8))} Tj ET`);
+    ops.push(pt.draw(pt.fit(c.title, W - 2 * M, 11, true), M, y - 11, 11, true));
+    ops.push(pt.draw(pt.fit(c.unit, W - 2 * M, 8), M, y - 24, 8));
     y -= 34;
     const max = Math.max(...c.bars.map((b) => b.value), 0) || 1;
     for (const b of c.bars) {
       const w = Math.max(b.value > 0 ? 1 : 0, (b.value / max) * barMax);
-      ops.push(`BT /F1 8 Tf ${M} ${(y - 9).toFixed(2)} Td ${pdfString(fit(winAnsi(b.label), labelW - 8, 8))} Tj ET`);
+      ops.push(pt.draw(pt.fit(b.label, labelW - 8, 8), M, y - 9, 8));
       if (w > 0) ops.push(`0.169 0.365 0.71 rg ${M + labelW} ${(y - 11).toFixed(2)} ${w.toFixed(2)} 11 re f 0 g`);
       ops.push(`BT /F1 8 Tf ${(M + labelW + w + 4).toFixed(2)} ${(y - 9).toFixed(2)} Td ${pdfString(chartValue(c, b.value))} Tj ET`);
       y -= 16;
@@ -481,7 +449,7 @@ function chartPages(charts: Chart[], W: number, H: number, M: number): string[] 
 }
 
 /** Writes a PDF of pages of content streams in Helvetica (/F1) and Helvetica-Bold (/F2). */
-export function assemble(pages: string[], W: number, H: number, images: PdfImage[] = []): Buffer {
+export function assemble(pages: string[], W: number, H: number, images: PdfImage[] = [], text?: PdfText): Buffer {
   // 1 catalog, 2 pages, 3 font, 4 bold font, then a page and its content per page.
   const objects: string[] = [];
   const pageIds = pages.map((_, i) => 5 + i * 2);
@@ -496,9 +464,14 @@ export function assemble(pages: string[], W: number, H: number, images: PdfImage
     objects[imageIds[i]] =
       `<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} ${img.dict} /Length ${img.data.length} >>\nstream\n${img.data.toString('latin1')}\nendstream`;
   });
+  // Embedded Devanagari fonts, if the text used any, come last as /F3 and /F4.
+  const embedded = text?.fontObjects(5 + pages.length * 2 + images.length) ?? { objects: [], resources: '' };
+  embedded.objects.forEach((o, i) => {
+    objects[5 + pages.length * 2 + images.length + i] = o;
+  });
   pages.forEach((content, i) => {
     objects[pageIds[i]] =
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xobjects} >> /Contents ${pageIds[i] + 1} 0 R >>`;
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R${embedded.resources} >>${xobjects} >> /Contents ${pageIds[i] + 1} 0 R >>`;
     objects[pageIds[i] + 1] = `<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`;
   });
   let out = '%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n';

@@ -7,6 +7,7 @@ import { uuid } from '../common/validation';
 import { type FilterKey, GROUPED, REPORTS, type ReportDef } from './catalogue';
 import { buildCharts } from './charts';
 import { type Table, toCsv, toPdf, toXlsx } from './export';
+import { loadIndicFonts } from './pdf-text';
 
 /** At most this many rows in one run or export; the result says when there were more. */
 export const MAX_ROWS = 10000;
@@ -182,6 +183,7 @@ export class ReportsService {
         rows: data,
         charts: result.charts,
       };
+      if (q.format === 'pdf') await loadIndicFonts();
       const content = q.format === 'csv' ? toCsv(table) : q.format === 'xlsx' ? toXlsx(table) : toPdf(table);
       const date = new Date().toISOString().slice(0, 10);
       return {
