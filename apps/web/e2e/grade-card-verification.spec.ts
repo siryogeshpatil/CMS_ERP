@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
 
-// Runs last. An employer holding Rohan's grade card, printed in the grade card stories, scans
+// Runs after the certificate check stories. An employer holding Rohan's grade card, printed in the grade card stories, scans
 // its QR code on a phone without signing in and sees the result it shows.
 test('anyone checks a grade card online from its QR code', async ({ browser }) => {
   const db = new pg.Client({ connectionString: 'postgres://ucmaqs_owner:ucmaqs_owner_dev@localhost:5432/ucmaqs_e2e' });
