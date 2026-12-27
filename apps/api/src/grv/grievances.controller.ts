@@ -115,6 +115,20 @@ export class MyStaffGrievancesController {
     return this.s.staffOne(a, parseId(id), parseId(gid));
   }
 
+  /** The request body is the file itself; X-File-Name carries its URL-encoded name. */
+  @Post(':gid/files')
+  addFile(@Access() a: AccessContext, @Param('staffId') id: string, @Param('gid') gid: string, @Req() req: Request, @Headers('x-file-name') name?: string) {
+    return this.s.staffAddFile(a, parseId(id), parseId(gid), req.body, name);
+  }
+
+  @Get(':gid/files/:fid')
+  async myFile(
+    @Access() a: AccessContext, @Param('staffId') id: string, @Param('gid') gid: string, @Param('fid') fid: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return download(res, await this.s.staffFile(a, parseId(id), parseId(gid), parseId(fid)));
+  }
+
   @Post(':gid/replies') @HttpCode(200)
   reply(@Access() a: AccessContext, @Param('staffId') id: string, @Param('gid') gid: string, @Body() b: unknown) {
     return this.s.staffReply(a, parseId(id), parseId(gid), parse(S.replyPost, b).body);

@@ -31,5 +31,5 @@ function Inner() {
         .
       </Alert>
     );
-  return <MyGrievanceDetail url={`/me/hr/${staffId}/grievances/${id}`} backHref="/my-hr/grievances" files={false} />;
+  return <MyGrievanceDetail url={`/me/hr/${staffId}/grievances/${id}`} backHref="/my-hr/grievances" files />;
 }

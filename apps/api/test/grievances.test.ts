@@ -432,4 +432,22 @@ describe('grievances from staff', () => {
     const w2 = await support.post(`${base}/${g.body.id}/respond`, { action: 'withdraw', body: 'Sorted out with the head of department.' });
     expect(w2.body.status).toBe('closed');
   });
+
+  it('a teacher attaches a file, which the office downloads and no other staff member can reach', async () => {
+    const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+    const staffId = await owner(async (c) => (await c.query(`select id from hrm.staff where employee_code = 'GRV-T1'`)).rows[0].id as string);
+    const base = `/me/hr/${staffId}/grievances`;
+    const g = (await faculty.post(base, { categoryId: ids.fac, subject: 'Leaking roof', description: 'Water drips onto the desks in room 9 when it rains.' })).body;
+    const send = (c: Client, url: string) =>
+      c.agent.post(`/api/v1${url}`).set('X-CSRF-Token', c.csrf).set('Content-Type', 'application/octet-stream').set('X-File-Name', encodeURIComponent('Room 9.pdf')).send(PDF);
+    expect((await send(support, `${base}/${g.id}/files`)).status).toBe(404);
+    const r = await send(faculty, `${base}/${g.id}/files`);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body.files).toEqual([expect.objectContaining({ name: 'Room 9.pdf', kind: 'pdf' })]);
+    const fid = r.body.files[0].id as string;
+    expect((await faculty.agent.get(`/api/v1${base}/${g.id}/files/${fid}`)).status).toBe(200);
+    expect((await support.agent.get(`/api/v1${base}/${g.id}/files/${fid}`)).status).toBe(404);
+    expect((await instA.agent.get(`/api/v1/grievances/${g.id}/files/${fid}`)).status).toBe(200);
+    expect((await faculty.get(`${base}/${g.id}`)).body.files).toHaveLength(1);
+  });
 });

@@ -273,7 +273,36 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** The student attaches a file (a photo, a receipt); checked by its contents, stored with no uploader. */
-  async addFile(access: AccessContext, enrolmentId: string, id: string, content: unknown, rawName: string | undefined) {
+  addFile(access: AccessContext, enrolmentId: string, id: string, content: unknown, rawName: string | undefined) {
+    return this.attach(access, content, rawName, async (tx, f) => {
+      await tx.query('select portal.grievance_add_file($1, $2, $3, $4, $5, $6, $7, $8)', [enrolmentId, id, f.name, f.kind, f.mediaType, f.size, f.sha, f.key]);
+      return this.myDetail(tx, enrolmentId, id);
+    });
+  }
+
+  /** A member of staff attaches a file to their own grievance, as a student does. */
+  staffAddFile(access: AccessContext, staffId: string, id: string, content: unknown, rawName: string | undefined) {
+    return this.attach(access, content, rawName, async (tx, f) => {
+      await tx.query('select grv.staff_grievance_add_file($1, $2, $3, $4, $5, $6, $7, $8)', [staffId, id, f.name, f.kind, f.mediaType, f.size, f.sha, f.key]);
+      return this.staffDetail(tx, staffId, id);
+    });
+  }
+
+  staffFile(access: AccessContext, staffId: string, id: string, fileId: string) {
+    return this.mine(access, async (tx) => {
+      const { rows } = await tx.query(
+        `select storage_key as "key", media_type as "mediaType", original_name as "name" from grv.my_staff_grievance_file($1, $2, $3)`,
+        [staffId, id, fileId],
+      );
+      if (!rows[0]) throw notFound('File');
+      return { ...rows[0], content: await this.store.read(rows[0].key) };
+    });
+  }
+
+  private async attach<T>(
+    access: AccessContext, content: unknown, rawName: string | undefined,
+    save: (tx: Tx, f: { name: string; kind: string; mediaType: string; size: number; sha: string; key: string }) => Promise<T>,
+  ) {
     if (!Buffer.isBuffer(content) || content.length === 0) throw unprocessable('No file', [{ path: 'file', message: 'send the file contents as the request body' }]);
     const found = detect(content);
     if (!found) throw unprocessable('Unknown file type', [{ path: 'file', message: 'this is not a PDF, Word, Excel, PowerPoint, OpenDocument text, PNG, JPEG, plain text or zip file' }]);
@@ -281,10 +310,7 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
     const sha = createHash('sha256').update(content).digest('hex');
     const key = await this.store.put(content);
     try {
-      return await this.mine(access, async (tx) => {
-        await tx.query('select portal.grievance_add_file($1, $2, $3, $4, $5, $6, $7, $8)', [enrolmentId, id, name, found.kind, found.mediaType, content.length, sha, key]);
-        return this.myDetail(tx, enrolmentId, id);
-      });
+      return await this.mine(access, (tx) => save(tx, { name, kind: found.kind, mediaType: found.mediaType, size: content.length, sha, key }));
     } catch (e) {
       await this.store.discard(key);
       throw e;
@@ -381,7 +407,8 @@ export class GrievancesService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async staffDetail(tx: Tx, staffId: string, id: string) {
-    return (await tx.query('select grv.my_staff_grievance($1, $2) as x', [staffId, id])).rows[0].x;
+    const g = (await tx.query('select grv.my_staff_grievance($1, $2) as x', [staffId, id])).rows[0].x;
+    return { ...g, files: (await tx.query('select grv.my_staff_grievance_files($1, $2) as x', [staffId, id])).rows[0].x };
   }
 
   // ------------------------------------------------------------ helpers
