@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { MFA_FILE, OUTBOX } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
@@ -13,6 +13,9 @@ const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const asAdmin = (page: Page) => signIn(page, E2E.admin.email, E2E.admin.password, readFileSync(MFA_FILE, 'utf8').trim());
 const faculty = { email: 'faculty.one@demo.test', password: 'Teach-Securely-2026!' };
 const COLLEGE = 'Demo Arts and Commerce College';
+
+// Faculty One's row for announcement news; the log also lists the invite sent when the account was made.
+const newsRow = (log: Locator) => log.getByRole('row', { name: /Faculty One/ }).filter({ hasNotText: 'Account invite' });
 
 test('the office writes an email template for announcements', async ({ page }) => {
   await asAdmin(page);
@@ -60,8 +63,8 @@ test('the next staff announcement is emailed to Faculty One', async ({ page }) =
   await page.getByRole('button', { name: 'Send queued now' }).click();
   await expect(page.getByRole('status').filter({ hasText: /Sent \d+/ })).toBeVisible();
   await page.getByLabel('Status').selectOption('sent');
-  await expect(log.getByRole('row', { name: /Faculty One/ })).toContainText('Sent');
-  await expect(log.getByRole('row', { name: /Faculty One/ })).toContainText('f***@demo.test');
+  await expect(newsRow(log)).toContainText('Sent');
+  await expect(newsRow(log)).toContainText('f***@demo.test');
 
   const mails = readdirSync(OUTBOX)
     .filter((f) => f.endsWith(`-email-${faculty.email}.txt`))
@@ -86,6 +89,6 @@ test('Faculty One turns announcement emails off, and the log shows why the next 
   await announce(page, 'Library open late on Friday');
   const log = await openLog(page);
   await page.getByLabel('Status').selectOption('skipped');
-  await expect(log.getByRole('row', { name: /Faculty One/ })).toHaveCount(1);
-  await expect(log.getByRole('row', { name: /Faculty One/ })).toContainText('turned off by the user');
+  await expect(newsRow(log)).toHaveCount(1);
+  await expect(newsRow(log)).toContainText('turned off by the user');
 });

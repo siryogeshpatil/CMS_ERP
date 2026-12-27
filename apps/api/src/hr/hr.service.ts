@@ -408,7 +408,7 @@ export class HrService {
    * at the institution, the staff profile and the highest qualification. Invites go out after the commit.
    */
   async importStaff(access: AccessContext, institutionId: string, rows: ImportedStaff[], after: (tx: Tx, ids: string[]) => Promise<void>) {
-    const invites: { email: string; token: string }[] = [];
+    const invites: { userId: string; email: string; token: string }[] = [];
     const ids = await this.db.tx(access, async (tx) => {
       const ctx = await this.importContext(tx, access, institutionId);
       const accounts = await this.importAccounts(tx, institutionId, rows.map((r) => r.email));
@@ -422,7 +422,7 @@ export class HrService {
           if (!assignment) throw invalid(`${r.email} has no account; give a role so one can be created`);
           const { user, token } = await this.iam.inviteIn(tx, access, { email: r.email, displayName: r.name, ...(r.mobile ? { mobile: r.mobile } : {}), assignment });
           userId = user.id;
-          invites.push({ email: r.email, token });
+          invites.push({ userId: user.id as string, email: r.email, token });
         } else {
           if (await this.isStudentOnly(tx, userId, institutionId)) throw invalid(`${r.email} belongs to a student`);
           if (assignment && !accounts.get(r.email)!.roleKeys.includes(`${assignment.roleId}:${scopeId}`)) await this.iam.assignIn(tx, access, { ...assignment, userId });
@@ -441,7 +441,7 @@ export class HrService {
       await after(tx, out);
       return out;
     });
-    for (const i of invites) await this.iam.sendInvite(i.email, i.token);
+    for (const i of invites) await this.iam.sendInvite(i.userId, i.email, i.token);
     return ids;
   }
 

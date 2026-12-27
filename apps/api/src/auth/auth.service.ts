@@ -15,7 +15,7 @@ import {
   verifyPassword,
   verifyTotp,
 } from './crypto';
-import { Mailer } from './mailer';
+import { AccountMail } from '../ntf/account-mail.service';
 
 export interface RequestMeta {
   requestId: string;
@@ -51,7 +51,7 @@ export class AuthService {
   constructor(
     private readonly db: DbService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
-    private readonly mailer: Mailer,
+    private readonly mail: AccountMail,
   ) {}
 
   // -------------------------------------------------------------------------
@@ -357,7 +357,8 @@ export class AuthService {
     });
     if (userId) {
       await this.logEvent(userId, 'auth.password_reset_requested', {}, meta);
-      await this.mailer.send({ to: email, template: 'password_reset', data: { token } });
+      // A failed send is recorded in the delivery log; the answer stays the same, so it reveals nothing about the account.
+      await this.mail.send(userId, email, 'password_reset', token).catch(() => undefined);
     }
   }
 

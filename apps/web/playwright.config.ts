@@ -96,6 +96,7 @@ export default defineConfig({
     { name: 'identity-cards', testMatch: 'identity-cards.spec.ts', dependencies: ['hall-ticket-photo'] },
     { name: 'library-labels', testMatch: 'library-labels.spec.ts', dependencies: ['identity-cards'] },
     { name: 'catalogue-import', testMatch: 'catalogue-import.spec.ts', dependencies: ['library-labels'] },
+    { name: 'account-email-log', testMatch: 'account-email-log.spec.ts', dependencies: ['catalogue-import'] },
   ],
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

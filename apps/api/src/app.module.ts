@@ -4,6 +4,7 @@ import { AuditController } from './audit/audit.controller';
 import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
 import { DevMailer, Mailer, TransportMailer } from './auth/mailer';
+import { AccountMail } from './ntf/account-mail.service';
 import {
   CurriculumSubjectsController, ProgrammeCategoriesController, ProgrammePeriodsController, ProgrammesController,
   ProgrammeVersionsController, RegulationsController, RegulationVersionsController, SubjectsController,
@@ -329,6 +330,7 @@ export class AppModule {
         { provide: APP_GUARD, useClass: SessionGuard },
         { provide: APP_FILTER, useClass: ProblemFilter },
         DbService,
+        AccountMail,
         RateLimiter,
         AuthService,
         OrgService,

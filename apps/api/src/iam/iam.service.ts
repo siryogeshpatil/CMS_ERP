@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { AccessContext, Target } from '../auth/access';
 import { checkPasswordPolicy } from '../auth/auth.service';
 import { hashPassword, newToken, sha256 } from '../auth/crypto';
-import { Mailer } from '../auth/mailer';
+import { AccountMail } from '../ntf/account-mail.service';
 import { filter, getRow, insertRow, listRows, type TableDef, updateRow } from '../common/crud';
 import { DbService, type Tx } from '../common/db.service';
 import { conflict, forbidden, notFound, unprocessable } from '../common/problem';
@@ -33,7 +33,7 @@ type Row = { id: string; version: number; [k: string]: unknown };
 export class IamService {
   constructor(
     private readonly db: DbService,
-    private readonly mailer: Mailer,
+    private readonly mail: AccountMail,
   ) {}
 
   // ----------------------------------------------------------------- users
@@ -73,7 +73,7 @@ export class IamService {
    */
   async createUser(access: AccessContext, input: S.UserCreate) {
     const { user, token } = await this.db.tx(access, (tx) => this.inviteIn(tx, access, input));
-    await this.sendInvite(user.email as string, token);
+    await this.sendInvite(user.id as string, user.email as string, token);
     return user;
   }
 
@@ -100,8 +100,8 @@ export class IamService {
     return { user, token };
   }
 
-  sendInvite(email: string, token: string) {
-    return this.mailer.send({ to: email, template: 'account_invite', data: { token } });
+  sendInvite(userId: string, email: string, token: string) {
+    return this.mail.send(userId, email, 'account_invite', token);
   }
 
   /** Grants a role in the caller's transaction, with the same checks as a role assignment. */

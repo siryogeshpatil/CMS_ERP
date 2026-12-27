@@ -6,7 +6,7 @@ import { type Cell, readXlsx, writeWorkbook } from '../../api/src/imp/xlsx';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
-// Runs last. The library imports two copies of a new book and one more copy of Wings of Fire (catalogued
+// Runs after the library labels story. The library imports two copies of a new book and one more copy of Wings of Fire (catalogued
 // in the library story) from Excel, and finds them in the catalogue.
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 
