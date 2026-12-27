@@ -1,7 +1,12 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Inject, Param, Patch, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
 import type { Response } from 'express';
+import { statusQuery } from '../adm/admissions.schemas';
 import type { AccessContext } from '../auth/access';
-import { Access, RequirePermission } from '../auth/decorators';
+import type { RequestMeta } from '../auth/auth.service';
+import { sha256 } from '../auth/crypto';
+import { Access, Meta, Public, RequirePermission } from '../auth/decorators';
+import { RateLimiter } from '../auth/rate-limit';
+import { APP_CONFIG, type AppConfig } from '../common/config';
 import { withEtag } from '../common/http';
 import { parse, parseId, parseIfMatch } from '../common/validation';
 import { breachCreate, breachQuery, breachUpdate, decidePost, myContactPost, myRequestPost, PrivacyService, requestQuery, settingsPut } from './privacy.service';
@@ -96,6 +101,39 @@ export class MyStaffPrivacyController {
   @Get('privacy-requests/:id/data')
   async data(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
     return json(res, 'my-personal-data.json', await this.s.staffData(a, parseId(id)));
+  }
+}
+
+/** An applicant's own privacy requests, with the application number and tracking token: no sign-in, rate-limited per IP address. */
+@Controller('public/application-privacy')
+export class ApplicantPrivacyController {
+  constructor(
+    private readonly s: PrivacyService,
+    private readonly limiter: RateLimiter,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
+
+  private who(q: Record<string, unknown>, meta: RequestMeta) {
+    this.limiter.check(`privacy:${meta.ip ?? 'unknown'}`, this.config.AUTH_RATE_LIMIT_PER_MINUTE);
+    const { no, token } = parse(statusQuery, q);
+    return [no, sha256(token)] as const;
+  }
+
+  @Public() @Get()
+  mine(@Query() q: Record<string, unknown>, @Meta() meta: RequestMeta) {
+    return this.s.applicantMine(...this.who(q, meta));
+  }
+
+  @Public() @Post('requests') @HttpCode(201)
+  ask(@Query() q: Record<string, unknown>, @Meta() meta: RequestMeta, @Body() b: unknown) {
+    const [no, hash] = this.who(q, meta);
+    return this.s.applicantAsk(no, hash, parse(myRequestPost, b));
+  }
+
+  @Public() @Get('requests/:id/data')
+  async data(@Param('id') id: string, @Query() q: Record<string, unknown>, @Meta() meta: RequestMeta, @Res({ passthrough: true }) res: Response) {
+    const [no, hash] = this.who(q, meta);
+    return json(res, 'my-application-data.json', await this.s.applicantData(no, hash, parseId(id)));
   }
 }
 

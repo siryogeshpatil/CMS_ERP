@@ -51,7 +51,7 @@ import { AssignmentsService } from './asg/assignments.service';
 import { FileStore } from './files/file-store';
 import { ImportsController } from './imp/import.controller';
 import { ImportService } from './imp/import.service';
-import { MyPrivacyController, MyStaffPrivacyController, PrivacyBreachesController, PrivacyRequestsController, PrivacySettingsController } from './prv/privacy.controller';
+import { MyPrivacyController, MyStaffPrivacyController, ApplicantPrivacyController, PrivacyBreachesController, PrivacyRequestsController, PrivacySettingsController } from './prv/privacy.controller';
 import { PrivacyService } from './prv/privacy.service';
 import { RetentionController } from './prv/retention.controller';
 import { RetentionService } from './prv/retention.service';
@@ -327,7 +327,7 @@ export class AppModule implements OnModuleInit {
         PrivacyRequestsController,
         PrivacyBreachesController,
         MyPrivacyController,
-        MyStaffPrivacyController,
+        MyStaffPrivacyController, ApplicantPrivacyController,
         RetentionController,
       ],
       providers: [

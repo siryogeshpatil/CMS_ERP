@@ -64,14 +64,19 @@ export const breachQuery = z.object({ institutionId: uuid });
 const REQUEST = `
   select r.id, r.version, r.group_id as "groupId", r.institution_id as "institutionId", r.kind, r.details, r.status, r.due_at as "dueAt",
          r.status = 'open' and r.due_at < now() as overdue, r.resolution, r.erased, r.created_at as "createdAt", r.decided_at as "decidedAt",
-         du.display_name as "decidedByName", case when r.staff_id is null then 'student' else 'staff' end as "subject",
+         du.display_name as "decidedByName",
+         case when r.staff_id is not null then 'staff' when r.application_id is not null then 'applicant' else 'student' end as "subject",
          r.student_id as "studentId", s.student_no as "studentNo",
-         case when r.staff_id is null then concat_ws(' ', s.first_name, s.middle_name, s.last_name) else su.display_name::text end as "studentName", e.enrolment_no as "enrolmentNo",
+         case when r.staff_id is not null then su.display_name::text
+              when r.application_id is not null then concat_ws(' ', ap.first_name, ap.middle_name, ap.last_name)
+              else concat_ws(' ', s.first_name, s.middle_name, s.last_name) end as "studentName", e.enrolment_no as "enrolmentNo",
+         r.application_id as "applicationId", ap.application_no::text as "applicationNo",
          r.staff_id as "staffId", st.employee_code::text as "employeeCode", st.designation,
          cc.changes as "contactChanges", cc.applied_at as "contactAppliedAt"
     from prv.requests r left join prv.contact_corrections cc on cc.request_id = r.id
     left join stu.students s on s.id = r.student_id left join stu.enrolments e on e.id = r.enrolment_id
     left join hrm.staff st on st.id = r.staff_id left join iam.users su on su.id = st.user_id
+    left join adm.applications ap on ap.id = r.application_id
     left join iam.users du on du.id = r.decided_by`;
 
 const BREACH_ROW = `
@@ -172,8 +177,8 @@ export class PrivacyService {
         if (r.version !== version) throw precondition();
         if (r.status !== 'open') throw new Problem(409, 'conflict', 'Conflict', 'This request is already decided');
         if (input.erase.length && r.kind !== 'erasure') throw new Problem(422, 'validation', 'Validation failed', 'Only an erasure request erases data');
-        if (input.erase.length && r.subject === 'staff') {
-          throw new Problem(422, 'validation', 'Validation failed', 'Nothing is erased automatically for staff; record in the resolution what was removed or why it is kept');
+        if (input.erase.length && r.subject !== 'student') {
+          throw new Problem(422, 'validation', 'Validation failed', `Nothing is erased automatically for ${r.subject === 'staff' ? 'staff' : 'applicants'}; record in the resolution what was removed or why it is kept`);
         }
         const sid = r.studentId as string;
         const erase = new Set(input.erase);
@@ -310,6 +315,33 @@ export class PrivacyService {
     return this.run(access, async (tx) => (await tx.query('select prv.my_staff_personal_data($1) as d', [requestId])).rows[0].d);
   }
 
+  // ------------------------------------------------------------ applicants (application number and tracking token)
+
+  applicantMine(no: string, tokenHash: string) {
+    return this.pub(async (tx) => (await tx.query('select prv.applicant_privacy($1, $2) as x', [no, tokenHash])).rows[0].x);
+  }
+
+  applicantAsk(no: string, tokenHash: string, input: z.infer<typeof myRequestPost>) {
+    return this.pub(async (tx) => {
+      await tx.query('select prv.applicant_request($1, $2, $3::prv.request_kind, $4)', [no, tokenHash, input.kind, input.details]);
+      return (await tx.query('select prv.applicant_privacy($1, $2) as x', [no, tokenHash])).rows[0].x;
+    });
+  }
+
+  applicantData(no: string, tokenHash: string, requestId: string) {
+    return this.pub(async (tx) => (await tx.query('select prv.applicant_data($1, $2, $3) as d', [no, tokenHash, requestId])).rows[0].d);
+  }
+
+  private pub<T>(fn: (tx: Tx) => Promise<T>) {
+    return this.db.authTx(async (tx) => {
+      try {
+        return await fn(tx);
+      } catch (e) {
+        throw problemOf(e);
+      }
+    });
+  }
+
   // ------------------------------------------------------------ helpers
 
   private async institution(tx: Tx, id: string): Promise<{ groupId: string; institutionId: string }> {
@@ -339,19 +371,25 @@ export class PrivacyService {
         try {
           return await fn(tx);
         } catch (e) {
-          const code = (e as { code?: string }).code;
-          const msg = (e as Error).message ?? '';
-          const nice = msg.charAt(0).toUpperCase() + msg.slice(1);
-          if (code === 'P0002') throw notFound(msg.startsWith('enrolment') ? 'Enrolment' : msg.startsWith('staff') ? 'Staff record' : 'Request');
-          if (code === '55000') throw new Problem(409, 'conflict', 'Conflict', nice);
-          if (code === '23514') throw new Problem(422, 'validation', 'Validation failed', 'The dates or values do not fit together; check them');
-          if (code === '23505') throw new Problem(409, 'conflict', 'Conflict', 'Already set up');
-          throw e;
+          throw problemOf(e);
         }
       },
       { reason },
     );
   }
+}
+
+function problemOf(e: unknown) {
+  const code = (e as { code?: string }).code;
+  const msg = (e as Error).message ?? '';
+  const nice = msg.charAt(0).toUpperCase() + msg.slice(1);
+  if (code === 'P0002') {
+    return notFound(msg.startsWith('enrolment') ? 'Enrolment' : msg.startsWith('staff') ? 'Staff record' : msg.startsWith('application') ? 'Application' : 'Request');
+  }
+  if (code === '55000') return new Problem(409, 'conflict', 'Conflict', nice);
+  if (code === '23514') return new Problem(422, 'validation', 'Validation failed', 'The dates or values do not fit together; check them');
+  if (code === '23505') return new Problem(409, 'conflict', 'Conflict', 'Already set up');
+  return e;
 }
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');
