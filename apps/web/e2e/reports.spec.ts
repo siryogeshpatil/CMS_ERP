@@ -4,8 +4,8 @@ import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
 // Runs after the early-warning stories, so Asha Patil's fees are overdue. The office pulls the
-// fees-outstanding report for the college, checks it on screen and downloads it as CSV, Excel and
-// PDF; Faculty One is not offered fee reports.
+// fees-outstanding report for the college, checks it on screen and downloads it as CSV, Excel (with its
+// charts) and PDF; Faculty One is not offered fee reports.
 test.describe.configure({ mode: 'serial' });
 
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
@@ -52,7 +52,11 @@ test('the office previews fees outstanding and downloads it in three formats', a
   await page.getByRole('link', { name: 'Download Excel' }).click();
   file = await wait;
   expect(file.suggestedFilename()).toMatch(/\.xlsx$/);
-  expect(readFileSync(await file.path()).subarray(0, 2).toString()).toBe('PK');
+  const xlsx = readFileSync(await file.path());
+  expect(xlsx.subarray(0, 2).toString()).toBe('PK');
+  // Its two charts are on a Charts sheet, as Excel charts.
+  expect(xlsx.includes('xl/worksheets/sheet2.xml')).toBe(true);
+  expect(xlsx.includes('xl/charts/chart2.xml')).toBe(true);
 
   wait = page.waitForEvent('download');
   await page.getByRole('link', { name: 'Download PDF' }).click();
