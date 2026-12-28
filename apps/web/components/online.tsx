@@ -120,6 +120,7 @@ export interface OnlineExam {
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
   showAnswers: boolean;
+  resumeCodeRequired: boolean;
   paper: PaperItem[];
   sections: ExamSection[];
   status: string;
@@ -189,6 +190,7 @@ export function ExamDialog({
         shuffleQuestions: e?.shuffleQuestions ?? true,
         shuffleOptions: e?.shuffleOptions ?? true,
         showAnswers: e?.showAnswers ?? false,
+        resumeCodeRequired: e?.resumeCodeRequired ?? false,
       });
     }
   }
@@ -204,6 +206,7 @@ export function ExamDialog({
       closesAt: new Date(s('closesAt')).toISOString(),
       lateGraceMinutes: Number(s('lateGraceMinutes')),
       showAnswers: !!v.showAnswers,
+      resumeCodeRequired: !!v.resumeCodeRequired,
     };
     if (!locked) {
       Object.assign(body, {
@@ -271,6 +274,7 @@ export function ExamDialog({
             ['shuffleQuestions', 'Shuffle questions', locked],
             ['shuffleOptions', 'Shuffle options', locked],
             ['showAnswers', 'Show correct answers with results', false],
+            ['resumeCodeRequired', 'Continuing on another device needs a code from the invigilator', false],
           ].map(([k, label, dis]) => (
             <label key={k as string} className="flex items-center gap-2">
               <input type="checkbox" disabled={dis as boolean} checked={!!v[k as string]} onChange={(e) => set(k as string, e.target.checked)} />

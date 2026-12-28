@@ -1,3 +1,4 @@
+import { createHash, randomInt } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { AccessContext, Target } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
@@ -12,7 +13,7 @@ const VIEW = `
   select e.id, e.version, e.component_id as "componentId", e.batch_id as "batchId", b.code as "batchCode", e.title, e.instructions,
          e.opens_at as "opensAt", e.closes_at as "closesAt", e.duration_minutes as "durationMinutes", e.attempts_allowed as "attemptsAllowed",
          e.score_policy as "scorePolicy", e.late_grace_minutes as "lateGraceMinutes", e.shuffle_questions as "shuffleQuestions",
-         e.shuffle_options as "shuffleOptions", e.show_answers as "showAnswers", e.paper, e.sections, e.status, e.published_at as "publishedAt",
+         e.shuffle_options as "shuffleOptions", e.show_answers as "showAnswers", e.resume_code_required as "resumeCodeRequired", e.paper, e.sections, e.status, e.published_at as "publishedAt",
          e.results_released_at as "resultsReleasedAt", c.name as "componentName", c.max_marks::float8 as "maxMarks",
          c.evaluator_user_id as "evaluatorUserId", s.subject_id as "subjectId", sub.code as "subjectCode", sub.name as "subjectName",
          s.academic_year_id as "academicYearId", onl.question_count(e.paper) as "questionCount",
@@ -29,6 +30,7 @@ const COLUMNS: Record<string, string> = {
   title: 'title', instructions: 'instructions', opensAt: 'opens_at', closesAt: 'closes_at', durationMinutes: 'duration_minutes',
   attemptsAllowed: 'attempts_allowed', scorePolicy: 'score_policy', lateGraceMinutes: 'late_grace_minutes', shuffleQuestions: 'shuffle_questions',
   shuffleOptions: 'shuffle_options', showAnswers: 'show_answers', paper: 'paper', sections: 'sections',
+  resumeCodeRequired: 'resume_code_required',
 };
 const CASTS: Record<string, string> = { scorePolicy: '::onl.score_policy', paper: '::jsonb', sections: '::jsonb' };
 
@@ -107,11 +109,12 @@ export class OnlineExamsService {
       const id = (
         await tx.query(
           `insert into onl.exams (group_id, institution_id, component_id, batch_id, title, instructions, opens_at, closes_at, duration_minutes,
-                                  attempts_allowed, score_policy, late_grace_minutes, shuffle_questions, shuffle_options, show_answers, paper, sections, created_by, updated_by)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::onl.score_policy, $12, $13, $14, $15, $16::jsonb, $18::jsonb, $17, $17) returning id`,
+                                  attempts_allowed, score_policy, late_grace_minutes, shuffle_questions, shuffle_options, show_answers, paper, sections, resume_code_required,
+                                  created_by, updated_by)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::onl.score_policy, $12, $13, $14, $15, $16::jsonb, $18::jsonb, $19, $17, $17) returning id`,
           [b.target.groupId, b.target.institutionId, input.componentId, input.batchId, input.title, input.instructions, input.opensAt, input.closesAt,
            input.durationMinutes, input.attemptsAllowed, input.scorePolicy, input.lateGraceMinutes, input.shuffleQuestions, input.shuffleOptions,
-           input.showAnswers, JSON.stringify(input.paper), access.user.id, JSON.stringify(input.sections)],
+           input.showAnswers, JSON.stringify(input.paper), access.user.id, JSON.stringify(input.sections), input.resumeCodeRequired],
         )
       ).rows[0].id as string;
       return this.viewIn(tx, id);
@@ -273,15 +276,35 @@ export class OnlineExamsService {
     return this.mine(access, 'Exam', async (tx) => (await tx.query('select portal.my_exam($1, $2) as x', [enrolmentId, examId])).rows[0].x);
   }
 
-  start(access: AccessContext, enrolmentId: string, examId: string) {
-    return this.mine(access, 'Exam', async (tx) => {
-      const attemptId = (await tx.query('select portal.start_attempt($1, $2, $3, $4) as id', [enrolmentId, examId, access.sessionId, access.ip])).rows[0].id;
-      return { attemptId };
-    });
+  /** Starts or resumes an attempt; resuming elsewhere may need the invigilator's code (a wrong one is still recorded). */
+  async start(access: AccessContext, enrolmentId: string, examId: string, resumeCode?: string) {
+    const out = await this.mine(access, 'Exam', async (tx) =>
+      (await tx.query('select portal.start_attempt($1, $2, $3, $4, $5) as x', [
+        enrolmentId, examId, access.sessionId, access.ip, resumeCode ? codeHash(examId, enrolmentId, resumeCode) : null,
+      ])).rows[0].x,
+    );
+    if (out.refused === 'code_required') throw resumeCodeNeeded();
+    if (out.refused === 'code_wrong') throw new Problem(409, 'resume-code-wrong', 'Wrong resume code', 'That code is wrong or has expired. Ask your invigilator for a new one.');
+    return { attemptId: out.attemptId as string };
   }
 
   myAttempt(access: AccessContext, enrolmentId: string, attemptId: string) {
-    return this.mine(access, 'Attempt', async (tx) => (await tx.query('select portal.my_attempt($1, $2) as x', [enrolmentId, attemptId])).rows[0].x);
+    return this.mine(access, 'Attempt', async (tx) => {
+      await tx.query('select portal.check_attempt_device($1, $2, $3)', [enrolmentId, attemptId, access.sessionId]);
+      return (await tx.query('select portal.my_attempt($1, $2) as x', [enrolmentId, attemptId])).rows[0].x;
+    });
+  }
+
+  /** A six-digit code that lets the student continue this attempt on another device, once, within 15 minutes. */
+  issueResumeCode(access: AccessContext, id: string, attemptId: string) {
+    return this.db.tx(access, async (tx) => {
+      await this.managed(tx, access, id);
+      const a = (await tx.query('select enrolment_id as "enrolmentId" from onl.attempts where id = $1 and exam_id = $2', [attemptId, id])).rows[0];
+      if (!a) throw notFound('Attempt');
+      const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+      const expiresAt = (await tx.query('select onl.issue_resume_code($1, $2) as t', [attemptId, codeHash(id, a.enrolmentId, code)])).rows[0].t;
+      return { code, expiresAt };
+    });
   }
 
   /** The picture of a question in the student's own attempt. */
@@ -454,6 +477,7 @@ export class OnlineExamsService {
         const msg = (e as Error).message ?? '';
         if (code === 'P0002') throw notFound(msg.startsWith('enrolment') ? 'Enrolment' : msg.startsWith('question') ? 'Question' : what);
         if (code === '22023') throw new Problem(422, 'validation', 'Validation failed', msg.charAt(0).toUpperCase() + msg.slice(1));
+        if (code === '55000' && msg.startsWith('this attempt is open on another device')) throw resumeCodeNeeded();
         throw e;
       }
     });
@@ -461,6 +485,11 @@ export class OnlineExamsService {
 }
 
 /** The score that counts: the best or the last submitted attempt's total (null if none, or not all marked). */
+/** Codes are kept only as a hash tied to the exam and the student. */
+const codeHash = (examId: string, enrolmentId: string, code: string) => createHash('sha256').update(`${examId}:${enrolmentId}:${code}`).digest('hex');
+const resumeCodeNeeded = () =>
+  new Problem(409, 'resume-code-required', 'Resume code needed', 'This attempt is open on another device or sign-in. Ask your invigilator for a resume code to continue here.');
+
 function counted(attempts: { status: string; totalMarks: number | null; attemptNo: number }[], policy: string): number | null {
   const done = attempts.filter((a) => a.status === 'submitted' && a.totalMarks !== null);
   if (!done.length) return null;

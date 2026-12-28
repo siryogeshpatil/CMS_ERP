@@ -222,13 +222,20 @@ test('the teacher writes two more questions, builds the paper and publishes the 
   await expect(page.getByRole('region', { name: SEC_B })).toContainText(Q_SHORT);
   await expect(page.getByRole('region', { name: 'Exam details' })).toContainText('3 questions · 40 of 40 marks');
 
+  // Continuing on another phone will need the invigilator's code.
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const settings = page.getByRole('dialog');
+  await settings.getByLabel('Continuing on another device needs a code from the invigilator').check();
+  await settings.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(settings).toBeHidden();
+
   await page.getByRole('button', { name: 'Publish' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Publish the exam' }).click();
   await expect(page.getByRole('region', { name: 'Exam details' })).toContainText('Published');
   await expect(page.getByRole('button', { name: 'Add questions' })).toHaveCount(0);
 });
 
-test('the student takes the exam on a phone, with answers saved as they go', async ({ page }) => {
+test('the student takes the exam on a phone, with answers saved as they go', async ({ page, browser }) => {
   await asRohan(page);
   const open = page.getByRole('region', { name: 'Open and upcoming' });
   await expect(open).toContainText('Open now');
@@ -255,6 +262,42 @@ test('the student takes the exam on a phone, with answers saved as they go', asy
     }
   }
   await expect(page.getByText(/All answers saved/)).toBeVisible();
+
+  // Rohan's phone dies: on another phone the attempt needs a code from the invigilator.
+  const attemptUrl = page.url();
+  const origin = new URL(attemptUrl).origin;
+  const second = await browser.newContext({ baseURL: origin });
+  const phone = await second.newPage();
+  await asRohan(phone);
+  await phone.goto(attemptUrl);
+  const ask = phone.getByRole('form', { name: 'Continue with a resume code' });
+  await expect(ask).toContainText('Ask your invigilator for a code');
+  await ask.getByLabel('Resume code').fill('000000');
+  await ask.getByRole('button', { name: 'Continue the exam' }).click();
+  await expect(ask).toContainText('That code is wrong or has expired');
+  const staff = await browser.newContext({ baseURL: origin });
+  const teacher = await staff.newPage();
+  await signIn(teacher, faculty.email, faculty.password);
+  await openExam(teacher);
+  await teacher.getByRole('row', { name: /Rohan Deshmukh/ }).getByRole('link', { name: 'Attempt 1' }).click();
+  const codeBox = teacher.getByRole('region', { name: 'Resume code' });
+  await codeBox.getByRole('button', { name: 'Give a resume code' }).click();
+  const code = async () => (await codeBox.getByRole('status').innerText()).match(/\b(\d{6})\b/)![1];
+  await ask.getByLabel('Resume code').fill(await code());
+  await ask.getByRole('button', { name: 'Continue the exam' }).click();
+  await expect(phone.getByRole('navigation', { name: 'Questions' }).getByRole('button', { name: /answered/ })).toHaveCount(3);
+  // The first phone comes back to life: it needs a new code now.
+  await page.reload();
+  const back = page.getByRole('form', { name: 'Continue with a resume code' });
+  await expect(back).toBeVisible();
+  const old = await code();
+  await codeBox.getByRole('button', { name: 'Give a new code' }).click();
+  await expect(codeBox.getByRole('status')).not.toContainText(old);
+  await back.getByLabel('Resume code').fill(await code());
+  await back.getByRole('button', { name: 'Continue the exam' }).click();
+  await expect(page.getByRole('timer', { name: 'Time left' })).toBeVisible();
+  await second.close();
+  await staff.close();
 
   // Coming back to the attempt shows the saved answers.
   await page.reload();

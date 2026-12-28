@@ -37,6 +37,8 @@ const settings = {
   shuffleQuestions: z.boolean(),
   shuffleOptions: z.boolean(),
   showAnswers: z.boolean(),
+  // Continuing an attempt on another device or sign-in needs a code from the invigilator.
+  resumeCodeRequired: z.boolean(),
   paper: z.array(item).max(200),
   sections: z
     .array(
@@ -71,6 +73,7 @@ export const examCreate = z
     shuffleQuestions: settings.shuffleQuestions.default(true),
     shuffleOptions: settings.shuffleOptions.default(true),
     showAnswers: settings.showAnswers.default(false),
+    resumeCodeRequired: settings.resumeCodeRequired.default(false),
     paper: settings.paper.default([]),
     sections: settings.sections.default([]),
   })
@@ -89,6 +92,8 @@ export const answersPut = z.strictObject({
     .array(z.strictObject({ questionId: uuid, response: z.unknown().optional(), markedForReview: z.boolean().optional() }))
     .max(200),
 });
+
+export const attemptStart = z.strictObject({ resumeCode: z.string().trim().regex(/^\d{6}$/, 'six digits').optional() });
 
 export const eventPost = z.strictObject({ kind: z.enum(['blur', 'focus']) });
 export type AnswersPut = z.infer<typeof answersPut>;
