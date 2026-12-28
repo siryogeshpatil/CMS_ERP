@@ -108,3 +108,30 @@ test('the office records the exit survey and sees PO attainment', async ({ page 
   await expect(po1).toContainText('2.8');
   await expect(page.getByRole('region', { name: 'Course outcomes by subject' })).toContainText('CO1: 3');
 });
+
+test('the office freezes 2026-27 for accreditation, then unfreezes it with a reason', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'PO attainment' }).click();
+  await page.getByLabel('Programme and year').selectOption({ label: 'BCOM 2026 · 2026-27' });
+  const freezing = page.getByRole('region', { name: 'Freezing for accreditation' });
+  await freezing.getByRole('button', { name: 'Freeze this year' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Reason (optional)').fill('NBA SAR 2027');
+  await d.getByRole('button', { name: 'Freeze' }).click();
+  await expect(d).toBeHidden();
+  await expect(freezing).toContainText('Frozen for accreditation');
+  await expect(freezing).toContainText('(NBA SAR 2027)');
+  const po1 = page.getByRole('row', { name: 'PO1' });
+  await expect(po1).toContainText('2.8');
+  // Indirect levels are locked while frozen.
+  await expect(po1.getByRole('button', { name: 'Indirect' })).toHaveCount(0);
+  await freezing.getByRole('button', { name: 'Show live figures' }).click();
+  await expect(freezing).toContainText('You are seeing live figures');
+  await freezing.getByRole('button', { name: 'Unfreeze' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Why unfreeze?').fill('Revaluation results to add');
+  await d.getByRole('button', { name: 'Unfreeze' }).click();
+  await expect(d).toBeHidden();
+  await expect(freezing.getByRole('button', { name: 'Freeze this year' })).toBeVisible();
+  await expect(po1.getByRole('button', { name: 'Indirect' })).toBeVisible();
+});

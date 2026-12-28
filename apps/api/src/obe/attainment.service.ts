@@ -27,6 +27,9 @@ export const settingsPut = z.strictObject({
 export const mappingPut = z.strictObject({ coIds: z.array(uuid).max(50), fromQuestions: z.boolean().default(false) });
 export const schemeQuery = z.object({ programmeVersionId: uuid.optional(), academicYearId: uuid.optional() });
 export const programmeQuery = z.object({ programmeVersionId: uuid, academicYearId: uuid });
+export const freezePost = z.strictObject({ programmeVersionId: uuid, academicYearId: uuid, reason: z.string().trim().min(3).max(500).optional() });
+export const unfreezePost = z.strictObject({ reason: z.string().trim().min(3).max(500) });
+export const programmeView = programmeQuery.extend({ live: z.enum(['true', 'false']).optional() });
 export const indirectPut = z.strictObject({
   poId: uuid,
   academicYearId: uuid,
@@ -182,8 +185,85 @@ export class AttainmentService {
 
   // ------------------------------------------------------------ a programme in a year
 
-  programme(access: AccessContext, q: z.infer<typeof programmeQuery>) {
+  /** A programme's attainment in a year: the frozen snapshot if the year is frozen (unless live is asked for), else live. */
+  programme(access: AccessContext, q: z.infer<typeof programmeView>) {
     return this.db.tx(access, async (tx) => {
+      const live = await this.programmeLive(tx, access, q);
+      const frozen = await this.freezeRow(tx, q.programmeVersionId, q.academicYearId);
+      if (!frozen) return { ...live, frozen: null };
+      const info = { id: frozen.id, version: frozen.version, at: frozen.frozenAt, by: frozen.frozenBy, reason: frozen.reason };
+      return q.live === 'true' ? { ...live, frozen: info, live: true } : { ...frozen.snapshot, frozen: info, live: false };
+    });
+  }
+
+  /** Freezes a programme's attainment for a year: keeps a snapshot and stops its mappings and indirect levels changing. */
+  freeze(access: AccessContext, input: z.infer<typeof freezePost>) {
+    return this.run(access, async (tx) => {
+      const live = await this.programmeLive(tx, access, input);
+      access.assert('obe.settings.manage', { groupId: live.groupId, institutionId: live.institutionId });
+      if (!live.rules) throw new Problem(409, 'conflict', 'Conflict', 'Set the attainment rules before freezing attainment');
+      if (await this.freezeRow(tx, input.programmeVersionId, input.academicYearId)) throw new Problem(409, 'conflict', 'Conflict', 'This year is already frozen');
+      await tx.query(
+        `insert into obe.attainment_freezes (group_id, institution_id, programme_version_id, academic_year_id, snapshot, reason, frozen_by)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
+        [live.groupId, live.institutionId, input.programmeVersionId, input.academicYearId, JSON.stringify(live), input.reason ?? null, access.user.id],
+      );
+      const f = await this.freezeRow(tx, input.programmeVersionId, input.academicYearId);
+      return { ...live, frozen: { id: f!.id, version: f!.version, at: f!.frozenAt, by: f!.frozenBy, reason: f!.reason }, live: false };
+    });
+  }
+
+  unfreeze(access: AccessContext, id: string, version: number, reason: string) {
+    return this.run(access, async (tx) => {
+      const f = (
+        await tx.query(
+          `select group_id as "groupId", institution_id as "institutionId", programme_version_id as "pv", academic_year_id as "year", unfrozen_at as "unfrozenAt"
+             from obe.attainment_freezes where id = $1`,
+          [id],
+        )
+      ).rows[0];
+      if (!f || !VIEW.some((p) => access.hasInInstitution(p, f.groupId, f.institutionId))) throw notFound('Frozen attainment');
+      access.assert('obe.settings.manage', { groupId: f.groupId, institutionId: f.institutionId });
+      if (f.unfrozenAt) throw new Problem(409, 'conflict', 'Conflict', 'This year is no longer frozen');
+      const r = await tx.query(
+        `update obe.attainment_freezes set unfrozen_at = now(), unfrozen_by = $3, unfreeze_reason = $4, version = version + 1 where id = $1 and version = $2`,
+        [id, version, access.user.id, reason],
+      );
+      if (!r.rowCount) throw precondition();
+      return { ...(await this.programmeLive(tx, access, { programmeVersionId: f.pv, academicYearId: f.year })), frozen: null };
+    });
+  }
+
+  /** Every freeze of a programme's attainment, newest first, with who froze and unfroze it and why. */
+  freezes(access: AccessContext, q: z.infer<typeof programmeQuery>) {
+    return this.db.tx(access, async (tx) => {
+      await this.programmeLive(tx, access, q, false);
+      const { rows } = await tx.query(
+        `select f.id, f.version, f.frozen_at as "frozenAt", fu.display_name as "frozenBy", f.reason,
+                f.unfrozen_at as "unfrozenAt", uu.display_name as "unfrozenBy", f.unfreeze_reason as "unfreezeReason"
+           from obe.attainment_freezes f left join iam.users fu on fu.id = f.frozen_by left join iam.users uu on uu.id = f.unfrozen_by
+          where f.programme_version_id = $1 and f.academic_year_id = $2 order by f.frozen_at desc`,
+        [q.programmeVersionId, q.academicYearId],
+      );
+      return { data: rows };
+    });
+  }
+
+  private async freezeRow(tx: Tx, pv: string, year: string) {
+    return (
+      (
+        await tx.query(
+          `select f.id, f.version, f.snapshot, f.reason, f.frozen_at as "frozenAt", u.display_name as "frozenBy"
+             from obe.attainment_freezes f left join iam.users u on u.id = f.frozen_by
+            where f.programme_version_id = $1 and f.academic_year_id = $2 and f.unfrozen_at is null`,
+          [pv, year],
+        )
+      ).rows[0] ?? null
+    );
+  }
+
+  private async programmeLive(tx: Tx, access: AccessContext, q: z.infer<typeof programmeQuery>, compute = true) {
+    {
       const pv = (
         await tx.query(
           `select v.id, v.group_id as "groupId", v.institution_id as "institutionId", p.department_id as "departmentId",
@@ -195,7 +275,7 @@ export class AttainmentService {
       if (!pv || !VIEW.some((p) => access.has(p, target(pv)))) throw notFound('Programme version');
       const year = (await tx.query('select id, label from acad.academic_years where id = $1 and institution_id = $2', [q.academicYearId, pv.institutionId])).rows[0];
       if (!year) throw notFound('Academic year');
-      const rules = await this.rulesRow(tx, pv.institutionId);
+      const rules = compute ? await this.rulesRow(tx, pv.institutionId) : null;
       const schemes = (
         await tx.query(
           `select s.id, sub.code as "subjectCode", sub.name as "subjectName" from exm.schemes s join acad.subjects sub on sub.id = s.subject_id
@@ -228,6 +308,7 @@ export class AttainmentService {
         programmeVersionId: pv.id,
         programmeLabel: pv.programmeLabel,
         programmeName: pv.programmeName,
+        groupId: pv.groupId,
         institutionId: pv.institutionId,
         academicYearId: year.id,
         yearLabel: year.label,
@@ -245,7 +326,7 @@ export class AttainmentService {
           };
         }),
       };
-    });
+    }
   }
 
   putIndirect(access: AccessContext, input: z.infer<typeof indirectPut>) {

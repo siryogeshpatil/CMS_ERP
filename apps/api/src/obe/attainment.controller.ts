@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccessContext } from '../auth/access';
 import { Access, RequirePermission } from '../auth/decorators';
@@ -40,7 +40,22 @@ export class AttainmentController {
 
   @Get('programme') @RequirePermission(...VIEW)
   programme(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
-    return this.s.programme(a, parse(S.programmeQuery, q));
+    return this.s.programme(a, parse(S.programmeView, q));
+  }
+
+  @Get('freezes') @RequirePermission(...VIEW)
+  freezes(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.freezes(a, parse(S.programmeQuery, q));
+  }
+
+  @Post('freezes') @HttpCode(200) @RequirePermission('obe.settings.manage')
+  freeze(@Access() a: AccessContext, @Body() b: unknown) {
+    return this.s.freeze(a, parse(S.freezePost, b));
+  }
+
+  @Post('freezes/:id/unfreeze') @HttpCode(200) @RequirePermission('obe.settings.manage')
+  unfreeze(@Access() a: AccessContext, @Param('id') id: string, @Headers('if-match') m: string, @Body() b: unknown) {
+    return this.s.unfreeze(a, parseId(id), parseIfMatch(m), parse(S.unfreezePost, b).reason);
   }
 
   @Put('po-indirect') @RequirePermission('obe.settings.manage')

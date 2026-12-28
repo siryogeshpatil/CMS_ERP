@@ -332,3 +332,62 @@ describe('indirect attainment from course-end surveys', () => {
     expect((await cos(faculty)).CO1).toMatchObject({ level: 0, indirect: null });
   });
 });
+
+describe('freezing a year for accreditation', () => {
+  const q = () => `programmeVersionId=${ids.pv}&academicYearId=${ids.year}`;
+  const view = async (extra = '') => {
+    const r = await faculty.get(`/attainment/programme?${q()}${extra}`);
+    if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+    return r.body;
+  };
+  const co1 = (d: { subjects: { cos: { code: string; level: number | null }[] }[] }) => d.subjects[0].cos.find((c) => c.code === 'CO1')?.level;
+
+  it('keeps a snapshot, locks the year\'s mappings and shows the snapshot until unfrozen', async () => {
+    const body = { programmeVersionId: ids.pv, academicYearId: ids.year, reason: 'NBA SAR 2026 submission' };
+    expect((await faculty.post('/attainment/freezes', body)).status).toBe(403);
+    expect((await instC.post('/attainment/freezes', body)).status).toBe(404);
+    const before = await view();
+    expect(before.frozen).toBeNull();
+    expect(co1(before)).toBe(0);
+    const f = await instA.post('/attainment/freezes', body);
+    expect(f.status, JSON.stringify(f.body)).toBe(200);
+    expect(f.body.frozen).toMatchObject({ reason: 'NBA SAR 2026 submission', by: expect.any(String) });
+    expect((await instA.post('/attainment/freezes', body)).status).toBe(409);
+
+    // The year's mappings and indirect PO levels are locked.
+    const remap = await faculty.put(`/attainment/schemes/${ids.scheme}/components/${ids.UT1}/outcomes`, { coIds: [ids.CO1] });
+    expect(remap.status).toBe(409);
+    expect(remap.body.detail).toMatch(/frozen for accreditation/);
+    expect((await instA.put('/attainment/po-indirect', { poId: ids.PO1, academicYearId: ids.year, level: 2, source: 'Exit survey' })).status).toBe(409);
+
+    // Rules changed later move live figures, not the frozen ones: at a 50% target CO1 reaches level 2.
+    const cur = await instA.get(`/attainment/settings?institutionId=${w.institutions.a}`);
+    const put = await instA.agent.put('/api/v1/attainment/settings').set('X-CSRF-Token', instA.csrf).set('If-Match', `"${cur.body.version}"`).send({ institutionId: w.institutions.a, ...rules, targetPercent: 50 });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    const frozen = await view();
+    expect(frozen).toMatchObject({ live: false, frozen: { id: f.body.frozen.id } });
+    expect(co1(frozen)).toBe(0);
+    expect(frozen.outcomes).toEqual(before.outcomes);
+    const live = await view('&live=true');
+    expect(live).toMatchObject({ live: true, frozen: { id: f.body.frozen.id } });
+    expect(co1(live)).toBe(2);
+
+    // Unfreezing needs a reason and the current version; history is kept.
+    const id = f.body.frozen.id;
+    expect((await instA.postIf(`/attainment/freezes/${id}/unfreeze`, 1, {})).status).toBe(422);
+    expect((await faculty.postIf(`/attainment/freezes/${id}/unfreeze`, 1, { reason: 'Marks corrected' })).status).toBe(403);
+    const u = await instA.postIf(`/attainment/freezes/${id}/unfreeze`, 1, { reason: 'Revaluation results came in' });
+    expect(u.status, JSON.stringify(u.body)).toBe(200);
+    expect(u.body.frozen).toBeNull();
+    expect((await instA.postIf(`/attainment/freezes/${id}/unfreeze`, 2, { reason: 'Again' })).status).toBe(409);
+    expect(co1(await view())).toBe(2);
+    expect((await faculty.put(`/attainment/schemes/${ids.scheme}/components/${ids.UT1}/outcomes`, { coIds: [ids.CO1, ids.CO2] })).status).toBe(200);
+    const history = await faculty.get(`/attainment/freezes?${q()}`);
+    expect(history.body.data).toEqual([
+      expect.objectContaining({ reason: 'NBA SAR 2026 submission', unfreezeReason: 'Revaluation results came in', unfrozenBy: expect.any(String) }),
+    ]);
+    expect((await instC.get(`/attainment/freezes?${q()}`)).status).toBe(404);
+    const audit = await owner(async (c) => (await c.query(`select action from ops.audit_logs where entity_type = 'obe.attainment_freezes' and entity_id = $1 order by at`, [id])).rows);
+    expect(audit.map((a) => a.action)).toEqual(['insert', 'update']);
+  });
+});
