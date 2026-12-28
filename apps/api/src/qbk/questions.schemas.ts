@@ -76,3 +76,12 @@ export const questionListQuery = z.object({
   marks: z.coerce.number().min(0).optional(),
   q: z.string().trim().max(100).optional(),
 });
+
+/** A draft question's text, to find questions like it already in the subject's bank. */
+export const similarQuery = z.strictObject({
+  subjectId: uuid,
+  body: z.string().trim().min(1).max(5000),
+  /** The question being edited, whose own versions are left out. */
+  excludeId: uuid.optional(),
+});
+export type SimilarQuery = z.infer<typeof similarQuery>;

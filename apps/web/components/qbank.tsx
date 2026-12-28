@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, post } from '@/lib/api';
 import { errorText, useResource } from './academics';
 import { Alert, Badge, Button, Dialog, Field, Input, Select, Textarea } from './ui';
@@ -86,6 +86,43 @@ interface FormOptions {
 const KEYS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 /** New question, edit, or new version (of a used question). */
+type Similar = { id: string; body: string; type: string; status: string; versionNo: number; similarity: number };
+
+/** Questions already in the bank that read nearly the same as the one being written; a warning only. */
+function SimilarQuestions({ subjectId, body, excludeId }: { subjectId: string; body: string; excludeId?: string }) {
+  const [found, setFound] = useState<{ key: string; data: Similar[] } | null>(null);
+  const text = body.trim();
+  const key = `${subjectId}|${excludeId ?? ''}|${text}`;
+  useEffect(() => {
+    if (!subjectId || text.length < 12) return;
+    let live = true;
+    const t = setTimeout(() => {
+      post<{ data: Similar[] }>('/questions/similar', { subjectId, body: text, ...(excludeId ? { excludeId } : {}) })
+        .then((r) => live && setFound({ key, data: r.data }))
+        .catch(() => undefined);
+    }, 600);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [subjectId, text, excludeId, key]);
+  const list = text.length >= 12 && found?.key === key ? found.data : [];
+  if (!list.length) return null;
+  return (
+    <Alert tone="warning">
+      <p className="font-medium">Similar questions already in the bank</p>
+      <p className="text-muted">Check this is not a repeat. You can still save it.</p>
+      <ul className="mt-2 space-y-1">
+        {list.map((q) => (
+          <li key={q.id}>
+            <span className="font-medium">{Math.round(q.similarity * 100)}% alike</span> ({TYPE_LABELS[q.type] ?? q.type}, {q.status}): {q.body}
+          </li>
+        ))}
+      </ul>
+    </Alert>
+  );
+}
+
 export function QuestionDialog({
   open,
   subjectId,
@@ -213,6 +250,7 @@ export function QuestionDialog({
         <Field label="Question" required>
           {(id) => <Textarea id={id} rows={4} required maxLength={5000} value={s('body')} onChange={(e) => set('body', e.target.value)} />}
         </Field>
+        <SimilarQuestions subjectId={subjectId} body={open ? s('body') : ''} excludeId={existing?.id} />
         {choice ? (
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Options and the correct {type === 'mcq' ? 'answer' : 'answers'}</legend>

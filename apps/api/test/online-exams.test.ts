@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SIMILAR_AT, similarity } from '../src/qbk/similarity';
 import { Client, owner, seedWorld, startApp, type TestApp, type World } from './helpers';
 
 let t: TestApp;
@@ -162,6 +163,30 @@ describe('question bank', () => {
     await instA.put(`/exam-settings/${w.institutions.a}`, { reviewRequired: true, questionApprovalRequired: true });
     const cur = await hod.get(`/questions/${r.body.id}`);
     expect((await hod.postIf(`/questions/${r.body.id}/retire`, cur.body.version)).body.status).toBe('retired');
+  });
+
+  it('warns about questions nearly the same as one being written', async () => {
+    // How alike: small rewordings stay above the warning level, different questions on a topic below it.
+    expect(similarity('What is the capital of India?', 'What is the capital city of India?')).toBeGreaterThanOrEqual(SIMILAR_AT);
+    expect(similarity('State any four objectives of financial accounting.', 'State four objectives of financial accounting')).toBeGreaterThanOrEqual(SIMILAR_AT);
+    expect(similarity('Explain the accrual concept of accounting.', 'Explain the going concern concept of accounting.')).toBeLessThan(SIMILAR_AT);
+    expect(similarity('What is a balance sheet?', 'What is a trial balance?')).toBeLessThan(SIMILAR_AT);
+    expect(similarity('', 'x')).toBe(0);
+
+    const find = (c: Client, body: string, extra: Record<string, unknown> = {}) => c.post('/questions/similar', { subjectId: ids.COM101, body, ...extra });
+    const r = await find(faculty, 'Which account is debited when goods are purchased for cash?');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.data).toHaveLength(1);
+    expect(r.body.data[0]).toMatchObject({ id: qid.mcq, type: 'mcq', body: 'Which account is debited when goods are bought for cash?' });
+    expect(r.body.data[0].similarity).toBeGreaterThanOrEqual(SIMILAR_AT);
+    // Editing that question does not warn about itself or its own versions; other wording finds nothing; retired questions are left out.
+    expect((await find(faculty, 'Which account is debited when goods are purchased for cash?', { excludeId: qid.mcq })).body.data).toEqual([]);
+    expect((await find(faculty, 'Explain the going concern concept.')).body.data).toEqual([]);
+    expect((await find(faculty, 'Define a ledger account.')).body.data).toEqual([]);
+    // Only those who can see the subject's bank.
+    expect((await find(instB, 'Which account is debited when goods are purchased for cash?')).status).toBe(404);
+    expect((await students.s1.post('/questions/similar', { subjectId: ids.COM101, body: 'x' })).status).toBe(403);
+    expect((await find(faculty, '')).status).toBe(422);
   });
 });
 
