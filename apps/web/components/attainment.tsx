@@ -9,6 +9,7 @@ export interface Rules {
   targetLevel: number | null;
   poDirectWeight: number | null;
   headWeights?: Record<string, number> | null;
+  coDirectWeight?: number | null;
 }
 
 export interface SchemeRow {
@@ -42,5 +43,9 @@ export function rulesText(r: Rules) {
           .map(([h, w]) => `${h} ${w}`)
           .join(', ')}.`
       : ''
+  }${
+    r.coDirectWeight === null || r.coDirectWeight === undefined
+      ? ''
+      : ` CO levels blend direct attainment ${r.coDirectWeight}% with course-end surveys ${100 - r.coDirectWeight}%.`
   }`;
 }

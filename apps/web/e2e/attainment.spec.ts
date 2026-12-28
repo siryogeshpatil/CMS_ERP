@@ -49,13 +49,14 @@ test('Faculty One maps the unit test to CO1 and sees it attained', async ({ page
   await expect(co1).toContainText('Level 3');
 });
 
-test('the office blends internal and external attainment 40:60', async ({ page }) => {
+test('the office blends internal and external attainment 40:60, and course-end surveys 20%', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'Attainment rules' }).click();
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
   const form = page.getByRole('form', { name: 'Attainment rules' });
   await form.getByLabel('Weight of internal attainment').fill('40');
   await form.getByLabel('Weight of external attainment').fill('60');
+  await form.getByLabel('Weight of direct attainment in CO attainment (%)').fill('80');
   await form.getByRole('button', { name: 'Save' }).click();
   await expect(form).toContainText('Saved');
   await expect(form.getByLabel('Weight of external attainment')).toHaveValue('60');
@@ -69,6 +70,9 @@ test('the office blends internal and external attainment 40:60', async ({ page }
   const co1 = outcomes.getByRole('row', { name: 'CO1' });
   await expect(co1).toContainText('Level 3 · 1 of 1');
   await expect(co1).toContainText('Level 3');
+  // No course-end survey asks about CO1 yet, so its direct level stands.
+  await expect(outcomes).toContainText('CO levels blend direct attainment 80% with course-end surveys 20%');
+  await expect(co1).toContainText('No survey results');
 });
 
 test('Faculty One counts the 2027-28 online quiz by its questions\' outcome tags', async ({ page }) => {

@@ -20,6 +20,8 @@ export const settingsPut = z.strictObject({
     .refine((w) => Object.keys(w).length >= 1 && Object.keys(w).length <= 10, 'Give from 1 to 10 heads')
     .nullable()
     .default(null),
+  // Weight of direct CO attainment against course-end surveys (indirect); null keeps CO attainment direct only.
+  coDirectWeight: z.number().min(0).max(100).nullable().default(null),
 });
 // fromQuestions: an online component counts by its questions' outcome tags instead of the coIds given.
 export const mappingPut = z.strictObject({ coIds: z.array(uuid).max(50), fromQuestions: z.boolean().default(false) });
@@ -38,6 +40,7 @@ export interface Rules {
   targetLevel: number;
   poDirectWeight: number;
   headWeights?: Record<string, number> | null;
+  coDirectWeight?: number | null;
 }
 
 /** The attainment level reached when `percent` of students attain: the highest level whose threshold is met, or 0. */
@@ -91,7 +94,7 @@ export class AttainmentService {
     return this.db.tx(access, async (tx) => {
       const t = { groupId: await this.groupOf(tx, institutionId), institutionId };
       if (!VIEW.some((p) => access.hasInInstitution(p, t.groupId, institutionId))) throw notFound('Institution');
-      return { institutionId, ...((await this.rulesRow(tx, institutionId)) ?? { version: null, targetPercent: null, levels: [], targetLevel: null, poDirectWeight: null, headWeights: null }) };
+      return { institutionId, ...((await this.rulesRow(tx, institutionId)) ?? { version: null, targetPercent: null, levels: [], targetLevel: null, poDirectWeight: null, headWeights: null, coDirectWeight: null }) };
     });
   }
 
@@ -104,16 +107,16 @@ export class AttainmentService {
       const cur = await this.rulesRow(tx, input.institutionId);
       if (!cur) {
         await tx.query(
-          `insert into obe.settings (group_id, institution_id, target_percent, levels, target_level, po_direct_weight, head_weights, created_by, updated_by)
-           values ($1, $2, $3, $4, $5, $6, $8, $7, $7)`,
-          [groupId, input.institutionId, input.targetPercent, levels, input.targetLevel, input.poDirectWeight, access.user.id, heads],
+          `insert into obe.settings (group_id, institution_id, target_percent, levels, target_level, po_direct_weight, head_weights, co_direct_weight, created_by, updated_by)
+           values ($1, $2, $3, $4, $5, $6, $8, $9, $7, $7)`,
+          [groupId, input.institutionId, input.targetPercent, levels, input.targetLevel, input.poDirectWeight, access.user.id, heads, input.coDirectWeight],
         );
       } else {
         if (version === null) throw new Problem(428, 'precondition-required', 'If-Match required', 'Send the version you are changing');
         const r = await tx.query(
-          `update obe.settings set target_percent = $3, levels = $4, target_level = $5, po_direct_weight = $6, head_weights = $8, updated_by = $7
+          `update obe.settings set target_percent = $3, levels = $4, target_level = $5, po_direct_weight = $6, head_weights = $8, co_direct_weight = $9, updated_by = $7
             where institution_id = $1 and version = $2`,
-          [input.institutionId, version, input.targetPercent, levels, input.targetLevel, input.poDirectWeight, access.user.id, heads],
+          [input.institutionId, version, input.targetPercent, levels, input.targetLevel, input.poDirectWeight, access.user.id, heads, input.coDirectWeight],
         );
         if (!r.rowCount) throw precondition();
       }
@@ -324,7 +327,34 @@ export class AttainmentService {
    * Each CO's attainment in a scheme. With head weights, the level is worked out per head (internal,
    * external, ...) and blended by the weights; the pooled counts are still shown alongside.
    */
+  /**
+   * Each CO's attainment in a scheme: direct (from marks) and, where the institution weighs it,
+   * indirect (from course-end survey ratings), blended into the level that counts.
+   * Indirect attainment only adds to direct: a CO not assessed directly has no level.
+   */
   private async coRows(tx: Tx, schemeId: string, rules: Rules) {
+    const direct = await this.directRows(tx, schemeId, rules);
+    const w = rules.coDirectWeight;
+    if (w === null || w === undefined) return direct.map((r) => ({ ...r, directLevel: r.level, indirect: null }));
+    const survey = new Map(
+      (
+        await tx.query(
+          `select co_code as code, respondents, attained, average_percent::float8 as "averagePercent" from obe.co_survey($1, $2)`,
+          [schemeId, rules.targetPercent],
+        )
+      ).rows.map((r) => [String(r.code).toUpperCase(), r]),
+    );
+    return direct.map((r) => {
+      const x = survey.get(String(r.code).toUpperCase());
+      const percent = x?.respondents ? round2((x.attained * 100) / x.respondents) : null;
+      const indirect = { respondents: x?.respondents ?? 0, attained: x?.attained ?? 0, averagePercent: x?.averagePercent ?? null, percent, level: levelFor(rules, percent) };
+      const level =
+        r.level === null ? null : indirect.level === null ? r.level : round2((w * r.level + (100 - w) * indirect.level) / 100);
+      return { ...r, directLevel: r.level, indirect, level, met: level === null ? null : level >= rules.targetLevel };
+    });
+  }
+
+  private async directRows(tx: Tx, schemeId: string, rules: Rules) {
     const tally = async (head: string | null) => {
       const { rows } = await tx.query(
         `select o.id, o.code, o.statement, t.components, t.students, t.attained, t.average_percent::float8 as "averagePercent"
@@ -362,7 +392,7 @@ export class AttainmentService {
   private async rulesRow(tx: Tx, institutionId: string): Promise<(Rules & { version: number }) | null> {
     const { rows } = await tx.query(
       `select version, target_percent::float8 as "targetPercent", levels, target_level::float8 as "targetLevel", po_direct_weight::float8 as "poDirectWeight",
-              head_weights as "headWeights"
+              head_weights as "headWeights", co_direct_weight::float8 as "coDirectWeight"
          from obe.settings where institution_id = $1`,
       [institutionId],
     );

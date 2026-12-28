@@ -17,7 +17,7 @@ interface Detail {
   components: { id: string; seq: number; name: string; maxMarks: number; examTypeName: string; mode: string; fromQuestions: boolean; coIds: string[]; sheets: number; approvedSheets: number }[];
   courseOutcomes: { id: string; code: string; statement: string }[];
   outcomes:
-    | { id: string; code: string; statement: string; components: number; students: number; attained: number; percent: number | null; averagePercent: number | null; level: number | null; met: boolean | null; heads: { head: string; weight: number | null; students: number; attained: number; percent: number | null; level: number | null }[] | null }[]
+    | { id: string; code: string; statement: string; components: number; students: number; attained: number; percent: number | null; averagePercent: number | null; level: number | null; met: boolean | null; heads: { head: string; weight: number | null; students: number; attained: number; percent: number | null; level: number | null }[] | null; directLevel: number | null; indirect: { respondents: number; attained: number; percent: number | null; level: number | null } | null }[]
     | null;
 }
 
@@ -32,6 +32,7 @@ export default function SchemeAttainmentPage() {
   if (!d) return <p className="text-sm text-muted">Loading…</p>;
   const manage = can('obe.mapping.manage');
   const headNames = d.outcomes?.[0]?.heads?.map((h) => h.head) ?? [];
+  const surveyed = d.rules?.coDirectWeight !== null && d.rules?.coDirectWeight !== undefined;
   const save = async (componentId: string, body: { coIds: string[]; fromQuestions?: boolean }) => {
     setBusy(true);
     setError(null);
@@ -146,6 +147,12 @@ export default function SchemeAttainmentPage() {
                         {d.rules?.headWeights?.[h] ? ` (${d.rules.headWeights[h]})` : ' (not weighted)'}
                       </th>
                     ))}
+                    {surveyed ? (
+                      <>
+                        <th className="px-4 py-2">Direct level</th>
+                        <th className="px-4 py-2">Course-end survey</th>
+                      </>
+                    ) : null}
                     <th className="px-4 py-2">Level</th>
                   </tr>
                 </thead>
@@ -168,6 +175,16 @@ export default function SchemeAttainmentPage() {
                           </td>
                         );
                       })}
+                      {surveyed ? (
+                        <>
+                          <td className="px-4 py-2">{fmt(o.directLevel)}</td>
+                          <td className="px-4 py-2">
+                            {!o.indirect || o.indirect.level === null
+                              ? 'No survey results'
+                              : `Level ${o.indirect.level} · ${o.indirect.attained} of ${o.indirect.respondents}`}
+                          </td>
+                        </>
+                      ) : null}
                       <td className="px-4 py-2">
                         <LevelBadge level={o.level} met={o.met} />
                       </td>

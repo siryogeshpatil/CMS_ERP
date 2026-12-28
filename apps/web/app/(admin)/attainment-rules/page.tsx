@@ -51,6 +51,7 @@ function Form({ d, saved, onSaved }: { d: Settings; saved: boolean; onSaved: () 
     poDirectWeight: String(d.poDirectWeight ?? 80),
     internalWeight: d.headWeights?.internal === undefined ? '' : String(d.headWeights.internal),
     externalWeight: d.headWeights?.external === undefined ? '' : String(d.headWeights.external),
+    coDirectWeight: d.coDirectWeight === null || d.coDirectWeight === undefined ? '' : String(d.coDirectWeight),
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +70,7 @@ function Form({ d, saved, onSaved }: { d: Settings; saved: boolean; onSaved: () 
           institutionId: d.institutionId, targetPercent: Number(v.targetPercent), levels: v.levels.map((p, i) => ({ level: i + 1, minPercent: Number(p) })),
           targetLevel: Number(v.targetLevel), poDirectWeight: Number(v.poDirectWeight),
           headWeights: Object.keys(heads).length ? heads : null,
+          coDirectWeight: v.coDirectWeight.trim() ? Number(v.coDirectWeight) : null,
         },
         ifMatch: d.version ?? undefined,
       });
@@ -149,6 +151,12 @@ function Form({ d, saved, onSaved }: { d: Settings; saved: boolean; onSaved: () 
           </Field>
         </div>
       </fieldset>
+      <Field
+        label="Weight of direct attainment in CO attainment (%)"
+        hint="Course-end surveys get the rest: rating questions that name a course outcome, such as CO1. Leave empty to use marks only."
+      >
+        {(id) => <Input id={id} type="number" min={0} max={100} step="0.01" disabled={!manage} value={v.coDirectWeight} onChange={(e) => setV({ ...v, coDirectWeight: e.target.value })} />}
+      </Field>
       {manage ? (
         <Button type="submit" busy={busy}>
           Save

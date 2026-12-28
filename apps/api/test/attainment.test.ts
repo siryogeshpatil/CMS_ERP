@@ -261,3 +261,74 @@ describe('internal and external attainment', () => {
     expect(pooled.CO1).toMatchObject({ level: 0, heads: null });
   });
 });
+
+describe('indirect attainment from course-end surveys', () => {
+  it('counts ratings of the questions that name an outcome, once enough students answered, blended 80:20', async () => {
+    const f = await instA.post('/feedback/forms', { institutionId: w.institutions.a, code: 'CES', name: 'Course exit survey', kind: 'course', minResponses: 3, minSharePct: 50 });
+    expect(f.status, JSON.stringify(f.body)).toBe(201);
+    const v = f.body.versions[0];
+    const scale = [1, 2, 3, 4, 5].map((n) => ({ value: n, label: `${n}` }));
+    // Only a rating question can name an outcome.
+    expect((await instA.patch(`/feedback/versions/${v.id}`, { questions: [{ code: 'Q1', text: 'Did it help?', type: 'yesno', mandatory: true, outcome: 'CO1' }] }, v.version)).status).toBe(422);
+    const questions = [
+      { code: 'Q1', text: 'I can solve first-order equations', type: 'rating', mandatory: true, scale, outcome: 'CO1' },
+      { code: 'Q2', text: 'I can model growth with equations', type: 'rating', mandatory: true, scale, outcome: 'co2' },
+      { code: 'Q3', text: 'The course was well paced', type: 'rating', mandatory: true, scale },
+    ];
+    const saved = await instA.patch(`/feedback/versions/${v.id}`, { questions }, v.version);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.versions[0].questions[1].outcome).toBe('co2');
+    expect((await instA.postIf(`/feedback/versions/${v.id}/publish`, saved.body.versions[0].version)).status).toBe(200);
+
+    // The survey went to the class within the year (the feedback tests cover how students answer).
+    const enrolments = await owner(async (c) => (await c.query('select id from stu.enrolments where batch_id = $1 order by id', [ids.batch])).rows.map((r) => r.id as string));
+    const answer = async (ratings: [number, number, number]) =>
+      owner(async (c) => {
+        const r = (
+          await c.query('insert into fbk.responses (group_id, institution_id, instance_id, version_id) values ($1, $2, $3, $4) returning id', [w.groups.g1, w.institutions.a, ids.survey, v.id])
+        ).rows[0].id;
+        for (const [i, n] of ratings.entries()) {
+          await c.query('insert into fbk.answers (group_id, institution_id, response_id, question_code, value_num) values ($1, $2, $3, $4, $5)', [w.groups.g1, w.institutions.a, r, `Q${i + 1}`, n]);
+        }
+      });
+    await owner(async (c) => {
+      ids.survey = (
+        await c.query(
+          `insert into fbk.instances (group_id, institution_id, form_id, version_id, title, batch_id, subject_id, opens_at, closes_at)
+           values ($1, $2, $3, $4, 'MTH101 exit survey', $5, $6, '2026-04-20T09:00:00+05:30', '2026-04-30T17:00:00+05:30') returning id`,
+          [w.groups.g1, w.institutions.a, f.body.id, v.id, ids.batch, ids.MTH101],
+        )
+      ).rows[0].id;
+      for (const e of enrolments) await c.query('insert into fbk.eligibility (group_id, institution_id, instance_id, enrolment_id) values ($1, $2, $3, $4)', [w.groups.g1, w.institutions.a, ids.survey, e]);
+    });
+    await answer([5, 3, 1]);
+    await answer([4, 3, 1]);
+
+    const put = async (body: object) => {
+      const cur = await instA.get(`/attainment/settings?institutionId=${w.institutions.a}`);
+      return instA.agent.put('/api/v1/attainment/settings').set('X-CSRF-Token', instA.csrf).set('If-Match', `"${cur.body.version}"`).send({ institutionId: w.institutions.a, ...rules, ...body });
+    };
+    expect((await put({ coDirectWeight: 101 })).status).toBe(422);
+    const ok = await put({ coDirectWeight: 80 });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.coDirectWeight).toBe(80);
+
+    // Two of three needed responses: the survey stays hidden, so attainment is direct only.
+    let c = await cos(faculty);
+    expect(c.CO1).toMatchObject({ directLevel: 0, level: 0, indirect: { respondents: 0, level: null } });
+
+    await answer([2, 5, 1]);
+    c = await cos(faculty);
+    // CO1 rated 5, 4, 2: two of three reach 60% of the scale (4 or 5), so indirect level 2; 0.8 × 0 + 0.2 × 2.
+    expect(c.CO1).toMatchObject({ directLevel: 0, indirect: { respondents: 3, attained: 2, percent: 66.67, level: 2, averagePercent: 66.67 }, level: 0.4 });
+    // CO2 rated 3, 3, 5: one of three, level 0; 0.8 × 1.
+    expect(c.CO2).toMatchObject({ directLevel: 1, indirect: { respondents: 3, attained: 1, level: 0 }, level: 0.8 });
+    // CO3 is in no survey question, so its direct level stands.
+    expect(c.CO3).toMatchObject({ directLevel: 2, indirect: { respondents: 0, level: null }, level: 2, met: true });
+    expect((await instC.get(`/attainment/schemes/${ids.scheme}`)).status).toBe(404);
+
+    // Without the weight, CO attainment is direct only again.
+    await put({ coDirectWeight: null });
+    expect((await cos(faculty)).CO1).toMatchObject({ level: 0, indirect: null });
+  });
+});

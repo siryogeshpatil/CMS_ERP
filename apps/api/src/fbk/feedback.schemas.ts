@@ -16,6 +16,8 @@ const question = z
     help: z.string().trim().max(500).optional(),
     options: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
     scale: z.array(scalePoint).min(2).max(11).optional(),
+    /** The course outcome a rating question asks about (its code, such as CO1), for indirect CO attainment. */
+    outcome: z.string().trim().regex(/^[A-Za-z0-9_.-]{1,16}$/, 'a course outcome code, such as CO1').optional(),
     /** Shown only when an earlier question was answered with one of these. */
     showIf: z
       .strictObject({
@@ -30,6 +32,7 @@ const question = z
     if (!choice && q.options) ctx.addIssue({ code: 'custom', path: ['options'], message: 'only choice questions have options' });
     if (q.options && new Set(q.options).size !== q.options.length) ctx.addIssue({ code: 'custom', path: ['options'], message: 'options must differ' });
     if (q.type === 'rating' && !q.scale) ctx.addIssue({ code: 'custom', path: ['scale'], message: 'a rating question needs a scale' });
+    if (q.type !== 'rating' && q.outcome) ctx.addIssue({ code: 'custom', path: ['outcome'], message: 'only rating questions can name a course outcome' });
     if (q.type !== 'rating' && q.scale) ctx.addIssue({ code: 'custom', path: ['scale'], message: 'only rating questions have a scale' });
     if (q.scale && new Set(q.scale.map((p) => p.value)).size !== q.scale.length) ctx.addIssue({ code: 'custom', path: ['scale'], message: 'scale values must differ' });
   });
