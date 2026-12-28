@@ -129,7 +129,7 @@ export default function LibraryTitlePage() {
                     <td className="px-4 py-2">{c.shelf ?? '—'}</td>
                     <td className="px-4 py-2">{c.price === null ? '—' : rupees(c.price)}</td>
                     <td className="px-4 py-2 text-right">
-                      {manage && !['on_loan', 'on_hold'].includes(c.status) ? (
+                      {manage && !['on_loan', 'on_hold', 'inter_library'].includes(c.status) ? (
                         <Button variant="secondary" onClick={() => setStatusOf(c)}>
                           Change status
                         </Button>

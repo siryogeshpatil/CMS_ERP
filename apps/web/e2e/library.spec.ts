@@ -191,3 +191,39 @@ test('the library subscribes to a journal, checks in an issue and claims a late 
   await claims.getByRole('link', { name: 'Download CSV' }).click();
   expect(readFileSync(await (await download).path(), 'utf8')).toContain('Prints and Periodicals');
 });
+
+test('the library borrows a book from a university library for Rohan and sends it back', async ({ page }) => {
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Inter-library loans' }).click();
+  await expect(page.getByRole('heading', { name: 'Inter-library loans' })).toBeVisible();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('button', { name: 'Borrow from a library' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Library').fill('Jayakar Library, University of Pune');
+  await d.getByLabel('Their reference').fill('ILL/88');
+  await d.getByLabel('Item *').fill('Development Economics');
+  await d.getByLabel('Author, edition or other details').fill('Debraj Ray, 1998');
+  await d.getByLabel('Reader').fill('Rohan');
+  await d.getByRole('button', { name: 'Find' }).click();
+  await d.getByRole('button', { name: /Rohan/ }).click();
+  await expect(d).toContainText('For Rohan');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  const row = page.getByRole('row', { name: 'Development Economics' });
+  await expect(row).toContainText('Borrowed for Rohan');
+  await expect(row).toContainText('Requested');
+
+  await row.getByRole('button', { name: 'Received' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Due back').fill(day(21));
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await expect(row).toContainText(`due back ${day(21)}`);
+  await row.getByRole('button', { name: 'Sent back' }).click();
+  await expect(row).toContainText(`Returned ${day(0)}`);
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('region', { name: 'Register' }).getByRole('link', { name: 'Download CSV' }).click();
+  expect(readFileSync(await (await download).path(), 'utf8')).toContain('Development Economics, Debraj Ray, 1998');
+});
