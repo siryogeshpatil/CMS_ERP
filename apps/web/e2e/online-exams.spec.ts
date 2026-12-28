@@ -19,6 +19,8 @@ const EXAM = 'COM101 Online quiz 1';
 const Q_MCQ = 'Which account is debited when the owner brings in cash as capital?';
 const Q_TF = 'A trial balance that agrees proves the books are free of all errors.';
 const Q_SHORT = 'Explain the difference between capital and revenue expenditure.';
+const SEC_A = 'Section A: objective';
+const SEC_B = 'Section B: written';
 const PICTURE_ALT = 'A ledger with a machine bought and a repair paid';
 // A 1 by 1 PNG, enough for the browser to draw.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -195,11 +197,29 @@ test('the teacher writes two more questions, builds the paper and publishes the 
   await d.getByRole('button', { name: 'Create draft' }).click();
   await expect(page.getByRole('heading', { name: EXAM })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Add questions' }).click();
+  // The paper in two sections: objective questions first, then the written one.
+  await page.getByRole('button', { name: 'Sections', exact: true }).click();
+  const sd = page.getByRole('dialog');
+  await sd.getByRole('button', { name: 'Add a section' }).click();
+  await sd.getByRole('button', { name: 'Add a section' }).click();
+  await sd.getByLabel('Title of section 1 *').fill(SEC_A);
+  await sd.getByLabel('Instructions for section 1').fill('Choose one answer for each question.');
+  await sd.getByLabel('Title of section 2 *').fill(SEC_B);
+  await sd.getByRole('button', { name: 'Save sections' }).click();
+  await expect(sd).toBeHidden();
   const pick = page.getByRole('dialog');
-  for (const body of [Q_MCQ, Q_TF, Q_SHORT]) await pick.getByRole('checkbox', { name: `Add: ${body}` }).check();
-  await pick.getByRole('button', { name: 'Add 3 to the paper' }).click();
+  await page.getByRole('button', { name: `Add questions to ${SEC_A}` }).click();
+  for (const body of [Q_MCQ, Q_TF]) await pick.getByRole('checkbox', { name: `Add: ${body}` }).check();
+  await pick.getByRole('button', { name: 'Add 2 to the paper' }).click();
   await expect(pick).toBeHidden();
+  await page.getByRole('button', { name: `Add questions to ${SEC_B}` }).click();
+  await pick.getByRole('checkbox', { name: `Add: ${Q_SHORT}` }).check();
+  await pick.getByRole('button', { name: 'Add 1 to the paper' }).click();
+  await expect(pick).toBeHidden();
+  const secA = page.getByRole('region', { name: SEC_A });
+  await expect(secA).toContainText('Answer all 2 · 30 marks');
+  await expect(secA).toContainText(Q_MCQ);
+  await expect(page.getByRole('region', { name: SEC_B })).toContainText(Q_SHORT);
   await expect(page.getByRole('region', { name: 'Exam details' })).toContainText('3 questions · 40 of 40 marks');
 
   await page.getByRole('button', { name: 'Publish' }).click();
@@ -213,7 +233,9 @@ test('the student takes the exam on a phone, with answers saved as they go', asy
   const open = page.getByRole('region', { name: 'Open and upcoming' });
   await expect(open).toContainText('Open now');
   await open.getByRole('link', { name: new RegExp(EXAM) }).click();
-  await expect(page.getByRole('region', { name: 'About this exam' })).toContainText('3 questions · 40 marks · 20 minutes');
+  const about = page.getByRole('region', { name: 'About this exam' });
+  await expect(about).toContainText('3 questions · 40 marks · 20 minutes');
+  await expect(about.getByRole('list', { name: 'Sections' })).toContainText(`${SEC_A}: answer all 2`);
   await page.getByRole('button', { name: 'Start the exam' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Start now' }).click();
   await expect(page.getByRole('timer', { name: 'Time left' })).toHaveText(/^(19|20):\d\d$/);
@@ -222,6 +244,8 @@ test('the student takes the exam on a phone, with answers saved as they go', asy
   for (let i = 1; i <= 3; i++) {
     await page.getByRole('navigation', { name: 'Questions' }).getByRole('button', { name: new RegExp(`^Question ${i}\\b`) }).click();
     const q = page.getByRole('region', { name: `Question ${i} of 3` });
+    // Sections keep their order, so the written question comes last.
+    await expect(q).toContainText(i < 3 ? SEC_A : SEC_B);
     const text = await q.innerText();
     if (text.includes(Q_MCQ)) await q.getByRole('radio', { name: 'Cash', exact: true }).check();
     else if (text.includes(Q_TF)) await q.getByRole('radio', { name: 'False' }).check();

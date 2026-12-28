@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { when } from '@/components/exams';
+import { type ExamSection, sectionRule } from '@/components/online';
 import { useEnrolment } from '@/components/portal';
 import { Alert, Badge, Button, Dialog } from '@/components/ui';
 import { post } from '@/lib/api';
@@ -21,6 +22,7 @@ interface ExamInfo {
   status: string;
   questionCount: number;
   maxMarks: number;
+  sections: (ExamSection & { questions: number })[];
   subjectCode: string;
   subjectName: string;
   negativeMarking: boolean;
@@ -83,6 +85,15 @@ export default function PortalExam() {
         <p>
           {x.attemptsAllowed === 1 ? 'One attempt' : `${x.attemptsAllowed} attempts (${x.scorePolicy === 'best' ? 'your best score counts' : 'your last attempt counts'})`}
         </p>
+        {x.sections.length ? (
+          <ol aria-label="Sections" className="space-y-1 border-t border-line pt-2">
+            {x.sections.map((s, i) => (
+              <li key={i}>
+                <span className="font-medium">{s.title}</span>: {sectionRule(s, s.questions).toLowerCase()}
+              </li>
+            ))}
+          </ol>
+        ) : null}
         {x.negativeMarking ? <p className="font-medium text-red-700">Wrong answers to some questions lose marks. Leaving a question blank loses nothing.</p> : null}
         {x.instructions ? <p className="whitespace-pre-line border-t border-line pt-2">{x.instructions}</p> : null}
         <p className="border-t border-line pt-2 text-muted">

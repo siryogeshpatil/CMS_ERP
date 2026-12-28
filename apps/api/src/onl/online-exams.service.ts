@@ -12,7 +12,7 @@ const VIEW = `
   select e.id, e.version, e.component_id as "componentId", e.batch_id as "batchId", b.code as "batchCode", e.title, e.instructions,
          e.opens_at as "opensAt", e.closes_at as "closesAt", e.duration_minutes as "durationMinutes", e.attempts_allowed as "attemptsAllowed",
          e.score_policy as "scorePolicy", e.late_grace_minutes as "lateGraceMinutes", e.shuffle_questions as "shuffleQuestions",
-         e.shuffle_options as "shuffleOptions", e.show_answers as "showAnswers", e.paper, e.status, e.published_at as "publishedAt",
+         e.shuffle_options as "shuffleOptions", e.show_answers as "showAnswers", e.paper, e.sections, e.status, e.published_at as "publishedAt",
          e.results_released_at as "resultsReleasedAt", c.name as "componentName", c.max_marks::float8 as "maxMarks",
          c.evaluator_user_id as "evaluatorUserId", s.subject_id as "subjectId", sub.code as "subjectCode", sub.name as "subjectName",
          s.academic_year_id as "academicYearId", onl.question_count(e.paper) as "questionCount",
@@ -28,9 +28,9 @@ const VIEW = `
 const COLUMNS: Record<string, string> = {
   title: 'title', instructions: 'instructions', opensAt: 'opens_at', closesAt: 'closes_at', durationMinutes: 'duration_minutes',
   attemptsAllowed: 'attempts_allowed', scorePolicy: 'score_policy', lateGraceMinutes: 'late_grace_minutes', shuffleQuestions: 'shuffle_questions',
-  shuffleOptions: 'shuffle_options', showAnswers: 'show_answers', paper: 'paper',
+  shuffleOptions: 'shuffle_options', showAnswers: 'show_answers', paper: 'paper', sections: 'sections',
 };
-const CASTS: Record<string, string> = { scorePolicy: '::onl.score_policy', paper: '::jsonb' };
+const CASTS: Record<string, string> = { scorePolicy: '::onl.score_policy', paper: '::jsonb', sections: '::jsonb' };
 
 const targetOf = (r: Record<string, unknown>): Target => ({
   groupId: r.groupId as string, institutionId: r.institutionId as string, departmentId: (r.departmentId as string) ?? null,
@@ -107,11 +107,11 @@ export class OnlineExamsService {
       const id = (
         await tx.query(
           `insert into onl.exams (group_id, institution_id, component_id, batch_id, title, instructions, opens_at, closes_at, duration_minutes,
-                                  attempts_allowed, score_policy, late_grace_minutes, shuffle_questions, shuffle_options, show_answers, paper, created_by, updated_by)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::onl.score_policy, $12, $13, $14, $15, $16::jsonb, $17, $17) returning id`,
+                                  attempts_allowed, score_policy, late_grace_minutes, shuffle_questions, shuffle_options, show_answers, paper, sections, created_by, updated_by)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::onl.score_policy, $12, $13, $14, $15, $16::jsonb, $18::jsonb, $17, $17) returning id`,
           [b.target.groupId, b.target.institutionId, input.componentId, input.batchId, input.title, input.instructions, input.opensAt, input.closesAt,
            input.durationMinutes, input.attemptsAllowed, input.scorePolicy, input.lateGraceMinutes, input.shuffleQuestions, input.shuffleOptions,
-           input.showAnswers, JSON.stringify(input.paper), access.user.id],
+           input.showAnswers, JSON.stringify(input.paper), access.user.id, JSON.stringify(input.sections)],
         )
       ).rows[0].id as string;
       return this.viewIn(tx, id);
@@ -199,10 +199,11 @@ export class OnlineExamsService {
       if (!a) throw notFound('Attempt');
       const questions = (
         await tx.query(
-          `select q.id, aq.position, aq.version, q.type, q.body, q.image_file_id is not null as "hasImage", q.image_alt as "imageAlt", q.options, q.answer, q.marks::float8 as marks, q.negative_marks::float8 as "negativeMarks",
+          `select q.id, aq.position, aq.section_no as "section", aq.version, q.type, q.body, q.image_file_id is not null as "hasImage", q.image_alt as "imageAlt", q.options, q.answer, q.marks::float8 as marks, q.negative_marks::float8 as "negativeMarks",
                   q.explanation, aq.option_order as "optionOrder", aq.response, aq.auto_marks::float8 as "autoMarks", aq.manual_marks::float8 as "manualMarks",
-                  aq.feedback, eu.display_name as "evaluatedBy", aq.evaluated_at as "evaluatedAt"
+                  aq.feedback, eu.display_name as "evaluatedBy", aq.evaluated_at as "evaluatedAt", ca.counted as counts
              from onl.attempt_questions aq join qbk.questions q on q.id = aq.question_id left join iam.users eu on eu.id = aq.evaluated_by
+             join onl.counted_answers($1) ca on ca.question_id = aq.question_id
             where aq.attempt_id = $1 order by aq.position`,
           [attemptId],
         )
@@ -211,7 +212,8 @@ export class OnlineExamsService {
         await tx.query(`select kind, at, ip, detail from onl.events where attempt_id = $1 and kind <> 'autosave' order by at`, [attemptId])
       ).rows;
       const saves = Number((await tx.query(`select count(*) from onl.events where attempt_id = $1 and kind = 'autosave'`, [attemptId])).rows[0].count);
-      return { ...a, questions, events, autosaves: saves };
+      const sections = (await tx.query('select sections from onl.exams where id = $1', [id])).rows[0].sections;
+      return { ...a, sections, questions, events, autosaves: saves };
     });
   }
 
@@ -359,7 +361,7 @@ export class OnlineExamsService {
     if (extra) sets.push(extra);
     if (!sets.length) return;
     const { rowCount } = await tx.query(`update onl.exams set ${sets.join(', ')} where id = $1 and version = $2`, [
-      id, version, ...entries.map(([k, v]) => (k === 'paper' ? JSON.stringify(v) : v)),
+      id, version, ...entries.map(([k, v]) => (k === 'paper' || k === 'sections' ? JSON.stringify(v) : v)),
     ]);
     if (!rowCount) throw precondition();
   }
@@ -385,7 +387,8 @@ export class OnlineExamsService {
   }
 
   private async paperDetail(tx: Tx, e: Row) {
-    const paper = e.paper as ({ questionId: string } | { draw: { count: number; marks: number; difficulty?: string | null; unitId?: string | null } })[];
+    const paper = e.paper as (({ questionId: string } | { draw: { count: number; marks: number; difficulty?: string | null; unitId?: string | null } }) & { section?: number })[];
+    const sections = (e.sections ?? []) as { title: string; instructions: string; answerAny: number | null }[];
     const ids = paper.flatMap((p) => ('questionId' in p ? [p.questionId] : []));
     const qs = ids.length
       ? (
@@ -398,7 +401,7 @@ export class OnlineExamsService {
     const out: Record<string, any>[] = [];
     for (const p of paper) {
       if ('questionId' in p) {
-        out.push({ kind: 'fixed', question: qs.find((q) => q.id === p.questionId) ?? null });
+        out.push({ kind: 'fixed', section: p.section ?? null, question: qs.find((q) => q.id === p.questionId) ?? null });
       } else {
         const available = Number(
           (
@@ -409,11 +412,21 @@ export class OnlineExamsService {
             )
           ).rows[0].count,
         );
-        out.push({ kind: 'draw', ...p.draw, available });
+        out.push({ kind: 'draw', section: p.section ?? null, ...p.draw, available });
       }
     }
-    const total = out.reduce((s, p) => s + (p.kind === 'fixed' ? Number(p.question?.marks ?? 0) : Number(p.count) * Number(p.marks)), 0);
-    return { items: out, totalMarks: Math.round(total * 100) / 100 };
+    const count = (p: Record<string, any>) => (p.kind === 'fixed' ? 1 : Number(p.count));
+    const each = (p: Record<string, any>) => Number(p.kind === 'fixed' ? (p.question?.marks ?? 0) : p.marks);
+    const worth = (items: Record<string, any>[]) => items.reduce((s, p) => s + count(p) * each(p), 0);
+    // A section where students answer any N counts N questions (of equal marks, which publishing checks).
+    const summary = sections.map((s, i) => {
+      const items = out.filter((p) => p.section === i + 1);
+      const questions = items.reduce((n, p) => n + count(p), 0);
+      const marks = s.answerAny && items.length ? s.answerAny * Math.max(...items.map(each)) : worth(items);
+      return { ...s, questions, marks: Math.round(marks * 100) / 100 };
+    });
+    const total = sections.length ? summary.reduce((t, s) => t + s.marks, 0) : worth(out);
+    return { items: out, sections: summary, totalMarks: Math.round(total * 100) / 100 };
   }
 
   private async batch(tx: Tx, id: string): Promise<{ target: Target; programmeVersionId: string }> {

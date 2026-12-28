@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { when } from '@/components/exams';
-import type { OnlineExam } from '@/components/online';
+import { type ExamSection, type OnlineExam, sectionRule } from '@/components/online';
 import { answerText, OBJECTIVE, QuestionPicture, TYPE_LABELS } from '@/components/qbank';
 import { Alert, Badge, Button, Input, PageHeader, Textarea } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -17,6 +17,8 @@ interface AttemptQuestion {
   body: string;
   hasImage: boolean;
   imageAlt: string | null;
+  section: number | null;
+  counts: boolean;
   options: { key: string; text: string }[];
   answer: unknown;
   marks: number;
@@ -42,6 +44,7 @@ interface Attempt {
   manualMarks: number | null;
   totalMarks: number | null;
   pendingManual: number;
+  sections: ExamSection[];
   enrolmentNo: string;
   studentName: string;
   questions: AttemptQuestion[];
@@ -115,8 +118,16 @@ export default function AttemptMarkingPage() {
       </section>
 
       <ol className="space-y-4">
-        {a.questions.map((q) => (
-          <li key={q.id}>
+        {a.questions.map((q, i) => (
+          <li key={q.id} className="space-y-2">
+            {q.section && q.section !== a.questions[i - 1]?.section && a.sections[q.section - 1] ? (
+              <h2 className="pt-2 font-semibold">
+                {a.sections[q.section - 1].title}{' '}
+                <span className="font-normal text-muted">
+                  · {sectionRule(a.sections[q.section - 1], a.questions.filter((x) => x.section === q.section).length)}
+                </span>
+              </h2>
+            ) : null}
             <QuestionMarking examId={id} attemptId={aid} q={q} canMark={canMark} onSaved={attempt.reload} />
           </li>
         ))}
@@ -172,7 +183,7 @@ function QuestionMarking({ examId, attemptId, q, canMark, onSaved }: { examId: s
           Question {q.position} · {TYPE_LABELS[q.type]}
         </p>
         <p className="text-muted">
-          {q.marks} mark{q.marks === 1 ? '' : 's'}
+          {!q.counts ? <Badge tone="neutral">Not counted</Badge> : null} {q.marks} mark{q.marks === 1 ? '' : 's'}
           {q.negativeMarks ? ` (−${q.negativeMarks} if wrong)` : ''}
         </p>
       </div>

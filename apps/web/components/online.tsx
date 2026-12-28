@@ -6,7 +6,101 @@ import { errorText, useResource } from './academics';
 import { DIFFICULTY_LABELS, type Question, TYPE_LABELS } from './qbank';
 import { Alert, Badge, Button, Dialog, Field, Input, Select, Textarea } from './ui';
 
-export type PaperItem = { questionId: string } | { draw: { count: number; marks: number; difficulty?: string | null; unitId?: string | null } };
+export type PaperItem = ({ questionId: string } | { draw: { count: number; marks: number; difficulty?: string | null; unitId?: string | null } }) & { section?: number };
+
+export interface ExamSection {
+  title: string;
+  instructions: string;
+  answerAny: number | null;
+}
+
+/** "Answer any 2 of 3", or "Answer all 4". */
+export function sectionRule(s: Pick<ExamSection, 'answerAny'>, questions: number): string {
+  return s.answerAny ? `Answer any ${s.answerAny} of ${questions}; the best ${s.answerAny} count` : `Answer all ${questions}`;
+}
+
+/** Edits a paper's sections; the paper's items move with the sections they are in. */
+export function SectionsDialog({
+  open,
+  sections,
+  paper,
+  onClose,
+  onSave,
+}: {
+  open: boolean;
+  sections: ExamSection[];
+  paper: PaperItem[];
+  onClose: () => void;
+  onSave: (sections: ExamSection[], paper: PaperItem[]) => Promise<void>;
+}) {
+  const [rows, setRows] = useState<(ExamSection & { from: number | null; any: string })[]>([]);
+  const [last, setLast] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (open !== last) {
+    setLast(open);
+    if (open) setRows(sections.map((s, i) => ({ ...s, from: i + 1, any: s.answerAny ? String(s.answerAny) : '' })));
+  }
+  const set = (i: number, patch: Partial<(typeof rows)[number]>) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const save = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    setBusy(true);
+    const next = rows.map((r) => ({ title: r.title.trim(), instructions: r.instructions.trim(), answerAny: r.any ? Number(r.any) : null }));
+    // Where each old section's items go: the same section, or the first when theirs was removed.
+    const moved = new Map(rows.flatMap((r, i) => (r.from ? [[r.from, i + 1] as const] : [])));
+    const items = paper.map(({ section, ...it }) => (next.length ? { ...it, section: (section && moved.get(section)) || 1 } : it)) as PaperItem[];
+    try {
+      await onSave(next, items);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} title="Sections of the paper" onClose={onClose} wide>
+      <form onSubmit={save} className="space-y-4 text-sm">
+        <p className="text-muted">
+          Students see the sections in this order, and questions are shuffled only within a section. In a section where students answer any few,
+          only their best answers count, so its questions must carry equal marks.
+        </p>
+        {rows.map((r, i) => (
+          <fieldset key={i} className="space-y-2 rounded-md border border-line p-3">
+            <legend className="px-1 font-medium">Section {i + 1}</legend>
+            <div className="grid gap-3 md:grid-cols-[1fr_12rem]">
+              <Field label={`Title of section ${i + 1}`} required>
+                {(id) => <Input id={id} required maxLength={200} value={r.title} onChange={(e) => set(i, { title: e.target.value })} />}
+              </Field>
+              <Field label={`Students answer any (section ${i + 1})`} hint="Leave empty to answer all.">
+                {(id) => <Input id={id} type="number" min={1} max={200} value={r.any} onChange={(e) => set(i, { any: e.target.value })} />}
+              </Field>
+            </div>
+            <Field label={`Instructions for section ${i + 1}`}>
+              {(id) => <Textarea id={id} rows={2} maxLength={2000} value={r.instructions} onChange={(e) => set(i, { instructions: e.target.value })} />}
+            </Field>
+            <Button type="button" variant="secondary" onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>
+              Remove section {i + 1}
+            </Button>
+          </fieldset>
+        ))}
+        {!rows.length ? <p className="text-muted">No sections: the paper is one list of questions.</p> : null}
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => setRows((x) => [...x, { title: `Section ${String.fromCharCode(65 + x.length)}`, instructions: '', answerAny: null, from: null, any: '' }])}
+        >
+          Add a section
+        </Button>
+        {rows.length && rows.length < sections.length ? <p className="text-muted">Questions of a removed section move to the first section.</p> : null}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" busy={busy}>
+            Save sections
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
 
 export interface OnlineExam {
   id: string;
@@ -27,6 +121,7 @@ export interface OnlineExam {
   shuffleOptions: boolean;
   showAnswers: boolean;
   paper: PaperItem[];
+  sections: ExamSection[];
   status: string;
   resultsReleasedAt: string | null;
   maxMarks: number;
@@ -37,8 +132,9 @@ export interface OnlineExam {
   canManage?: boolean;
   paperDetail?: {
     totalMarks: number;
-    items: ({ kind: 'fixed'; question: Pick<Question, 'id' | 'type' | 'body' | 'marks' | 'negativeMarks' | 'difficulty' | 'status'> | null } | {
-      kind: 'draw'; count: number; marks: number; difficulty?: string | null; unitId?: string | null; available: number;
+    sections: (ExamSection & { questions: number; marks: number })[];
+    items: ({ kind: 'fixed'; section: number | null; question: Pick<Question, 'id' | 'type' | 'body' | 'marks' | 'negativeMarks' | 'difficulty' | 'status'> | null } | {
+      kind: 'draw'; section: number | null; count: number; marks: number; difficulty?: string | null; unitId?: string | null; available: number;
     })[];
   };
 }
