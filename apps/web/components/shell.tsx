@@ -125,6 +125,7 @@ const sections: { title: string; items: NavItem[] }[] = [
       { href: '/library-desk', label: 'Circulation desk', permission: 'lib.circulation.manage' },
       { href: '/library-catalogue', label: 'Catalogue', permission: ['lib.catalogue.view', 'lib.catalogue.manage', 'lib.circulation.manage'] },
       { href: '/library-serials', label: 'Journal subscriptions', permission: ['lib.catalogue.view', 'lib.catalogue.manage', 'lib.report.view'] },
+      { href: '/library-orders', label: 'Purchase orders', permission: ['lib.catalogue.view', 'lib.catalogue.manage', 'lib.report.view'] },
       { href: '/library-loans', label: 'Loans', permission: ['lib.circulation.manage', 'lib.report.view'] },
       { href: '/library-ill', label: 'Inter-library loans', permission: ['lib.circulation.manage', 'lib.report.view'] },
       { href: '/library-fines', label: 'Library fines', permission: ['lib.fine.collect', 'lib.fine.waive', 'lib.circulation.manage', 'lib.report.view'] },

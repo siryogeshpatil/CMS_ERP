@@ -227,3 +227,44 @@ test('the library borrows a book from a university library for Rohan and sends i
   await page.getByRole('region', { name: 'Register' }).getByRole('link', { name: 'Download CSV' }).click();
   expect(readFileSync(await (await download).path(), 'utf8')).toContain('Development Economics, Debraj Ray, 1998');
 });
+
+test('the library orders more copies of a book and receives them into the catalogue', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Purchase orders' }).click();
+  await expect(page.getByRole('heading', { name: 'Purchase orders' })).toBeVisible();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('button', { name: 'New order' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Order number').fill('LIB/PO/2026/01');
+  await d.getByLabel('Vendor').fill('Ganesh Book Depot');
+  await d.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('heading', { name: 'Purchase order LIB/PO/2026/01' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add a title' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Find in the catalogue').fill('Wings');
+  await d.getByLabel('Title *').selectOption({ label: 'Wings of Fire, A. P. J. Abdul Kalam, Arun Tiwari' });
+  await d.getByLabel('Copies *').fill('2');
+  await d.getByLabel('Price (₹)').fill('350');
+  await d.getByLabel('Discount %').fill('10');
+  await d.getByRole('button', { name: 'Add' }).click();
+  await expect(d).toBeHidden();
+  const line = page.getByRole('row', { name: 'Wings of Fire' });
+  await expect(line).toContainText('₹630.00');
+  await page.getByRole('button', { name: 'Place the order' }).click();
+  await expect(page.getByText(/The titles are fixed/)).toBeVisible();
+
+  await line.getByRole('button', { name: 'Receive' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Copies received').fill('1');
+  await d.getByLabel('Invoice number').fill('INV-771');
+  await d.getByRole('button', { name: 'Receive' }).click();
+  await expect(d).toBeHidden();
+  await expect(line).toContainText('1 of 2');
+  await expect(page.getByRole('region', { name: 'Deliveries' })).toContainText('1 of Wings of Fire, invoice INV-771');
+  await page.getByRole('button', { name: 'Close the order' }).click();
+  await expect(page.getByText('Closed: 1 of 2 copies received.')).toBeVisible();
+
+  await line.getByRole('link', { name: 'Wings of Fire' }).click();
+  await expect(page.getByRole('region', { name: 'Copies' }).getByRole('row')).toHaveCount(3);
+});
