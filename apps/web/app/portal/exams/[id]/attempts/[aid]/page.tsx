@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText } from '@/components/academics';
 import { when } from '@/components/exams';
+import { type ExamSection, sectionRule } from '@/components/online';
 import { useEnrolment } from '@/components/portal';
 import { answerText, QuestionPicture, TYPE_LABELS } from '@/components/qbank';
 import { Alert, Badge, Button, Dialog, Input, Textarea } from '@/components/ui';
@@ -18,6 +19,8 @@ interface Q {
   body: string;
   hasImage: boolean;
   imageAlt: string | null;
+  section: number | null;
+  counts: boolean | null;
   marks: number;
   negativeMarks: number;
   options: { key: string; text: string }[];
@@ -42,7 +45,22 @@ interface Attempt {
   now: string;
   released: boolean;
   totalMarks: number | null;
+  sections: ExamSection[];
   questions: Q[];
+}
+
+/** The section a question is in, with how many to answer there. */
+function SectionNote({ a, q, full }: { a: Attempt; q: Q; full?: boolean }) {
+  const sec = q.section ? a.sections[q.section - 1] : null;
+  if (!sec) return null;
+  const n = a.questions.filter((x) => x.section === q.section).length;
+  return (
+    <div className="rounded-md bg-surface px-3 py-2 text-sm">
+      <p className="font-medium">{sec.title}</p>
+      <p className="text-muted">{sectionRule(sec, n)}</p>
+      {full && sec.instructions ? <p className="whitespace-pre-line">{sec.instructions}</p> : null}
+    </div>
+  );
 }
 type Ans = { response: unknown; markedForReview: boolean };
 
@@ -304,6 +322,7 @@ function Taking({ a, base, onFinished, onReload }: { a: Attempt; base: string; o
             {q.negativeMarks ? ` · −${q.negativeMarks} if wrong` : ''}
           </span>
         </div>
+        <SectionNote a={a} q={q} full />
         <p className="whitespace-pre-line">{q.body}</p>
         {q.hasImage ? <QuestionPicture src={`/api/v1${base}/questions/${q.id}/image`} alt={q.imageAlt} /> : null}
         <AnswerInput q={q} value={answers[q.id].response} onChange={(response) => change(q.id, { response })} />
@@ -446,13 +465,17 @@ function Receipt({ a, examId, base }: { a: Attempt; examId: string; base: string
       </section>
       {a.released ? (
         <ol className="space-y-3">
-          {a.questions.map((q) => (
+          {a.questions.map((q, i) => (
             <li key={q.id} className="space-y-2 rounded-lg border border-line bg-white p-4 text-sm">
+              {q.section && q.section !== a.questions[i - 1]?.section ? <SectionNote a={a} q={q} /> : null}
               <div className="flex items-baseline justify-between gap-2">
                 <span className="font-medium">Question {q.position}</span>
-                <Badge tone={q.awarded === null ? 'neutral' : q.awarded >= q.marks ? 'good' : q.awarded > 0 ? 'warn' : 'bad'}>
-                  {q.awarded ?? 0}/{q.marks}
-                </Badge>
+                <span className="flex items-center gap-2">
+                  {q.counts === false ? <Badge tone="neutral">Not counted</Badge> : null}
+                  <Badge tone={q.awarded === null ? 'neutral' : q.awarded >= q.marks ? 'good' : q.awarded > 0 ? 'warn' : 'bad'}>
+                    {q.awarded ?? 0}/{q.marks}
+                  </Badge>
+                </span>
               </div>
               <p className="whitespace-pre-line">{q.body}</p>
               {q.hasImage ? <QuestionPicture src={`/api/v1${base}/questions/${q.id}/image`} alt={q.imageAlt} /> : null}

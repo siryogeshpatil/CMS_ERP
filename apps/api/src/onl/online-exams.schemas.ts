@@ -9,9 +9,13 @@ const marks = z
   .max(1000)
   .refine((n) => /^\d+(\.\d{1,2})?$/.test(String(n)), 'at most two decimal places');
 
+// The section an item is in, counted from 1, when the paper has sections.
+const section = z.number().int().min(1).max(20).optional();
+
 const item = z.union([
-  z.strictObject({ questionId: uuid }),
+  z.strictObject({ questionId: uuid, section }),
   z.strictObject({
+    section,
     draw: z.strictObject({
       count: z.number().int().min(1).max(200),
       marks: marks.refine((n) => n > 0, 'must be more than 0'),
@@ -34,6 +38,16 @@ const settings = {
   shuffleOptions: z.boolean(),
   showAnswers: z.boolean(),
   paper: z.array(item).max(200),
+  sections: z
+    .array(
+      z.strictObject({
+        title: z.string().trim().min(1).max(200),
+        instructions: z.string().trim().max(2000).default(''),
+        // Students answer any this many of the section's questions; the best count.
+        answerAny: z.number().int().min(1).max(200).nullable().default(null),
+      }),
+    )
+    .max(20),
 };
 
 const window = (v: { opensAt?: string; closesAt?: string }, ctx: z.RefinementCtx) => {
@@ -58,6 +72,7 @@ export const examCreate = z
     shuffleOptions: settings.shuffleOptions.default(true),
     showAnswers: settings.showAnswers.default(false),
     paper: settings.paper.default([]),
+    sections: settings.sections.default([]),
   })
   .superRefine(window);
 export type ExamCreate = z.infer<typeof examCreate>;
