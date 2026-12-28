@@ -135,3 +135,30 @@ test('the office freezes 2026-27 for accreditation, then unfreezes it with a rea
   await expect(freezing.getByRole('button', { name: 'Freeze this year' })).toBeVisible();
   await expect(po1.getByRole('button', { name: 'Indirect' })).toBeVisible();
 });
+
+test('Faculty One splits the 2027-28 end-semester paper into questions, then puts it back', async ({ page }) => {
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'CO attainment' }).click();
+  await page.getByRole('row', { name: 'COM101 2027-28' }).getByRole('link').click();
+  const paper = page.getByRole('row', { name: 'End-semester theory' });
+  await paper.getByRole('button', { name: 'Split into questions' }).click();
+  const d = page.getByRole('dialog');
+  await d.getByLabel('Question 1 marks').fill('60');
+  await d.getByRole('checkbox', { name: 'Question 1 assesses CO1' }).check();
+  await d.getByRole('button', { name: 'Add a question' }).click();
+  await d.getByLabel('Question 2 marks').fill('40');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await expect(paper).toContainText('By question: Q1 (60) CO1 · Q2 (40) no outcome');
+  await expect(page.getByRole('checkbox', { name: 'End-semester theory assesses CO1' })).toHaveCount(0);
+
+  // Too many marks for one question is refused.
+  await paper.getByRole('button', { name: 'Edit questions' }).click();
+  await d.getByLabel('Question 2 marks').fill('100');
+  await d.getByLabel('Question 1 marks').fill('120');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeVisible();
+  await d.getByRole('button', { name: 'Use the whole assessment' }).click();
+  await expect(d).toBeHidden();
+  await expect(page.getByRole('checkbox', { name: 'End-semester theory assesses CO1' })).toBeVisible();
+});

@@ -391,3 +391,57 @@ describe('freezing a year for accreditation', () => {
     expect(audit.map((a) => a.action)).toEqual(['insert', 'update']);
   });
 });
+
+describe('question-wise marks', () => {
+  it('splits a paper into questions on different outcomes and counts each student\'s marks per question', async () => {
+    const partsUrl = `/attainment/schemes/${ids.scheme}/components/${ids.END}/parts`;
+    const Q = (coQ2: string = ids.CO3) => [
+      { label: 'Q1', maxMarks: 10, coIds: [ids.CO1] },
+      { label: 'Q2', maxMarks: 10, coIds: [coQ2] },
+    ];
+    expect((await faculty.put(partsUrl, { parts: [{ label: 'Q1', maxMarks: 25, coIds: [ids.CO1] }] })).status).toBe(409);
+    expect((await faculty.put(partsUrl, { parts: Q(ids.other) })).status).toBe(409);
+    expect((await faculty.put(partsUrl, { parts: [...Q(), { label: 'q1', maxMarks: 2, coIds: [] }] })).status).toBe(422);
+    expect((await instC.put(partsUrl, { parts: Q() })).status).toBe(404);
+    const split = await faculty.put(partsUrl, { parts: Q() });
+    expect(split.status, JSON.stringify(split.body)).toBe(200);
+    const end = split.body.components.find((c: { id: string }) => c.id === ids.END);
+    // Split into questions, the paper is no longer mapped as a whole.
+    expect(end).toMatchObject({ coIds: [], parts: [{ label: 'Q1', maxMarks: 10, coIds: [ids.CO1] }, { label: 'Q2', maxMarks: 10, coIds: [ids.CO3] }] });
+    const [q1, q2] = end.parts.map((p: { id: string }) => p.id);
+
+    // The end-semester marks are sent back to be entered question by question; totals stay 15, 10, 14, 12 and 4.
+    const sheetUrl = `/mark-sheets/${ids.sheet_END}`;
+    const back = await instA.postIf(`${sheetUrl}/status`, (await instA.get(sheetUrl)).body.version, { status: 'open' }, 'Entering marks question by question');
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    const enrolments = (await instA.get(sheetUrl)).body.roster.map((r: { enrolmentId: string }) => r.enrolmentId);
+    expect((await instA.get(sheetUrl)).body.parts).toEqual([
+      expect.objectContaining({ id: q1, label: 'Q1', maxMarks: 10, coCodes: ['CO1'] }),
+      expect.objectContaining({ id: q2, label: 'Q2', maxMarks: 10, coCodes: ['CO3'] }),
+    ]);
+    const entry = (i: number, a: number, b: number) => ({ enrolmentId: enrolments[i], attendance: 'present', parts: { [q1]: a, [q2]: b } });
+    expect((await instA.put(`${sheetUrl}/marks`, { marks: [entry(0, 11, 4)] })).status).toBe(409);
+    expect((await instA.put(`${sheetUrl}/marks`, { marks: [{ ...entry(0, 10, 5), parts: { [q1]: 10, [ids.UT1]: 5 } }] })).status).toBe(409);
+    const put = await instA.put(`${sheetUrl}/marks`, { marks: [entry(0, 10, 5), entry(1, 8, 2), entry(2, 10, 4), entry(3, 8, 4), entry(4, 4, 0)] });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    const byId = Object.fromEntries(put.body.roster.map((r: { enrolmentId: string }) => [r.enrolmentId, r]));
+    // The total is the sum of the questions.
+    expect(byId[enrolments[0]]).toMatchObject({ marks: 15, parts: { [q1]: 10, [q2]: 5 } });
+    expect(enrolments.map((e: string) => byId[e].marks)).toEqual([15, 10, 14, 12, 4]);
+
+    // Only approved marks count.
+    expect((await cos(faculty)).CO3).toMatchObject({ components: 1, students: 0 });
+    await approve(ids.sheet_END);
+    const c = await cos(faculty);
+    // CO3 from Q2 alone at the 50% target: only 5 of 10 reaches it, where the whole paper gave 4 of 5 students.
+    expect(c.CO3).toMatchObject({ components: 1, students: 5, attained: 1, percent: 20 });
+    // CO1 from the unit test (out of 20) and Q1 (out of 10): 28, 20 and 18 of 30 reach 50%.
+    expect(c.CO1).toMatchObject({ components: 2, students: 5, attained: 3, percent: 60 });
+
+    // Once marks are entered by question, the questions stay as they are.
+    expect((await faculty.put(partsUrl, { parts: [] })).status).toBe(409);
+    expect((await faculty.put(`/attainment/schemes/${ids.scheme}/components/${ids.END}/outcomes`, { coIds: [ids.CO1] })).status).toBe(409);
+    const audit = await owner(async (x) => (await x.query(`select count(*)::int as n from ops.audit_logs where entity_type = 'obe.part_marks'`)).rows[0].n);
+    expect(audit).toBe(10);
+  });
+});

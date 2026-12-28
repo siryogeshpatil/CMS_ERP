@@ -25,6 +25,12 @@ export const settingsPut = z.strictObject({
 });
 // fromQuestions: an online component counts by its questions' outcome tags instead of the coIds given.
 export const mappingPut = z.strictObject({ coIds: z.array(uuid).max(50), fromQuestions: z.boolean().default(false) });
+export const partsPut = z.strictObject({
+  parts: z
+    .array(z.strictObject({ label: z.string().trim().min(1).max(20), maxMarks: z.number().gt(0).max(1000), coIds: z.array(uuid).max(20) }))
+    .max(100)
+    .refine((ps) => new Set(ps.map((p) => p.label.toLowerCase())).size === ps.length, 'each question needs its own label'),
+});
 export const schemeQuery = z.object({ programmeVersionId: uuid.optional(), academicYearId: uuid.optional() });
 export const programmeQuery = z.object({ programmeVersionId: uuid, academicYearId: uuid });
 export const freezePost = z.strictObject({ programmeVersionId: uuid, academicYearId: uuid, reason: z.string().trim().min(3).max(500).optional() });
@@ -162,6 +168,8 @@ export class AttainmentService {
       const c = (await tx.query('select 1 from exm.scheme_components where id = $1 and scheme_id = $2', [componentId, schemeId])).rows[0];
       if (!c) throw notFound('Component');
       const want = fromQuestions ? [] : [...new Set(coIds)];
+      // Mapped as a whole or by tags, the assessment is no longer split into questions.
+      if (fromQuestions || want.length) await tx.query('delete from obe.component_parts where component_id = $1', [componentId]);
       if (fromQuestions) {
         await tx.query(
           `insert into obe.question_tag_components (group_id, institution_id, component_id, created_by) values ($1, $2, $3, $4)
@@ -178,6 +186,32 @@ export class AttainmentService {
            values ($1, $2, $3, $4, $5) on conflict (component_id, co_id) do nothing`,
           [s.groupId, s.institutionId, componentId, co, access.user.id],
         );
+      }
+      return this.schemeDetail(tx, access, schemeId);
+    });
+  }
+
+  /**
+   * Splits an assessment into its questions, each with its marks and the course outcomes it assesses,
+   * for question-wise marks; an empty list puts it back to a whole assessment. Not once marks are entered by question.
+   */
+  setParts(access: AccessContext, schemeId: string, componentId: string, parts: z.infer<typeof partsPut>['parts']) {
+    return this.run(access, async (tx) => {
+      const s = await this.schemeRow(tx, access, schemeId);
+      access.assert('obe.mapping.manage', target(s));
+      const c = (await tx.query('select 1 from exm.scheme_components where id = $1 and scheme_id = $2', [componentId, schemeId])).rows[0];
+      if (!c) throw notFound('Component');
+      await tx.query('delete from obe.component_parts where component_id = $1', [componentId]);
+      for (const [i, p] of parts.entries()) {
+        await tx.query(
+          `insert into obe.component_parts (group_id, institution_id, component_id, seq, label, max_marks, co_ids, created_by)
+           values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [s.groupId, s.institutionId, componentId, i + 1, p.label, p.maxMarks, [...new Set(p.coIds)], access.user.id],
+        );
+      }
+      if (parts.length) {
+        await tx.query('delete from obe.component_outcomes where component_id = $1', [componentId]);
+        await tx.query('delete from obe.question_tag_components where component_id = $1', [componentId]);
       }
       return this.schemeDetail(tx, access, schemeId);
     });
@@ -387,6 +421,8 @@ export class AttainmentService {
       await tx.query(
         `select c.id, c.seq, c.name, c.max_marks::float8 as "maxMarks", t.name as "examTypeName", t.head, t.mode,
                 exists (select 1 from obe.question_tag_components g where g.component_id = c.id) as "fromQuestions",
+                coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'label', p.label, 'maxMarks', p.max_marks, 'coIds', p.co_ids) order by p.seq)
+                            from obe.component_parts p where p.component_id = c.id), '[]') as parts,
                 coalesce((select array_agg(x.co_id) from obe.component_outcomes x where x.component_id = c.id), '{}') as "coIds",
                 (select count(*)::int from exm.mark_sheets sh where sh.component_id = c.id) as sheets,
                 (select count(*)::int from exm.mark_sheets sh where sh.component_id = c.id and sh.status = 'approved') as "approvedSheets"

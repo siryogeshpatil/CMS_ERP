@@ -38,6 +38,11 @@ export class AttainmentController {
     return this.s.mapComponent(a, parseId(id), parseId(cid), m.coIds, m.fromQuestions);
   }
 
+  @Put('schemes/:id/components/:cid/parts') @RequirePermission('obe.mapping.manage')
+  parts(@Access() a: AccessContext, @Param('id') id: string, @Param('cid') cid: string, @Body() b: unknown) {
+    return this.s.setParts(a, parseId(id), parseId(cid), parse(S.partsPut, b).parts);
+  }
+
   @Get('programme') @RequirePermission(...VIEW)
   programme(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
     return this.s.programme(a, parse(S.programmeView, q));
