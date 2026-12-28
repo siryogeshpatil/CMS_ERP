@@ -21,7 +21,7 @@ export function DriveDialog({ existing, open, onClose, onDone }: { existing: Dri
     return {
       employerId: '', kind: 'placement', title: '', description: '', location: '', payMin: '', payMax: '',
       applyFrom: localInput(now), applyUntil: localInput(new Date(now.getTime() + 7 * 86400000)), rounds: 'Aptitude test\nInterview',
-      batchIds: [] as string[], minCgpa: '', maxBacklogs: '', minSecondaryPct: '', minHigherSecondaryPct: '', minSessionsAttended: '', openToPlaced: false,
+      batchIds: [] as string[], minCgpa: '', maxBacklogs: '', minSecondaryPct: '', minHigherSecondaryPct: '', minSessionsAttended: '', sessionKinds: '', openToPlaced: false,
     };
   };
   const [v, setV] = useState(blank);
@@ -39,7 +39,8 @@ export function DriveDialog({ existing, open, onClose, onDone }: { existing: Dri
               payMin: str(existing.payMin), payMax: str(existing.payMax), applyFrom: localInput(new Date(existing.applyFrom)),
               applyUntil: localInput(new Date(existing.applyUntil)), rounds: existing.rounds.join('\n'), batchIds: existing.batchIds,
               minCgpa: str(existing.minCgpa), maxBacklogs: str(existing.maxBacklogs), minSecondaryPct: str(existing.minSecondaryPct),
-              minHigherSecondaryPct: str(existing.minHigherSecondaryPct), minSessionsAttended: str(existing.minSessionsAttended), openToPlaced: existing.openToPlaced,
+              minHigherSecondaryPct: str(existing.minHigherSecondaryPct), minSessionsAttended: str(existing.minSessionsAttended),
+              sessionKinds: existing.sessionKinds?.length === 1 ? existing.sessionKinds[0] : '', openToPlaced: existing.openToPlaced,
             }
           : blank(),
       );
@@ -63,7 +64,8 @@ export function DriveDialog({ existing, open, onClose, onDone }: { existing: Dri
         applyFrom: new Date(v.applyFrom).toISOString(),
         rounds: v.rounds.split('\n').map((r) => r.trim()).filter(Boolean),
         batchIds: v.batchIds, minCgpa: num(v.minCgpa), maxBacklogs: num(v.maxBacklogs), minSecondaryPct: num(v.minSecondaryPct),
-        minHigherSecondaryPct: num(v.minHigherSecondaryPct), minSessionsAttended: num(v.minSessionsAttended), openToPlaced: v.openToPlaced,
+        minHigherSecondaryPct: num(v.minHigherSecondaryPct), minSessionsAttended: num(v.minSessionsAttended),
+        sessionKinds: num(v.minSessionsAttended) && v.sessionKinds ? [v.sessionKinds] : null, openToPlaced: v.openToPlaced,
       });
     }
     if (fixed) {
@@ -156,6 +158,17 @@ export function DriveDialog({ existing, open, onClose, onDone }: { existing: Dri
             {input('minSecondaryPct', 'Minimum Class 10 %', { type: 'number', min: 0, max: 100, step: '0.01', disabled: fixed })}
             {input('minHigherSecondaryPct', 'Minimum Class 12 %', { type: 'number', min: 0, max: 100, step: '0.01', disabled: fixed })}
             {input('minSessionsAttended', 'Talks and training attended', { type: 'number', min: 1, max: 50, disabled: fixed })}
+            {v.minSessionsAttended.trim() ? (
+              <Field label="Sessions that count">
+                {(id) => (
+                  <Select id={id} disabled={fixed} value={v.sessionKinds} onChange={(e) => setV({ ...v, sessionKinds: e.target.value })}>
+                    <option value="">Talks and training</option>
+                    <option value="training">Only training</option>
+                    <option value="talk">Only pre-placement talks</option>
+                  </Select>
+                )}
+              </Field>
+            ) : null}
           </div>
           {v.kind === 'placement' ? (
             <label className="mt-2 flex items-center gap-2 text-sm">

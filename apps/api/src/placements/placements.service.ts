@@ -61,6 +61,13 @@ const driveShape = {
   minHigherSecondaryPct: z.number().min(0).max(100).nullable(),
   /** Talks and training the student must have attended. */
   minSessionsAttended: z.number().int().min(1).max(50).nullable(),
+  /** Which kinds of session count towards it; null for every kind. */
+  sessionKinds: z
+    .array(z.enum(['talk', 'training']))
+    .min(1)
+    .max(2)
+    .refine((v) => new Set(v).size === v.length, 'each kind once')
+    .nullable(),
   openToPlaced: z.boolean(),
 };
 export const driveFields = z.strictObject({
@@ -75,6 +82,7 @@ export const driveFields = z.strictObject({
   minSecondaryPct: driveShape.minSecondaryPct.default(null),
   minHigherSecondaryPct: driveShape.minHigherSecondaryPct.default(null),
   minSessionsAttended: driveShape.minSessionsAttended.default(null),
+  sessionKinds: driveShape.sessionKinds.default(null),
   openToPlaced: driveShape.openToPlaced.default(false),
 });
 export const driveUpdate = z.strictObject(Object.fromEntries(Object.entries(driveShape).map(([k, v]) => [k, v.optional()])) as {
@@ -150,7 +158,7 @@ const DRIVE = `
          d.apply_until as "applyUntil", d.rounds, d.batch_ids as "batchIds",
          (select coalesce(array_agg(b.code::text order by b.code), '{}') from acad.batches b where b.id = any (d.batch_ids)) as "batchCodes",
          d.min_cgpa::float8 as "minCgpa", d.max_backlogs as "maxBacklogs", d.min_secondary_pct::float8 as "minSecondaryPct",
-         d.min_higher_secondary_pct::float8 as "minHigherSecondaryPct", d.open_to_placed as "openToPlaced", d.min_sessions_attended as "minSessionsAttended", d.status, d.opened_at as "openedAt",
+         d.min_higher_secondary_pct::float8 as "minHigherSecondaryPct", d.open_to_placed as "openToPlaced", d.min_sessions_attended as "minSessionsAttended", d.session_kinds::text[] as "sessionKinds", d.status, d.opened_at as "openedAt",
          d.cancel_reason as "cancelReason",
          (select count(*)::int from plc.applications a where a.drive_id = d.id and a.status <> 'withdrawn') as applicants,
          (select count(*)::int from plc.applications a where a.drive_id = d.id and a.status = 'selected') as selected,
@@ -258,11 +266,11 @@ export class PlacementsService {
       const { rows } = await tx.query(
         `insert into plc.drives (group_id, institution_id, employer_id, kind, title, description, location, pay_min, pay_max, apply_from, apply_until, rounds,
                                  batch_ids, min_cgpa, max_backlogs, min_secondary_pct, min_higher_secondary_pct, open_to_placed, created_by, updated_by,
-                                 min_sessions_attended)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $19, $20) returning id`,
+                                 min_sessions_attended, session_kinds)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $19, $20, $21::plc.session_kind[]) returning id`,
         [groupId, input.institutionId, input.employerId, input.kind, input.title, input.description, input.location, toDb(input.payMin), toDb(input.payMax),
           input.applyFrom, input.applyUntil, input.rounds, input.batchIds, input.minCgpa, input.maxBacklogs, input.minSecondaryPct, input.minHigherSecondaryPct,
-          input.openToPlaced, access.user.id, input.minSessionsAttended],
+          input.openToPlaced, access.user.id, input.minSessionsAttended, input.sessionKinds],
       );
       return this.driveDetail(tx, access, rows[0].id);
     });
@@ -277,10 +285,10 @@ export class PlacementsService {
       const r = await tx.query(
         `update plc.drives set employer_id = $3, kind = $4, title = $5, description = $6, location = $7, pay_min = $8, pay_max = $9, apply_from = $10,
                 apply_until = $11, rounds = $12, batch_ids = $13, min_cgpa = $14, max_backlogs = $15, min_secondary_pct = $16, min_higher_secondary_pct = $17,
-                open_to_placed = $18, updated_by = $19, min_sessions_attended = $20
+                open_to_placed = $18, updated_by = $19, min_sessions_attended = $20, session_kinds = $21::plc.session_kind[]
           where id = $1 and version = $2`,
         [id, version, v.employerId, v.kind, v.title, v.description, v.location, toDb(v.payMin), toDb(v.payMax), v.applyFrom, v.applyUntil, v.rounds, v.batchIds,
-          v.minCgpa, v.maxBacklogs, v.minSecondaryPct, v.minHigherSecondaryPct, v.openToPlaced, access.user.id, v.minSessionsAttended],
+          v.minCgpa, v.maxBacklogs, v.minSecondaryPct, v.minHigherSecondaryPct, v.openToPlaced, access.user.id, v.minSessionsAttended, v.sessionKinds],
       );
       if (!r.rowCount) throw precondition();
       return this.driveDetail(tx, access, id);
@@ -745,7 +753,16 @@ export class PlacementsService {
 
   // ------------------------------------------------------------ helpers
 
-  private checkDrive(d: { payMin: number | null; payMax: number | null; applyFrom: string; applyUntil: string; rounds: string[] }) {
+  private checkDrive(d: {
+    payMin: number | null;
+    payMax: number | null;
+    applyFrom: string;
+    applyUntil: string;
+    rounds: string[];
+    minSessionsAttended?: number | null;
+    sessionKinds?: string[] | null;
+  }) {
+    if (d.sessionKinds && !d.minSessionsAttended) throw invalid('Choose how many sessions must be attended before choosing their kinds');
     if (d.payMin !== null && d.payMax !== null && d.payMax < d.payMin) throw invalid('The highest pay is below the lowest');
     if (new Date(d.applyUntil) <= new Date(d.applyFrom)) throw invalid('Applications must close after they open');
     if (new Set(d.rounds.map((r) => r.toLowerCase())).size !== d.rounds.length) throw invalid('Each round needs its own name');
