@@ -96,6 +96,12 @@ export class FeedbackController {
     return new StreamableFile(f.content);
   }
 
+  /** The form's results term by term, with the same filters as the report. */
+  @Get('report/terms') @RequirePermission(...REPORT)
+  terms(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
+    return this.s.terms(a, parse(S.reportQuery, q));
+  }
+
   @Get('report') @RequirePermission(...REPORT)
   report(@Access() a: AccessContext, @Query() q: Record<string, unknown>) {
     return this.s.report(a, parse(S.reportQuery, q));

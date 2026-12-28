@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { when } from '@/components/exams';
-import { type Instance, type Summary, SummaryView, WindowBadge } from '@/components/feedback';
+import { type Instance, type Summary, SummaryView, type TermComparison, TermsTable, WindowBadge } from '@/components/feedback';
 import { Alert, Button, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -34,6 +34,10 @@ export default function FeedbackInstancePage() {
   const x = r.data;
   const pool = useResource<Summary & { instances: number }>(
     pooled && x ? `/feedback/report?formId=${x.formId}${x.subjectId ? `&subjectId=${x.subjectId}` : ''}${x.facultyUserId ? `&facultyUserId=${x.facultyUserId}` : ''}` : null,
+  );
+  const [compare, setCompare] = useState(false);
+  const terms = useResource<TermComparison>(
+    compare && x ? `/feedback/report/terms?formId=${x.formId}${x.subjectId ? `&subjectId=${x.subjectId}` : ''}${x.facultyUserId ? `&facultyUserId=${x.facultyUserId}` : ''}` : null,
   );
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -140,6 +144,35 @@ export default function FeedbackInstancePage() {
         {x.summary?.shown ? <Downloads label="Download results" query={`formId=${x.formId}&instanceId=${x.id}`} /> : null}
         {x.summary ? <SummaryView s={x.summary} /> : <p className="text-sm text-muted">You can see how many have answered, but not the results.</p>}
       </section>
+      {x.canReport ? (
+        <section aria-label="Term by term" className="mb-6">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">
+              Term by term{x.subjectCode ? ` for ${x.subjectCode}` : ''}
+              {x.facultyName ? ` with ${x.facultyName}` : ''}
+            </h2>
+            {!compare ? (
+              <Button variant="secondary" onClick={() => setCompare(true)}>
+                Compare terms
+              </Button>
+            ) : null}
+          </div>
+          {compare ? (
+            terms.error ? (
+              <Alert>{errorText(terms.error)}</Alert>
+            ) : !terms.data ? (
+              <p className="text-sm text-muted">Loading…</p>
+            ) : (
+              <>
+                <p className="mb-2 text-sm text-muted">
+                  Every time {x.formName} was sent{x.subjectCode ? ' for this subject' : ''}, grouped by the term it opened in. A term with too few answers shows no numbers.
+                </p>
+                <TermsTable data={terms.data} />
+              </>
+            )
+          ) : null}
+        </section>
+      ) : null}
       {x.canReport && x.lectureId ? (
         <section aria-label="All lectures" className="mb-6">
           <div className="mb-2 flex items-center justify-between gap-2">
