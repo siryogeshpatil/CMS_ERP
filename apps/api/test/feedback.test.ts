@@ -417,6 +417,55 @@ describe('sending a form by hand, and new versions', () => {
     expect(counts).toEqual({ USE: 3, HOW: 2, WHY: 1, NET: 2, FIX: 1 });
   });
 
+  it('compares a form’s results term by term, keeping each term anonymous on its own', async () => {
+    const form = await instA.post('/feedback/forms', { institutionId: w.institutions.a, code: 'TRM', name: 'Course experience', kind: 'institutional', minResponses: 2 });
+    expect(form.status, JSON.stringify(form.body)).toBe(201);
+    const v = (await instA.get(`/feedback/forms/${form.body.id}`)).body.versions[0];
+    const scale = [1, 2, 3, 4, 5].map((value) => ({ value, label: String(value) }));
+    const saved = await instA.patch(`/feedback/versions/${v.id}`, {
+      questions: [
+        { code: 'Q1', text: 'How useful was the course?', type: 'rating', mandatory: true, scale },
+        { code: 'Q2', text: 'Would you recommend it?', type: 'yesno', mandatory: true },
+        { code: 'Q3', text: 'Anything else?', type: 'short', mandatory: false },
+      ],
+    }, v.version);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    await instA.postIf(`/feedback/versions/${v.id}/publish`, saved.body.versions[0].version);
+    // Three sends: this term, earlier in the year outside its terms, and before the calendar starts.
+    const send = async (title: string, answers: [string, number, string][]) => {
+      const sent = await instA.post('/feedback/instances', { formId: form.body.id, batchId: ids.batch, title, opensAt: at(-1), closesAt: at(48) });
+      expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+      for (const [k, q1, q2] of answers) {
+        expect((await students[k].post(`/me/enrolments/${ids[k]}/feedback/${sent.body.id}`, { answers: { Q1: q1, Q2: q2 } })).status).toBe(200);
+      }
+      return sent.body.id as string;
+    };
+    await send('This term', [['s1', 4, 'yes'], ['s2', 2, 'no'], ['s3', 3, 'yes']]);
+    const earlier = await send('Earlier this year', [['s1', 5, 'yes'], ['s2', 5, 'yes']]);
+    const old = await send('Before the calendar', [['s1', 1, 'no']]);
+    await owner(async (c) => {
+      await c.query(`update fbk.instances set opens_at = now() - interval '150 days', closes_at = now() - interval '149 days' where id = $1`, [earlier]);
+      await c.query(`update fbk.instances set opens_at = now() - interval '300 days', closes_at = now() - interval '299 days' where id = $1`, [old]);
+    });
+
+    const r = await instA.get(`/feedback/report/terms?formId=${form.body.id}`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.periods).toEqual([
+      { label: 'AY-F', from: day(-200), to: day(150), sends: 1, eligible: 3, received: 2, needed: 2, shown: true },
+      { label: 'AY-F · Semester 1', from: day(-100), to: day(100), sends: 1, eligible: 3, received: 3, needed: 2, shown: true },
+      // One answer is too few to show on its own.
+      { label: 'Outside the calendar', from: null, to: null, sends: 1, eligible: 3, received: 1, needed: 2, shown: false },
+    ]);
+    expect(r.body.questions).toEqual([
+      { code: 'Q1', text: 'How useful was the course?', type: 'rating', values: [5, 3, null] },
+      { code: 'Q2', text: 'Would you recommend it?', type: 'yesno', values: [100, 66.7, null] },
+    ]);
+    // Only those who may see the results; another college sees nothing.
+    expect((await instB.get(`/feedback/report/terms?formId=${form.body.id}`)).body).toEqual({ periods: [], questions: [] });
+    expect((await students.s1.get(`/feedback/report/terms?formId=${form.body.id}`)).status).toBe(403);
+    expect((await instA.get('/feedback/report/terms')).status).toBe(422);
+  });
+
   it('audits forms, versions, settings, sent feedback and moderation', async () => {
     const rows = await owner(async (c) =>
       (await c.query(`select distinct entity_type || ' ' || action as k from ops.audit_logs where entity_type like 'fbk.%' and group_id = $1`, [w.groups.g1])).rows.map((r) => r.k),

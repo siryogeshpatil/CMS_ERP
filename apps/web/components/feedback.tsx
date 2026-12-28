@@ -462,3 +462,68 @@ export function WindowBadge({ i }: { i: { opensAt: string; closesAt: string } })
   return <Badge>Closed</Badge>;
 }
 
+
+export interface TermComparison {
+  periods: { label: string; from: string | null; to: string | null; sends: number; eligible: number; received: number; needed: number | null; shown: boolean }[];
+  questions: { code: string; text: string; type: string; values: (number | null)[] }[];
+}
+
+/** A form's ratings and yes shares term by term, with the change from the term before. */
+export function TermsTable({ data }: { data: TermComparison }) {
+  if (!data.periods.length) return <p className="text-sm text-muted">No results yet.</p>;
+  const unit = (type: string) => (type === 'yesno' ? '% yes' : 'average');
+  return (
+    <div className="overflow-x-auto rounded-lg border border-line bg-white">
+      <table className="w-full text-sm" aria-label="Results by term">
+        <thead className="text-left text-muted">
+          <tr>
+            <th className="px-4 py-2 font-medium">Question</th>
+            {data.periods.map((p) => (
+              <th key={p.label} className="px-4 py-2 text-right font-medium">
+                <span className="block text-ink">{p.label}</span>
+                <span className="block font-normal">
+                  {p.received} of {p.eligible} answered
+                </span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.questions.map((q) => (
+            <tr key={q.code} className="border-t border-line">
+              <th scope="row" className="px-4 py-2 text-left font-normal">
+                {q.text}
+                <span className="block text-muted">
+                  {q.code} · {unit(q.type)}
+                </span>
+              </th>
+              {q.values.map((v, i) => {
+                // The change from the last earlier term with a number to compare.
+                const before = q.values.slice(0, i).reverse().find((x) => x !== null && x !== undefined);
+                const change = v !== null && before !== undefined && before !== null ? Math.round((v - before) * 100) / 100 : null;
+                return (
+                  <td key={i} className="px-4 py-2 text-right tabular-nums">
+                    {v === null ? (
+                      <span className="text-muted">{data.periods[i].shown ? '—' : 'Too few answers'}</span>
+                    ) : (
+                      <>
+                        {v}
+                        {q.type === 'yesno' ? '%' : ''}
+                        {change ? (
+                          <span className="block text-xs text-muted">
+                            {change > 0 ? '▲' : '▼'} {Math.abs(change)}
+                            {q.type === 'yesno' ? ' points' : ''} {change > 0 ? 'up' : 'down'}
+                          </span>
+                        ) : null}
+                      </>
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

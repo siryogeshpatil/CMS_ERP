@@ -424,6 +424,66 @@ export class FeedbackService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /**
+   * FB: the same form's results term by term, to compare. Each send counts in the term its batch was
+   * in when it opened (the academic calendar's terms for the batch's programme, or the institution's);
+   * sends outside every term count in their academic year, or under "Outside the calendar". Each term
+   * keeps the anonymity rule on its own: with too few answers its numbers are not shown.
+   */
+  terms(access: AccessContext, q: S.ReportQuery) {
+    return this.db.tx(access, async (tx) => {
+      const { rows } = await this.pooled(tx, access, q);
+      if (!rows.length) return { periods: [], questions: [] };
+      const placed = (
+        await tx.query(
+          `select i.id, coalesce(y.label || ' · ' || t.label, y2.label, 'Outside the calendar') as label,
+                  coalesce(t.start_date, y2.start_date) as "from", coalesce(t.end_date, y2.end_date) as "to"
+             from fbk.instances i
+             join acad.batches b on b.id = i.batch_id
+             join org.institutions inst on inst.id = i.institution_id
+             left join lateral (
+               select t.* from acad.academic_terms t
+                where t.institution_id = i.institution_id and (t.programme_version_id = b.programme_version_id or t.programme_version_id is null)
+                  and (i.opens_at at time zone inst.timezone)::date between t.start_date and t.end_date
+                order by t.programme_version_id nulls last limit 1) t on true
+             left join acad.academic_years y on y.id = t.academic_year_id
+             left join lateral (
+               select y2.* from acad.academic_years y2
+                where t.id is null and y2.institution_id = i.institution_id and (i.opens_at at time zone inst.timezone)::date between y2.start_date and y2.end_date
+                limit 1) y2 on true
+            where i.id = any ($1::uuid[])`,
+          [rows.map((r) => r.id)],
+        )
+      ).rows as { id: string; label: string; from: string | null; to: string | null }[];
+      const groups = new Map<string, { label: string; from: string | null; to: string | null; ids: string[] }>();
+      for (const p of placed) {
+        const g = groups.get(p.label) ?? { label: p.label, from: p.from, to: p.to, ids: [] };
+        g.ids.push(p.id);
+        if (p.from && (!g.from || p.from < g.from)) g.from = p.from;
+        if (p.to && (!g.to || p.to > g.to)) g.to = p.to;
+        groups.set(p.label, g);
+      }
+      const ordered = [...groups.values()].sort((a, b) => (a.from ?? '9999').localeCompare(b.from ?? '9999') || a.label.localeCompare(b.label));
+      const periods: Record<string, unknown>[] = [];
+      const questions = new Map<string, { code: string; text: string; type: string; values: (number | null)[] }>();
+      for (const [k, g] of ordered.entries()) {
+        const s = (await tx.query('select fbk.summary($1::uuid[]) as s', [g.ids])).rows[0].s as Summary;
+        periods.push({ label: g.label, from: g.from, to: g.to, sends: g.ids.length, eligible: s.eligible, received: s.received, needed: s.needed, shown: s.shown });
+        for (const qn of s.questions) {
+          if (qn.type !== 'rating' && qn.type !== 'yesno') continue;
+          const row = questions.get(qn.code) ?? { code: qn.code, text: qn.text, type: qn.type, values: ordered.map(() => null) };
+          // A rating's average, or the share answering yes.
+          const yes = Number(qn.counts?.yes ?? 0);
+          const all = Object.values(qn.counts ?? {}).reduce((t, c) => t + Number(c), 0);
+          row.values[k] = qn.type === 'rating' ? (qn.mean === null ? null : Number(qn.mean)) : all ? Math.round((1000 * yes) / all) / 10 : null;
+          row.text = qn.text;
+          questions.set(qn.code, row);
+        }
+      }
+      return { periods, questions: [...questions.values()] };
+    });
+  }
+
   private async pooled(tx: Tx, access: AccessContext, q: S.ReportQuery & { instanceId?: string }) {
     const { rows } = await tx.query(
       `${INSTANCE} where i.form_id = $1 and ($2::uuid is null or i.subject_id = $2) and ($3::uuid is null or i.faculty_user_id = $3)

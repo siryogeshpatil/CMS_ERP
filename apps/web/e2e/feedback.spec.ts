@@ -131,6 +131,13 @@ test('the teacher sees the results of their own feedback', async ({ page }) => {
   await expect(results.getByRole('region', { name: 'Comments' })).toContainText(COMMENT);
   await expect(page.getByRole('button', { name: 'Close now' })).toHaveCount(0);
 
+  // The same form's results term by term, to compare with earlier terms.
+  const byTerm = page.getByRole('region', { name: 'Term by term' });
+  await byTerm.getByRole('button', { name: 'Compare terms' }).click();
+  const table = byTerm.getByRole('table', { name: 'Results by term' });
+  await expect(table.getByRole('columnheader').nth(1)).toContainText('1 of 1 answered');
+  await expect(table.getByRole('row', { name: /The subject was taught well/ }).getByRole('cell').first()).toHaveText('5');
+
   // The results download for a department meeting, with the approved comment and no names.
   const download = page.waitForEvent('download');
   await results.getByRole('link', { name: 'Excel' }).click();
