@@ -125,3 +125,53 @@ test('teachers have no accreditation screens', async ({ page }) => {
   await expect(nav(page).getByRole('link', { name: 'Accreditation data' })).toHaveCount(0);
   await expect(nav(page).getByRole('link', { name: 'Frameworks' })).toHaveCount(0);
 });
+
+test('the IQAC records a meeting, approves its minutes and reports the action taken', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'IQAC meetings' }).click();
+  await expect(page.getByRole('heading', { name: 'IQAC meetings' })).toBeVisible();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('button', { name: 'New meeting' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Date').fill('2026-07-15');
+  await d.getByLabel('Title').fill('IQAC meeting 1 of 2026-27');
+  await d.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('heading', { name: 'IQAC meeting 1 of 2026-27' })).toBeVisible();
+
+  const record = page.getByRole('form', { name: 'Meeting record' });
+  await record.getByLabel('Agenda').fill('1. Review of student feedback');
+  await record.getByLabel('Present').fill('Principal (chair), IQAC coordinator, HODs');
+  await record.getByLabel('Minutes').fill('Feedback of 2025-26 was reviewed and shared with departments.');
+  const saved = page.waitForResponse((r) => r.url().includes('/accreditation/iqac/meetings/') && r.request().method() === 'PATCH' && r.ok());
+  await record.getByRole('button', { name: 'Save' }).click();
+  await saved;
+  await page.getByRole('button', { name: 'Add an action' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('What is to be done').fill('Share department-wise feedback analysis with HODs');
+  await d.getByLabel('Responsible').fill('IQAC coordinator');
+  await d.getByRole('button', { name: 'Add' }).click();
+  await expect(d).toBeHidden();
+  await expect(page.getByRole('row', { name: 'Action 1' })).toContainText('Open');
+
+  await page.getByRole('button', { name: 'Approve the minutes' }).click();
+  await expect(page.getByText(/Minutes approved/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Meeting record' })).toContainText('Feedback of 2025-26 was reviewed');
+  await page.getByRole('row', { name: 'Action 1' }).getByRole('button', { name: 'Progress' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Status').selectOption('done');
+  await d.getByLabel('Action taken').fill('Shared on the portal with each HOD');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await expect(page.getByRole('row', { name: 'Action 1' })).toContainText('Shared on the portal with each HOD');
+  await expect(page.getByRole('row', { name: 'Action 1' })).toContainText('Done');
+
+  await page.getByRole('link', { name: 'All IQAC meetings' }).click();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  const row = page.getByRole('row', { name: 'IQAC meeting 1 of 2026-27' });
+  await expect(row).toContainText('Approved');
+  await expect(row).toContainText('1 (0 pending)');
+  const download = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Download CSV' }).click();
+  const file = await download;
+  expect(readFileSync(await file.path(), 'utf8')).toContain('Shared on the portal with each HOD');
+});
