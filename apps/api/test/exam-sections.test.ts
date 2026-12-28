@@ -52,6 +52,7 @@ beforeAll(async () => {
   await instA.post(`/programme-periods/${st.periods[0].id}/subjects`, { subjectId: ids.COM102 });
   ids.unit1 = (await hod.post(`/subjects/${ids.COM101}/units`, { seqNo: 1, title: 'Journal entries' })).body.id;
   ids.co1 = (await hod.post(`/programme-versions/${ids.pv}/course-outcomes`, { subjectId: ids.COM101, code: 'CO1', statement: 'Record business transactions in journals' })).body.id;
+  ids.co2 = (await hod.post(`/programme-versions/${ids.pv}/course-outcomes`, { subjectId: ids.COM101, code: 'CO2', statement: 'Explain the accounting concepts' })).body.id;
   const cur = await instA.get(`/programme-versions/${ids.pv}`);
   await instA.postIf(`/programme-versions/${ids.pv}/publish`, cur.body.version);
   ids.batch = (await instA.post('/batches', { programmeVersionId: ids.pv, code: 'BCOM-26', name: 'BCom 2026', admissionYear: 2026 })).body.id;
@@ -69,6 +70,7 @@ beforeAll(async () => {
     heads: { internal: { formula: 'sum', outOf: 10 }, external: { formula: 'sum', outOf: 90 } },
   });
   expect(scheme.status).toBe(201);
+  ids.scheme = scheme.body.id;
   await instA.post(`/assessment-schemes/${scheme.body.id}/components`, { examTypeId: online.body.id, seq: 1, name: 'Online quiz 1', maxMarks: 10 });
   const s = (await instA.post(`/assessment-schemes/${scheme.body.id}/components`, { examTypeId: offline.body.id, seq: 2, name: 'End exam', maxMarks: 90 })).body;
   const ok = await instA.postIf(`/assessment-schemes/${scheme.body.id}/approve`, s.version);
@@ -106,12 +108,12 @@ describe('a paper in sections', () => {
     await instA.put(`/exam-settings/${w.institutions.a}`, { reviewRequired: true, questionApprovalRequired: false });
     const statements = ['Cash is an asset.', 'Capital is a liability of the business to the owner.', 'Drawings increase capital.', 'Rent paid is an expense.'];
     for (const [i, body] of statements.entries()) {
-      const r = await faculty.post('/questions', { subjectId: ids.COM101, type: 'tf', body, answer: i !== 2, marks: 1, difficulty: 'easy' });
+      const r = await faculty.post('/questions', { subjectId: ids.COM101, type: 'tf', body, answer: i !== 2, marks: 1, difficulty: 'easy', coIds: [ids.co1] });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       qid.tf.push(r.body.id);
     }
     for (const body of ['Explain the dual aspect concept.', 'Explain the going concern concept.', 'Explain the matching concept.']) {
-      qid.short.push((await faculty.post('/questions', { subjectId: ids.COM101, type: 'short', body, marks: 3, difficulty: 'medium' })).body.id);
+      qid.short.push((await faculty.post('/questions', { subjectId: ids.COM101, type: 'short', body, marks: 3, difficulty: 'medium', coIds: [ids.co2] })).body.id);
     }
     qid.odd.push((await faculty.post('/questions', { subjectId: ids.COM101, type: 'short', body: 'Explain the money measurement concept.', marks: 2, difficulty: 'medium' })).body.id);
   });
@@ -208,5 +210,49 @@ describe('a paper in sections', () => {
     expect(byId[qid.short[1]]).toMatchObject({ awarded: 3, counts: true });
     expect(byId[qid.short[2]]).toMatchObject({ awarded: 2.5, counts: true });
     expect((await instB.get(`/online-exams/${ids.exam}/attempts/${ids.a1}`)).status).toBe(404);
+  });
+});
+
+describe('course outcomes from the questions\' tags', () => {
+  const cos = async () =>
+    Object.fromEntries((await faculty.get(`/attainment/schemes/${ids.scheme}`)).body.outcomes.map((o: { code: string }) => [o.code, o]));
+  const map = (c: Client, component: string, body: object) => c.put(`/attainment/schemes/${ids.scheme}/components/${component}/outcomes`, body);
+
+  it('counts each student\'s marks on the questions tagged with an outcome, once the marks are approved', async () => {
+    const rules = { targetPercent: 60, levels: [{ level: 1, minPercent: 40 }, { level: 2, minPercent: 60 }, { level: 3, minPercent: 80 }], targetLevel: 2, poDirectWeight: 80 };
+    expect((await instA.put('/attainment/settings', { institutionId: w.institutions.a, ...rules })).status).toBe(200);
+    const sent = await faculty.post(`/online-exams/${ids.exam}/send-to-marks`);
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+
+    // Mapped as a whole, the quiz counts for CO1 only: Asha has 9.5 of 10 and Bala, who did not sit it, 0.
+    expect((await map(faculty, ids.quiz, { coIds: [ids.co1] })).status).toBe(200);
+    await owner(async (c) => {
+      for (const st of ['submitted', 'reviewed', 'approved']) await c.query('update exm.mark_sheets set status = $2 where id = $1', [sent.body.sheetId, st]);
+    });
+    let c = await cos();
+    expect(c.CO1).toMatchObject({ components: 1, students: 2, attained: 1, percent: 50 });
+    expect(c.CO2).toMatchObject({ components: 0, students: 0, percent: null });
+
+    // Only an online component can count by its questions, and only those allowed may say so.
+    expect((await map(faculty, ids.endExam, { coIds: [], fromQuestions: true })).body.detail).toMatch(/only an online exam component/i);
+    expect((await map(instB, ids.quiz, { coIds: [], fromQuestions: true })).status).toBe(404);
+    const r = await map(faculty, ids.quiz, { coIds: [ids.co1], fromQuestions: true });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.components.find((x: { id: string }) => x.id === ids.quiz)).toMatchObject({ fromQuestions: true, coIds: [], mode: 'online' });
+
+    // By the tags: CO1 from section A (4 of 4); CO2 from the two answers of section B that count (3 + 2.5 of 6).
+    // Bala has no attempt, so has no tagged marks and is left out.
+    c = await cos();
+    expect(c.CO1).toMatchObject({ components: 1, students: 1, attained: 1, percent: 100, averagePercent: 100, level: 3 });
+    expect(c.CO2).toMatchObject({ components: 1, students: 1, attained: 1, averagePercent: 91.67 });
+
+    // Mapping the quiz as a whole again stops counting by tags.
+    const back = await map(faculty, ids.quiz, { coIds: [ids.co2] });
+    expect(back.body.components.find((x: { id: string }) => x.id === ids.quiz)).toMatchObject({ fromQuestions: false, coIds: [ids.co2] });
+    c = await cos();
+    expect(c.CO1).toMatchObject({ components: 0, students: 0 });
+    expect(c.CO2).toMatchObject({ components: 1, students: 2, attained: 1 });
+    const audit = await owner(async (x) => (await x.query(`select action from ops.audit_logs where entity_type = 'obe.question_tag_components' order by at`)).rows);
+    expect(audit.map((a) => a.action)).toEqual(['insert', 'delete']);
   });
 });

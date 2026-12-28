@@ -49,6 +49,21 @@ test('Faculty One maps the unit test to CO1 and sees it attained', async ({ page
   await expect(co1).toContainText('Level 3');
 });
 
+test('Faculty One counts the 2027-28 online quiz by its questions\' outcome tags', async ({ page }) => {
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'CO attainment' }).click();
+  await page.getByRole('row', { name: 'COM101 2027-28' }).getByRole('link').click();
+  await expect(page.getByRole('heading', { name: 'COM101 · Financial Accounting' })).toBeVisible();
+  const quiz = page.getByRole('row', { name: 'Online quiz 1' });
+  // Only the online exam offers the choice.
+  await expect(page.getByRole('row', { name: 'End-semester theory' }).getByRole('checkbox', { name: 'Count by question tags' })).toHaveCount(0);
+  await quiz.getByRole('checkbox', { name: 'Count by question tags' }).click();
+  await expect(quiz).toContainText('By the outcomes tagged on its questions');
+  await page.reload();
+  await expect(page.getByRole('row', { name: 'Online quiz 1' }).getByRole('checkbox', { name: 'Count by question tags' })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Online quiz 1 assesses CO1' })).toHaveCount(0);
+});
+
 test('the office records the exit survey and sees PO attainment', async ({ page }) => {
   await asAdmin(page);
   await nav(page).getByRole('link', { name: 'PO attainment' }).click();

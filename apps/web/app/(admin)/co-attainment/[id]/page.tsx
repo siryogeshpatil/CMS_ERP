@@ -14,7 +14,7 @@ interface Detail {
   subjectName: string;
   yearLabel: string;
   rules: Rules | null;
-  components: { id: string; seq: number; name: string; maxMarks: number; examTypeName: string; coIds: string[]; sheets: number; approvedSheets: number }[];
+  components: { id: string; seq: number; name: string; maxMarks: number; examTypeName: string; mode: string; fromQuestions: boolean; coIds: string[]; sheets: number; approvedSheets: number }[];
   courseOutcomes: { id: string; code: string; statement: string }[];
   outcomes:
     | { id: string; code: string; statement: string; components: number; students: number; attained: number; percent: number | null; averagePercent: number | null; level: number | null; met: boolean | null }[]
@@ -31,13 +31,11 @@ export default function SchemeAttainmentPage() {
   if (r.error) return <Alert>{errorText(r.error)}</Alert>;
   if (!d) return <p className="text-sm text-muted">Loading…</p>;
   const manage = can('obe.mapping.manage');
-  const toggle = async (componentId: string, coIds: string[], co: string, on: boolean) => {
+  const save = async (componentId: string, body: { coIds: string[]; fromQuestions?: boolean }) => {
     setBusy(true);
     setError(null);
     try {
-      const next = await api<Detail>('PUT', `/attainment/schemes/${id}/components/${componentId}/outcomes`, {
-        body: { coIds: on ? [...coIds, co] : coIds.filter((x) => x !== co) },
-      });
+      const next = await api<Detail>('PUT', `/attainment/schemes/${id}/components/${componentId}/outcomes`, { body });
       r.setData(next);
     } catch (err) {
       setError(errorText(err));
@@ -50,7 +48,11 @@ export default function SchemeAttainmentPage() {
       <PageHeader title={`${d.subjectCode} · ${d.subjectName}`} description={`${d.programmeLabel} · ${d.yearLabel}`} />
       <section aria-label="Mapping">
         <h2 className="mb-1 text-lg font-semibold text-navy">Which outcomes each assessment assesses</h2>
-        <p className="mb-2 text-sm text-muted">Tick the course outcomes each assessment tests. Changes count straight away.</p>
+        <p className="mb-2 text-sm text-muted">
+          Tick the course outcomes each assessment tests. An online exam can instead count by its questions&apos; outcome tags: each
+          student&apos;s marks on the questions tagged with an outcome, out of those questions&apos; marks. Students who did not sit it are
+          then left out for those outcomes. Changes count straight away.
+        </p>
         {error ? (
           <div className="mb-2">
             <Alert>{error}</Alert>
@@ -80,21 +82,40 @@ export default function SchemeAttainmentPage() {
                       <p className="text-muted">
                         {c.examTypeName} · out of {c.maxMarks}
                       </p>
+                      {c.mode === 'online' ? (
+                        <label className="mt-1 flex items-center gap-2 text-muted">
+                          <input
+                            type="checkbox"
+                            disabled={!manage || busy}
+                            checked={c.fromQuestions}
+                            onChange={(e) => void save(c.id, { coIds: e.target.checked ? [] : c.coIds, fromQuestions: e.target.checked })}
+                          />
+                          Count by question tags
+                        </label>
+                      ) : null}
                     </td>
                     <td className="px-4 py-2">
                       {c.approvedSheets} of {c.sheets} {c.sheets === 1 ? 'sheet' : 'sheets'}
                     </td>
-                    {d.courseOutcomes.map((o) => (
-                      <td key={o.id} className="px-4 py-2 text-center">
-                        <input
-                          type="checkbox"
-                          aria-label={`${c.name} assesses ${o.code}`}
-                          disabled={!manage || busy}
-                          checked={c.coIds.includes(o.id)}
-                          onChange={(e) => void toggle(c.id, c.coIds, o.id, e.target.checked)}
-                        />
+                    {c.fromQuestions ? (
+                      <td colSpan={d.courseOutcomes.length} className="px-4 py-2 text-center text-muted">
+                        By the outcomes tagged on its questions
                       </td>
-                    ))}
+                    ) : (
+                      d.courseOutcomes.map((o) => (
+                        <td key={o.id} className="px-4 py-2 text-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`${c.name} assesses ${o.code}`}
+                            disabled={!manage || busy}
+                            checked={c.coIds.includes(o.id)}
+                            onChange={(e) =>
+                              void save(c.id, { coIds: e.target.checked ? [...c.coIds, o.id] : c.coIds.filter((x) => x !== o.id) })
+                            }
+                          />
+                        </td>
+                      ))
+                    )}
                   </tr>
                 ))}
               </tbody>

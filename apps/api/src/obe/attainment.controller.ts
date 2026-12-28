@@ -34,7 +34,8 @@ export class AttainmentController {
 
   @Put('schemes/:id/components/:cid/outcomes') @RequirePermission('obe.mapping.manage')
   map(@Access() a: AccessContext, @Param('id') id: string, @Param('cid') cid: string, @Body() b: unknown) {
-    return this.s.mapComponent(a, parseId(id), parseId(cid), parse(S.mappingPut, b).coIds);
+    const m = parse(S.mappingPut, b);
+    return this.s.mapComponent(a, parseId(id), parseId(cid), m.coIds, m.fromQuestions);
   }
 
   @Get('programme') @RequirePermission(...VIEW)
