@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api, post } from '@/lib/api';
+import { api, post, upload } from '@/lib/api';
 import { errorText, useResource } from './academics';
 import { Alert, Badge, Button, Dialog, Field, Input, Select, Textarea } from './ui';
 
@@ -44,6 +44,8 @@ export interface Question {
   coIds: string[];
   coCodes: string[];
   explanation: string | null;
+  imageId: string | null;
+  imageAlt: string | null;
   status: string;
   approvedBy: string | null;
   approvedAt: string | null;
@@ -86,6 +88,20 @@ interface FormOptions {
 const KEYS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 /** New question, edit, or new version (of a used question). */
+/** A question's picture, sized to fit a phone; the description is read out by screen readers. */
+export function QuestionPicture({ src, alt }: { src: string; alt: string | null }) {
+  return (
+    <img
+      src={src}
+      alt={alt || 'Picture for this question'}
+      className="max-h-96 max-w-full rounded border border-line bg-white object-contain"
+    />
+  );
+}
+
+const PICTURE_TYPES = ['image/png', 'image/jpeg'];
+const PICTURE_MAX = 2 * 1024 * 1024;
+
 type Similar = { id: string; body: string; type: string; status: string; versionNo: number; similarity: number };
 
 /** Questions already in the bank that read nearly the same as the one being written; a warning only. */
@@ -143,10 +159,17 @@ export function QuestionDialog({
   const [last, setLast] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [picture, setPicture] = useState<File | null>(null);
+  const [dropPicture, setDropPicture] = useState(false);
+  // A question saved whose picture then failed: a retry sends only the picture.
+  const [saved, setSaved] = useState<Question | null>(null);
   if (open !== last) {
     setLast(open);
     if (open) {
       setError(null);
+      setPicture(null);
+      setDropPicture(false);
+      setSaved(null);
       const e = existing;
       const ans = e?.answer;
       setV({
@@ -167,6 +190,7 @@ export function QuestionDialog({
         topicId: e?.topicId ?? '',
         coIds: e?.coIds ?? [],
         explanation: e?.explanation ?? '',
+        imageAlt: e?.imageAlt ?? '',
       });
     }
   }
@@ -176,6 +200,8 @@ export function QuestionDialog({
   const choice = type === 'mcq' || type === 'msq';
   const options = (v.options as string[] | undefined) ?? [];
   const unit = meta.data?.units.find((u) => u.id === s('unitId'));
+  const current = existing?.imageId && !dropPicture ? existing : null;
+  const keepsPicture = !!picture || !!current;
 
   const save = async (ev: React.FormEvent) => {
     ev.preventDefault();
@@ -201,17 +227,34 @@ export function QuestionDialog({
       topicId: s('topicId') || null,
       coIds: v.coIds as string[],
       explanation: s('explanation').trim() || null,
+      ...(keepsPicture ? { imageAlt: s('imageAlt').trim() || null } : {}),
     };
+    if (picture && (!PICTURE_TYPES.includes(picture.type) || picture.size > PICTURE_MAX)) {
+      setError('The picture must be a PNG or JPEG file of at most 2 MB.');
+      setBusy(false);
+      return;
+    }
+    let out = saved;
     try {
-      const out =
-        mode === 'new'
-          ? await post<Question>('/questions', { ...body, subjectId })
-          : mode === 'edit'
-            ? await api<Question>('PATCH', `/questions/${existing!.id}`, { body, ifMatch: existing!.version })
-            : await api<Question>('POST', `/questions/${existing!.id}/versions`, { body, ifMatch: existing!.version });
+      if (!out) {
+        out =
+          mode === 'new'
+            ? await post<Question>('/questions', { ...body, subjectId })
+            : mode === 'edit'
+              ? await api<Question>('PATCH', `/questions/${existing!.id}`, { body, ifMatch: existing!.version })
+              : await api<Question>('POST', `/questions/${existing!.id}/versions`, { body, ifMatch: existing!.version });
+      }
+      if (picture) {
+        out = await upload<Question>(`/questions/${out.id}/image`, picture, out.version, { 'X-Image-Alt': encodeURIComponent(s('imageAlt').trim()) });
+      } else if (dropPicture && out.imageId) {
+        out = await api<Question>('DELETE', `/questions/${out.id}/image`, { ifMatch: out.version });
+      }
       onDone(out);
     } catch (err) {
-      setError(errorText(err));
+      if (out) {
+        setSaved(out);
+        setError(`The question is saved, but its picture is not: ${errorText(err)}`);
+      } else setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -251,6 +294,32 @@ export function QuestionDialog({
           {(id) => <Textarea id={id} rows={4} required maxLength={5000} value={s('body')} onChange={(e) => set('body', e.target.value)} />}
         </Field>
         <SimilarQuestions subjectId={subjectId} body={open ? s('body') : ''} excludeId={existing?.id} />
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">Picture</legend>
+          {current && !picture ? <QuestionPicture src={`/api/v1/questions/${current.id}/image?v=${current.imageId}`} alt={current.imageAlt} /> : null}
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <input
+              type="file"
+              accept="image/png,image/jpeg"
+              aria-label={current ? 'Replace the picture' : 'Add a picture'}
+              onChange={(e) => setPicture(e.target.files?.[0] ?? null)}
+            />
+            {current ? (
+              <Button type="button" variant="secondary" onClick={() => setDropPicture(true)}>
+                Remove picture
+              </Button>
+            ) : existing?.imageId && dropPicture && !picture ? (
+              <span className="text-muted">The picture will be removed when you save.</span>
+            ) : null}
+          </div>
+          {keepsPicture ? (
+            <Field label="What the picture shows" hint="Read out to students who use a screen reader.">
+              {(id) => <Input id={id} maxLength={500} value={s('imageAlt')} onChange={(e) => set('imageAlt', e.target.value)} />}
+            </Field>
+          ) : (
+            <p className="text-sm text-muted">A diagram, graph or table as a PNG or JPEG of up to 2 MB.</p>
+          )}
+        </fieldset>
         {choice ? (
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Options and the correct {type === 'mcq' ? 'answer' : 'answers'}</legend>

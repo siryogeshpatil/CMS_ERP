@@ -5,6 +5,7 @@ import { Access, RequirePermission } from '../auth/decorators';
 import { withEtag } from '../common/http';
 import { parse, parseId, parseIfMatch } from '../common/validation';
 import * as S from './online-exams.schemas';
+import { picture } from '../qbk/questions.controller';
 import { OnlineExamsService } from './online-exams.service';
 
 const VIEW = ['exm.scheme.view', 'exm.marks.enter_own', 'exm.marks.enter_any'];
@@ -93,6 +94,11 @@ export class MyOnlineExamsController {
   @Get('attempts/:aid') @RequirePermission('portal.self.view')
   attempt(@Access() a: AccessContext, @Param('id') id: string, @Param('aid') aid: string) {
     return this.s.myAttempt(a, parseId(id), parseId(aid));
+  }
+
+  @Get('attempts/:aid/questions/:qid/image') @RequirePermission('portal.self.view')
+  async image(@Access() a: AccessContext, @Param('id') id: string, @Param('aid') aid: string, @Param('qid') qid: string, @Res({ passthrough: true }) res: Response) {
+    return picture(res, await this.s.myImage(a, parseId(id), parseId(aid), parseId(qid)));
   }
 
   @Put('attempts/:aid/answers') @RequirePermission('portal.self.view')

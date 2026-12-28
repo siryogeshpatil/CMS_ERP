@@ -3,6 +3,7 @@ import type { AccessContext, Target } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
 import { conflict, forbidden, notFound, Problem } from '../common/problem';
 import { ExamsService } from '../exm/exams.service';
+import { FileStore } from '../files/file-store';
 import type * as S from './online-exams.schemas';
 
 type Row = Record<string, unknown> & { id: string; version: number };
@@ -46,6 +47,7 @@ export class OnlineExamsService {
   constructor(
     private readonly db: DbService,
     private readonly exams: ExamsService,
+    private readonly store: FileStore,
   ) {}
 
   // ------------------------------------------------------------ staff side
@@ -197,7 +199,7 @@ export class OnlineExamsService {
       if (!a) throw notFound('Attempt');
       const questions = (
         await tx.query(
-          `select q.id, aq.position, aq.version, q.type, q.body, q.options, q.answer, q.marks::float8 as marks, q.negative_marks::float8 as "negativeMarks",
+          `select q.id, aq.position, aq.version, q.type, q.body, q.image_file_id is not null as "hasImage", q.image_alt as "imageAlt", q.options, q.answer, q.marks::float8 as marks, q.negative_marks::float8 as "negativeMarks",
                   q.explanation, aq.option_order as "optionOrder", aq.response, aq.auto_marks::float8 as "autoMarks", aq.manual_marks::float8 as "manualMarks",
                   aq.feedback, eu.display_name as "evaluatedBy", aq.evaluated_at as "evaluatedAt"
              from onl.attempt_questions aq join qbk.questions q on q.id = aq.question_id left join iam.users eu on eu.id = aq.evaluated_by
@@ -278,6 +280,16 @@ export class OnlineExamsService {
 
   myAttempt(access: AccessContext, enrolmentId: string, attemptId: string) {
     return this.mine(access, 'Attempt', async (tx) => (await tx.query('select portal.my_attempt($1, $2) as x', [enrolmentId, attemptId])).rows[0].x);
+  }
+
+  /** The picture of a question in the student's own attempt. */
+  myImage(access: AccessContext, enrolmentId: string, attemptId: string, questionId: string) {
+    return this.mine(access, 'Image', async (tx) => {
+      const f = (
+        await tx.query('select storage_key as "key", media_type as "mediaType" from portal.my_question_image($1, $2, $3)', [enrolmentId, attemptId, questionId])
+      ).rows[0];
+      return { mediaType: f.mediaType as string, content: await this.store.read(f.key) };
+    });
   }
 
   async save(access: AccessContext, enrolmentId: string, attemptId: string, answers: S.AnswersPut) {

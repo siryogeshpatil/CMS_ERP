@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { AccessContext, Target } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
-import { forbidden, notFound, Problem } from '../common/problem';
+import { forbidden, notFound, Problem, unprocessable } from '../common/problem';
+import { cleanName, detect } from '../files/detect';
+import { FileStore } from '../files/file-store';
 import type * as S from './questions.schemas';
 import { mostSimilar } from './similarity';
 
@@ -12,7 +15,7 @@ const VIEW = `
          u.seq_no as "unitNo", u.title as "unitTitle", q.topic_id as "topicId", q.type, q.body, q.options, q.answer,
          q.marks::float8 as marks, q.negative_marks::float8 as "negativeMarks", q.difficulty, q.bloom_level as "bloomLevel",
          q.co_ids as "coIds", coalesce((select array_agg(o.code order by o.code) from acad.course_outcomes o where o.id = any (q.co_ids)), '{}') as "coCodes",
-         q.explanation, q.status, q.approved_at as "approvedAt", au.display_name as "approvedBy", q.root_id as "rootId",
+         q.explanation, q.image_file_id as "imageId", q.image_alt as "imageAlt", q.status, q.approved_at as "approvedAt", au.display_name as "approvedBy", q.root_id as "rootId",
          q.version_no as "versionNo", q.supersedes_id as "supersedesId", q.created_at as "createdAt", cu.display_name as "createdBy",
          exists (select 1 from onl.attempt_questions aq where aq.question_id = q.id) as used,
          q.group_id as "groupId", q.institution_id as "institutionId", s.department_id as "departmentId"
@@ -25,6 +28,7 @@ const VIEW = `
 const COLUMNS: Record<string, string> = {
   unitId: 'unit_id', topicId: 'topic_id', type: 'type', body: 'body', options: 'options', answer: 'answer', marks: 'marks',
   negativeMarks: 'negative_marks', difficulty: 'difficulty', bloomLevel: 'bloom_level', coIds: 'co_ids', explanation: 'explanation',
+  imageAlt: 'image_alt',
 };
 const CASTS: Record<string, string> = {
   options: '::jsonb', answer: '::jsonb', marks: '::numeric', negativeMarks: '::numeric', type: '::qbk.question_type',
@@ -39,7 +43,10 @@ const targetOf = (r: Record<string, unknown>): Target => ({
 /** QBK-01 to QBK-03: the question bank, by subject, with approval and versions. */
 @Injectable()
 export class QuestionsService {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly store: FileStore,
+  ) {}
 
   list(access: AccessContext, q: { subjectId?: string; status?: string; type?: string; difficulty?: string; unitId?: string; marks?: number; q?: string; limit: number; cursor?: string }) {
     return this.db.tx(access, async (tx) => {
@@ -150,8 +157,61 @@ export class QuestionsService {
       const newId = await this.insert(tx, access, {
         ...input, subjectId: q.subjectId as string, groupId: q.groupId as string, institutionId: q.institutionId as string,
         rootId: String(q.rootId), versionNo: Number(q.versionNo) + 1, supersedesId: id,
+        imageId: (q.imageId as string | null) ?? null, imageAlt: input.imageAlt === undefined ? ((q.imageAlt as string | null) ?? null) : input.imageAlt,
       });
       return this.viewIn(tx, newId);
+    });
+  }
+
+  /** Puts a picture (PNG or JPEG, checked by its bytes) in the question, replacing any before. */
+  async setImage(access: AccessContext, id: string, version: number, content: unknown, rawName: string | undefined, alt: string | undefined) {
+    if (!Buffer.isBuffer(content) || content.length === 0) throw unprocessable('No file', [{ path: 'file', message: 'send the picture as the request body' }]);
+    const found = detect(content);
+    if (!found || (found.kind !== 'png' && found.kind !== 'jpg')) throw unprocessable('Not a picture', [{ path: 'file', message: 'a question\'s image must be a PNG or JPEG picture' }]);
+    if (content.length > IMAGE_MAX_BYTES) throw unprocessable('Picture too large', [{ path: 'file', message: 'a question\'s image can be at most 2 MB' }]);
+    const description = alt === undefined ? undefined : decodeAlt(alt);
+    const key = await this.store.put(content);
+    try {
+      return await this.db.tx(access, async (tx) => {
+        const q = await this.managed(tx, access, id);
+        if (q.status === 'retired') throw new Problem(409, 'conflict', 'Conflict', 'A retired question cannot change');
+        const fileId = (
+          await tx.query('select qbk.store_image($1, $2, $3, $4, $5, $6, $7) as id', [
+            id, cleanName(rawName, found.kind), found.kind, found.mediaType, content.length, createHash('sha256').update(content).digest('hex'), key,
+          ])
+        ).rows[0].id as string;
+        const { rowCount } = await tx.query(
+          `update qbk.questions set image_file_id = $3, image_alt = case when $5 then $4 else image_alt end where id = $1 and version = $2`,
+          [id, version, fileId, description ?? null, description !== undefined],
+        );
+        if (!rowCount) throw precondition();
+        return this.viewIn(tx, id);
+      });
+    } catch (e) {
+      await this.store.discard(key);
+      throw e;
+    }
+  }
+
+  removeImage(access: AccessContext, id: string, version: number) {
+    return this.db.tx(access, async (tx) => {
+      const q = await this.managed(tx, access, id);
+      if (!q.imageId) throw notFound('Image');
+      if (q.status === 'retired') throw new Problem(409, 'conflict', 'Conflict', 'A retired question cannot change');
+      const { rowCount } = await tx.query('update qbk.questions set image_file_id = null where id = $1 and version = $2', [id, version]);
+      if (!rowCount) throw precondition();
+      return this.viewIn(tx, id);
+    });
+  }
+
+  /** The question's picture, for anyone who can see the question (its teachers, markers and approvers). */
+  image(access: AccessContext, id: string) {
+    return this.db.tx(access, async (tx) => {
+      const q = await this.viewIn(tx, id);
+      if (!this.canView(access, q) && !(await this.canManage(tx, access, q))) throw notFound('Question');
+      const f = (await tx.query('select storage_key as "key", media_type as "mediaType" from qbk.image_of($1)', [id])).rows[0];
+      if (!f) throw notFound('Image');
+      return { mediaType: f.mediaType as string, content: await this.store.read(f.key) };
     });
   }
 
@@ -196,15 +256,19 @@ export class QuestionsService {
 
   // ------------------------------------------------------------ helpers
 
-  private async insert(tx: Tx, access: AccessContext, v: S.QuestionCreate & { groupId: string; institutionId: string; rootId?: string; versionNo?: number; supersedesId?: string }) {
+  private async insert(
+    tx: Tx,
+    access: AccessContext,
+    v: S.QuestionCreate & { groupId: string; institutionId: string; rootId?: string; versionNo?: number; supersedesId?: string; imageId?: string | null },
+  ) {
     const { rows } = await tx.query(
       `insert into qbk.questions (group_id, institution_id, subject_id, unit_id, topic_id, type, body, options, answer, marks, negative_marks, difficulty,
-                                  bloom_level, co_ids, explanation, root_id, version_no, supersedes_id, created_by, updated_by)
+                                  bloom_level, co_ids, explanation, root_id, version_no, supersedes_id, created_by, updated_by, image_file_id, image_alt)
        values ($1, $2, $3, $4, $5, $6::qbk.question_type, $7, $8::jsonb, $9::jsonb, $10::numeric, $11::numeric, $12::qbk.difficulty,
-               $13::acad.bloom_level, $14::uuid[], $15, $16, coalesce($17, 1), $18, $19, $19) returning id`,
+               $13::acad.bloom_level, $14::uuid[], $15, $16, coalesce($17, 1), $18, $19, $19, $20, $21) returning id`,
       [v.groupId, v.institutionId, v.subjectId, v.unitId, v.topicId, v.type, v.body, JSON.stringify(v.options), v.answer === null ? null : JSON.stringify(v.answer),
        String(v.marks), String(v.negativeMarks), v.difficulty, v.bloomLevel, v.coIds, v.explanation, v.rootId ?? null, v.versionNo ?? null, v.supersedesId ?? null,
-       access.user.id],
+       access.user.id, v.imageId ?? null, v.imageAlt ?? null],
     );
     return rows[0].id as string;
   }
@@ -250,6 +314,21 @@ export class QuestionsService {
     if (!rows[0]) throw notFound('Question');
     return rows[0] as Row;
   }
+}
+
+const IMAGE_MAX_BYTES = 2 * 1024 * 1024;
+
+/** The description arrives in a header, so it is URI-encoded; at most 500 characters. */
+function decodeAlt(raw: string): string | null {
+  let t = raw;
+  try {
+    t = decodeURIComponent(raw);
+  } catch {
+    // kept as sent
+  }
+  t = t.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  if (t.length > 500) throw unprocessable('Description too long', [{ path: 'imageAlt', message: 'at most 500 characters' }]);
+  return t || null;
 }
 
 const precondition = () => new Problem(412, 'precondition-failed', 'This record was changed by someone else', 'Reload it and try again');

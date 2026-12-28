@@ -28,6 +28,8 @@ const content = z.strictObject({
   bloomLevel: z.enum(BLOOM).nullable().default(null),
   coIds: z.array(uuid).max(20).default([]),
   explanation: z.string().trim().max(5000).nullable().default(null),
+  // What the question's picture shows, for students who use a screen reader. Only kept with a picture.
+  imageAlt: z.string().trim().max(500).nullable().optional(),
 });
 
 const answers = {
