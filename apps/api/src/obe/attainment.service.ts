@@ -14,6 +14,12 @@ export const settingsPut = z.strictObject({
   levels: z.array(z.strictObject({ level: z.number().int().min(1).max(5), minPercent: z.number().min(0).max(100) })).min(1).max(5),
   targetLevel: z.number().gt(0).max(5),
   poDirectWeight: z.number().min(0).max(100),
+  // Weights of each assessment head in a CO's level, e.g. { internal: 40, external: 60 }; null pools all marks.
+  headWeights: z
+    .record(z.string().regex(/^[a-z][a-z0-9_]{0,30}$/, 'A head is lower case letters, digits or _'), z.number().gt(0).max(100))
+    .refine((w) => Object.keys(w).length >= 1 && Object.keys(w).length <= 10, 'Give from 1 to 10 heads')
+    .nullable()
+    .default(null),
 });
 // fromQuestions: an online component counts by its questions' outcome tags instead of the coIds given.
 export const mappingPut = z.strictObject({ coIds: z.array(uuid).max(50), fromQuestions: z.boolean().default(false) });
@@ -31,6 +37,7 @@ export interface Rules {
   levels: { level: number; minPercent: number }[];
   targetLevel: number;
   poDirectWeight: number;
+  headWeights?: Record<string, number> | null;
 }
 
 /** The attainment level reached when `percent` of students attain: the highest level whose threshold is met, or 0. */
@@ -42,6 +49,19 @@ export function levelFor(rules: Rules, percent: number | null): number | null {
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** A CO's level from its levels per head, weighted by the institution's head weights among the heads that have a level. */
+export function blendHeads(weights: Record<string, number>, levels: Record<string, number | null>): number | null {
+  let weight = 0;
+  let total = 0;
+  for (const [head, w] of Object.entries(weights)) {
+    const l = levels[head];
+    if (l === null || l === undefined) continue;
+    weight += w;
+    total += w * l;
+  }
+  return weight ? round2(total / weight) : null;
+}
 
 /** Direct PO attainment: CO levels weighted by their CO-PO mapping strength. */
 export function poDirect(links: { strength: number; level: number | null }[]): number | null {
@@ -71,7 +91,7 @@ export class AttainmentService {
     return this.db.tx(access, async (tx) => {
       const t = { groupId: await this.groupOf(tx, institutionId), institutionId };
       if (!VIEW.some((p) => access.hasInInstitution(p, t.groupId, institutionId))) throw notFound('Institution');
-      return { institutionId, ...((await this.rulesRow(tx, institutionId)) ?? { version: null, targetPercent: null, levels: [], targetLevel: null, poDirectWeight: null }) };
+      return { institutionId, ...((await this.rulesRow(tx, institutionId)) ?? { version: null, targetPercent: null, levels: [], targetLevel: null, poDirectWeight: null, headWeights: null }) };
     });
   }
 
@@ -80,19 +100,20 @@ export class AttainmentService {
       const groupId = await this.groupOf(tx, input.institutionId);
       access.assert('obe.settings.manage', { groupId, institutionId: input.institutionId });
       const levels = JSON.stringify([...input.levels].sort((a, b) => a.level - b.level));
+      const heads = input.headWeights ? JSON.stringify(input.headWeights) : null;
       const cur = await this.rulesRow(tx, input.institutionId);
       if (!cur) {
         await tx.query(
-          `insert into obe.settings (group_id, institution_id, target_percent, levels, target_level, po_direct_weight, created_by, updated_by)
-           values ($1, $2, $3, $4, $5, $6, $7, $7)`,
-          [groupId, input.institutionId, input.targetPercent, levels, input.targetLevel, input.poDirectWeight, access.user.id],
+          `insert into obe.settings (group_id, institution_id, target_percent, levels, target_level, po_direct_weight, head_weights, created_by, updated_by)
+           values ($1, $2, $3, $4, $5, $6, $8, $7, $7)`,
+          [groupId, input.institutionId, input.targetPercent, levels, input.targetLevel, input.poDirectWeight, access.user.id, heads],
         );
       } else {
         if (version === null) throw new Problem(428, 'precondition-required', 'If-Match required', 'Send the version you are changing');
         const r = await tx.query(
-          `update obe.settings set target_percent = $3, levels = $4, target_level = $5, po_direct_weight = $6, updated_by = $7
+          `update obe.settings set target_percent = $3, levels = $4, target_level = $5, po_direct_weight = $6, head_weights = $8, updated_by = $7
             where institution_id = $1 and version = $2`,
-          [input.institutionId, version, input.targetPercent, levels, input.targetLevel, input.poDirectWeight, access.user.id],
+          [input.institutionId, version, input.targetPercent, levels, input.targetLevel, input.poDirectWeight, access.user.id, heads],
         );
         if (!r.rowCount) throw precondition();
       }
@@ -299,22 +320,49 @@ export class AttainmentService {
     return { ...s, rules, components, courseOutcomes, outcomes: rules ? await this.coRows(tx, id, rules) : null };
   }
 
+  /**
+   * Each CO's attainment in a scheme. With head weights, the level is worked out per head (internal,
+   * external, ...) and blended by the weights; the pooled counts are still shown alongside.
+   */
   private async coRows(tx: Tx, schemeId: string, rules: Rules) {
-    const { rows } = await tx.query(
-      `select o.id, o.code, o.statement, t.components, t.students, t.attained, t.average_percent::float8 as "averagePercent"
-         from obe.co_tally($1, $2) t join acad.course_outcomes o on o.id = t.co_id order by o.code`,
-      [schemeId, rules.targetPercent],
-    );
-    return rows.map((r) => {
-      const percent = r.students ? round2((r.attained * 100) / r.students) : null;
-      const level = levelFor(rules, percent);
-      return { ...r, percent, level, met: level === null ? null : level >= rules.targetLevel };
+    const tally = async (head: string | null) => {
+      const { rows } = await tx.query(
+        `select o.id, o.code, o.statement, t.components, t.students, t.attained, t.average_percent::float8 as "averagePercent"
+           from obe.co_tally($1, $2, $3) t join acad.course_outcomes o on o.id = t.co_id order by o.code`,
+        [schemeId, rules.targetPercent, head],
+      );
+      return rows.map((r) => {
+        const percent = r.students ? round2((r.attained * 100) / r.students) : null;
+        return { ...r, percent, level: levelFor(rules, percent) };
+      });
+    };
+    const pooled = await tally(null);
+    const weights = rules.headWeights;
+    if (!weights) return pooled.map((r) => ({ ...r, heads: null, met: r.level === null ? null : r.level >= rules.targetLevel }));
+    // Heads in the order the scheme's components first use them, then any weighted head the scheme does not use.
+    const used = (
+      await tx.query(
+        'select t.head from exm.scheme_components c join exm.exam_types t on t.id = c.exam_type_id where c.scheme_id = $1 group by t.head order by min(c.seq)',
+        [schemeId],
+      )
+    ).rows.map((r) => r.head as string);
+    const heads = [...used, ...Object.keys(weights).filter((h) => !used.includes(h)).sort()];
+    const byHead = new Map<string, Map<string, Awaited<ReturnType<typeof tally>>[number]>>();
+    for (const h of heads) byHead.set(h, new Map((await tally(h)).map((r) => [r.id as string, r])));
+    return pooled.map((r) => {
+      const per = heads.map((head) => {
+        const x = byHead.get(head)?.get(r.id as string);
+        return { head, weight: weights[head] ?? null, components: x?.components ?? 0, students: x?.students ?? 0, attained: x?.attained ?? 0, percent: x?.percent ?? null, level: x?.level ?? null };
+      });
+      const level = blendHeads(weights, Object.fromEntries(per.map((h) => [h.head, h.level])));
+      return { ...r, heads: per, level, met: level === null ? null : level >= rules.targetLevel };
     });
   }
 
   private async rulesRow(tx: Tx, institutionId: string): Promise<(Rules & { version: number }) | null> {
     const { rows } = await tx.query(
-      `select version, target_percent::float8 as "targetPercent", levels, target_level::float8 as "targetLevel", po_direct_weight::float8 as "poDirectWeight"
+      `select version, target_percent::float8 as "targetPercent", levels, target_level::float8 as "targetLevel", po_direct_weight::float8 as "poDirectWeight",
+              head_weights as "headWeights"
          from obe.settings where institution_id = $1`,
       [institutionId],
     );
