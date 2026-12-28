@@ -95,6 +95,8 @@ import {
 } from './library/library.controller';
 import { LibraryLabelsService } from './library/labels.service';
 import { LibraryService } from './library/library.service';
+import { LibrarySerialsController } from './library/serials.controller';
+import { SerialsService } from './library/serials.service';
 import {
   MyPlacementsController, PlacementApplicationsController, PlacementDrivesController, PlacementEmployersController, PlacementInternshipsController,
   PlacementOffersController, PlacementsController, PlacementSlotsController,
@@ -255,6 +257,7 @@ export class AppModule implements OnModuleInit {
         LibraryController,
         LibraryPoliciesController,
         LibraryTitlesController,
+        LibrarySerialsController,
         LibraryCopiesController,
         LibraryLoansController,
         LibraryReservationsController,
@@ -386,6 +389,7 @@ export class AppModule implements OnModuleInit {
         GrievancesService,
         FeesService,
         LibraryService,
+        SerialsService,
         LibraryLabelsService,
         PlacementsService,
         PlacementSessionsService,
