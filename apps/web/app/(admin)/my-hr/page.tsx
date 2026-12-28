@@ -107,6 +107,9 @@ function Profile({ s, reload }: { s: Mine; reload: () => void }) {
                 My identity card
               </a>
             ) : null}
+            <a className="mt-2 ml-4 inline-block font-medium text-brand hover:underline" href={`/api/v1/me/service-book/${s.id}?format=pdf`} download>
+              My service book
+            </a>
             <Link className="mt-2 ml-4 inline-block font-medium text-brand hover:underline" href={`/my-hr/privacy?staff=${s.id}`}>
               My privacy
             </Link>
