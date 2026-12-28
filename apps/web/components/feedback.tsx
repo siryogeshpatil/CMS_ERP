@@ -58,6 +58,32 @@ export interface FbQuestion {
   help?: string;
   options?: string[];
   scale?: { value: number; label: string }[];
+  /** Shown only when an earlier question was answered with one of these. */
+  showIf?: { code: string; answers: (string | number)[] };
+}
+
+/** The answers a question can be shown on: an earlier choice, yes/no or rating question's own. */
+export function conditionAnswers(q: FbQuestion): { value: string | number; label: string }[] | null {
+  if (q.type === 'single' || q.type === 'multi') return (q.options ?? []).map((o) => o.trim()).filter(Boolean).map((o) => ({ value: o, label: o }));
+  if (q.type === 'yesno') return [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }];
+  if (q.type === 'rating') return (q.scale ?? []).map((p) => ({ value: p.value, label: p.label }));
+  return null;
+}
+
+/** The questions a student sees for their answers so far, as the server decides it: a question hidden by its condition hides those that depend on it. */
+export function visibleQuestions(questions: FbQuestion[], answers: Record<string, unknown>): FbQuestion[] {
+  const given: Record<string, unknown> = {};
+  const out: FbQuestion[] = [];
+  for (const q of questions) {
+    if (q.showIf) {
+      const g = given[q.showIf.code];
+      const shown = Array.isArray(g) ? g.some((x) => q.showIf!.answers.includes(x as string)) : g !== undefined && g !== null && g !== '' && q.showIf.answers.includes(g as string | number);
+      if (!shown) continue;
+    }
+    out.push(q);
+    if (answers[q.code] !== undefined) given[q.code] = answers[q.code];
+  }
+  return out;
 }
 
 export interface FormVersion {
@@ -179,6 +205,7 @@ export function QuestionsEditor({ value, onChange }: { value: FbQuestion[]; onCh
               />
             </label>
           ) : null}
+          {i > 0 ? <ConditionEditor q={q} earlier={value.slice(0, i)} onChange={(showIf) => set(i, { showIf })} /> : null}
           <div className="flex gap-2">
             <Button type="button" variant="secondary" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move question ${i + 1} up`}>
               ↑
@@ -203,13 +230,62 @@ export function QuestionsEditor({ value, onChange }: { value: FbQuestion[]; onCh
   );
 }
 
+/** Which earlier answer shows a question: none for always. */
+function ConditionEditor({ q, earlier, onChange }: { q: FbQuestion; earlier: FbQuestion[]; onChange: (s: FbQuestion['showIf']) => void }) {
+  const choices = earlier.filter((x) => conditionAnswers(x) && x.code.trim());
+  const on = q.showIf ? earlier.find((x) => x.code === q.showIf!.code) : undefined;
+  const answers = on ? (conditionAnswers(on) ?? []) : [];
+  const chosen = q.showIf?.answers ?? [];
+  if (!choices.length && !q.showIf) return null;
+  return (
+    <div className="space-y-1">
+      <label className="block">
+        <span className="block text-muted">Show</span>
+        <Select
+          value={q.showIf?.code ?? ''}
+          onChange={(e) => onChange(e.target.value ? { code: e.target.value, answers: [] } : undefined)}
+        >
+          <option value="">Always</option>
+          {choices.map((x) => (
+            <option key={x.code} value={x.code}>
+              Only if {x.code} ({x.text.slice(0, 50) || 'untitled'}) is answered…
+            </option>
+          ))}
+        </Select>
+      </label>
+      {on ? (
+        <fieldset aria-label={`Answers to ${on.code} that show question`} className="flex flex-wrap gap-x-4 gap-y-1">
+          {answers.map((a) => (
+            <label key={String(a.value)} className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={chosen.includes(a.value)}
+                onChange={(e) => onChange({ code: on.code, answers: e.target.checked ? [...chosen, a.value] : chosen.filter((x) => x !== a.value) })}
+              />
+              {a.label}
+            </label>
+          ))}
+          {!chosen.length ? <span className="text-xs text-danger">Tick at least one answer</span> : null}
+        </fieldset>
+      ) : null}
+    </div>
+  );
+}
+
 /** Cleans what the editor holds into what the API accepts. */
 export function cleanQuestions(qs: FbQuestion[]): FbQuestion[] {
-  return qs.map((q) => {
+  return qs.map((q, i) => {
     const out: FbQuestion = { code: q.code.trim(), text: q.text.trim(), type: q.type, mandatory: q.mandatory };
     if (q.help?.trim()) out.help = q.help.trim();
     if (q.type === 'single' || q.type === 'multi') out.options = (q.options ?? []).map((o) => o.trim()).filter(Boolean);
     if (q.type === 'rating') out.scale = q.scale ?? SCALES.quality5.points;
+    // A condition stays only while it points at an earlier question that still offers its answers.
+    if (q.showIf) {
+      const on = qs.slice(0, i).find((x) => x.code.trim() === q.showIf!.code);
+      const allowed = on ? (conditionAnswers(on) ?? []).map((a) => a.value) : [];
+      const answers = q.showIf.answers.filter((a) => allowed.includes(a));
+      if (on && answers.length) out.showIf = { code: on.code.trim(), answers };
+    }
     return out;
   });
 }
@@ -221,7 +297,7 @@ export function FeedbackFields({ questions, value, onChange, disabled }: { quest
   const set = (code: string, v: Answers[string]) => onChange({ ...value, [code]: v });
   return (
     <div className="space-y-4">
-      {questions.map((q, i) => {
+      {visibleQuestions(questions, value).map((q, i) => {
         const v = value[q.code];
         const label = (
           <legend className="mb-2 font-medium">

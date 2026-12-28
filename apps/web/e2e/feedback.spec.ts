@@ -43,11 +43,23 @@ test('the admin builds an end-of-term form, previews, publishes and sends it to 
   await q2.getByRole('textbox', { name: 'Question 2 text' }).fill('What should change?');
   await q2.getByLabel('Type').selectOption('long');
   await q2.getByLabel('Required').uncheck();
+  // A follow-up asked only of students who rate the teaching poor.
+  await page.getByRole('button', { name: 'Add question' }).click();
+  const q3 = page.getByRole('group', { name: 'Question 3' });
+  await q3.getByRole('textbox', { name: 'Question 3 text' }).fill('What made it hard to follow?');
+  await q3.getByLabel('Type').selectOption('long');
+  await q3.getByLabel('Show').selectOption({ label: 'Only if Q01 (The subject was taught well) is answered…' });
+  await q3.getByRole('group', { name: 'Answers to Q01 that show question' }).getByRole('checkbox', { name: 'Poor' }).check();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Saved.')).toBeVisible();
 
   await page.getByRole('button', { name: 'Preview' }).click();
   await expect(page.getByRole('radio', { name: 'Excellent' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'What made it hard to follow?' })).toHaveCount(0);
+  await page.getByRole('radio', { name: 'Poor' }).check();
+  await expect(page.getByRole('textbox', { name: 'What made it hard to follow?' })).toBeVisible();
+  await page.getByRole('radio', { name: 'Excellent' }).check();
+  await expect(page.getByRole('textbox', { name: 'What made it hard to follow?' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Back to editing' }).click();
   await page.getByRole('button', { name: 'Publish' }).click();
   await expect(page.getByText('Version 1 is published.')).toBeVisible();
@@ -87,7 +99,11 @@ test('the student gives feedback once, in confidence, from a phone', async ({ pa
   await page.getByRole('region', { name: 'To give' }).getByRole('link', { name: new RegExp(TITLE) }).click();
   await expect(page.getByText('Your teachers cannot see who answered')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Answer 1 more required question' })).toBeDisabled();
+  await page.getByRole('radio', { name: 'Poor' }).check();
+  await expect(page.getByRole('button', { name: 'Answer 1 more required question' })).toBeDisabled();
   await page.getByRole('radio', { name: 'Excellent' }).check();
+  // The follow-up for a poor rating is no longer asked.
+  await expect(page.getByRole('textbox', { name: 'What made it hard to follow?' })).toHaveCount(0);
   await page.getByRole('textbox', { name: 'What should change?' }).fill(COMMENT);
   await page.getByRole('button', { name: 'Send feedback' }).click();
   await expect(page.getByRole('region', { name: 'Receipt' })).toContainText('Thank you');
