@@ -221,3 +221,54 @@ test('the IQAC records an academic audit and tracks compliance with it', async (
   await page.getByRole('region', { name: 'Compliance report' }).getByRole('link', { name: 'Download CSV' }).click();
   expect(readFileSync(await (await download).path(), 'utf8')).toContain('All lesson plans are on the portal');
 });
+
+test('the IQAC plans the NAAC peer-team visit and shares its schedule', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Peer-team visits' }).click();
+  await expect(page.getByRole('heading', { name: 'Peer-team visits' })).toBeVisible();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('button', { name: 'New visit' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Framework').selectOption({ label: 'NAAC Assessment and Accreditation (NAAC)' });
+  await d.getByLabel('Title').fill('NAAC cycle 2 peer team visit');
+  await d.getByLabel('From').fill('2027-02-10');
+  await d.getByLabel('To').fill('2027-02-11');
+  await d.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('heading', { name: 'NAAC cycle 2 peer team visit' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add a team member' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Name').fill('Dr S. Rao');
+  await d.getByLabel('Role').selectOption('chair');
+  await d.getByLabel('Designation and institution').fill('Vice-Chancellor, a state university');
+  await d.getByRole('button', { name: 'Add' }).click();
+  await expect(d).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Visiting team' })).toContainText('Dr S. Rao, Chair');
+
+  for (const [from, to, activity] of [
+    ['11:00', '12:00', 'Visit to the commerce department'],
+    ['09:30', '10:30', 'Presentation by the principal'],
+  ]) {
+    await page.getByRole('button', { name: 'Add a session' }).click();
+    d = page.getByRole('dialog');
+    await d.getByLabel('Day').fill('2027-02-10');
+    await d.getByLabel('From').fill(from);
+    await d.getByLabel('To').fill(to);
+    await d.getByLabel('Activity').fill(activity);
+    await d.getByLabel('Venue').fill('Seminar hall');
+    await d.getByRole('button', { name: 'Save' }).click();
+    await expect(d).toBeHidden();
+  }
+  const rows = page.getByRole('region', { name: 'Schedule' }).getByRole('row');
+  await expect(rows.first()).toContainText('Presentation by the principal');
+  const download = page.waitForEvent('download');
+  await page.getByRole('region', { name: 'Schedule' }).getByRole('link', { name: 'Download CSV' }).click();
+  expect(readFileSync(await (await download).path(), 'utf8')).toContain('Visit to the commerce department');
+
+  await page.getByRole('button', { name: 'Mark the visit completed' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Outcome').fill('Grade A awarded; exit meeting held');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText(/Visit completed: Grade A awarded/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add a session' })).toHaveCount(0);
+});
