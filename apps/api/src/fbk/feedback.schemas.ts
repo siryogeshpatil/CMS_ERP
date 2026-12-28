@@ -16,6 +16,13 @@ const question = z
     help: z.string().trim().max(500).optional(),
     options: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
     scale: z.array(scalePoint).min(2).max(11).optional(),
+    /** Shown only when an earlier question was answered with one of these. */
+    showIf: z
+      .strictObject({
+        code: z.string().trim().max(20),
+        answers: z.array(z.union([z.string().trim().min(1).max(200), z.number().int().min(-10).max(10)])).min(1).max(20),
+      })
+      .optional(),
   })
   .superRefine((q, ctx) => {
     const choice = q.type === 'single' || q.type === 'multi';
@@ -36,6 +43,16 @@ export const questions = z
       const k = q.code.toLowerCase();
       if (seen.has(k)) ctx.addIssue({ code: 'custom', path: [i, 'code'], message: 'question codes must differ' });
       seen.add(k);
+      if (!q.showIf) return;
+      // The condition is on an earlier question with fixed answers, and names only answers it can have.
+      const path = [i, 'showIf'];
+      const on = qs.slice(0, i).find((x) => x.code === q.showIf!.code);
+      if (!on) return ctx.addIssue({ code: 'custom', path: [...path, 'code'], message: 'choose an earlier question' });
+      const allowed: (string | number)[] | null =
+        on.type === 'single' || on.type === 'multi' ? (on.options ?? []) : on.type === 'yesno' ? ['yes', 'no'] : on.type === 'rating' ? (on.scale ?? []).map((p) => p.value) : null;
+      if (!allowed) return ctx.addIssue({ code: 'custom', path: [...path, 'code'], message: 'a question can depend only on a choice, yes/no or rating question' });
+      if (new Set(q.showIf.answers).size !== q.showIf.answers.length) ctx.addIssue({ code: 'custom', path: [...path, 'answers'], message: 'each answer once' });
+      if (q.showIf.answers.some((a) => !allowed.includes(a))) ctx.addIssue({ code: 'custom', path: [...path, 'answers'], message: 'every answer must be one the earlier question offers' });
     });
   });
 

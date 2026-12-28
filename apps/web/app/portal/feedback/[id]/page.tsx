@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { when } from '@/components/exams';
-import { type Answers, type FbQuestion, FeedbackFields } from '@/components/feedback';
+import { type Answers, type FbQuestion, FeedbackFields, visibleQuestions } from '@/components/feedback';
 import { useEnrolment } from '@/components/portal';
 import { Alert, Button } from '@/components/ui';
 import { post } from '@/lib/api';
@@ -39,14 +39,17 @@ export default function PortalFeedbackForm() {
   if (!r.data) return <p className="text-sm text-muted">Loading…</p>;
   const f = r.data;
   const open = !f.submittedAt && Date.parse(f.now) < Date.parse(f.closesAt);
-  const missing = f.questions.filter((q) => q.mandatory && blank(answers[q.code])).length;
+  // Only the questions shown for the answers so far count, and only their answers are sent.
+  const shown = visibleQuestions(f.questions, Object.fromEntries(Object.entries(answers).filter(([, v]) => !blank(v))));
+  const missing = shown.filter((q) => q.mandatory && blank(answers[q.code])).length;
 
   const submit = async (ev: React.FormEvent) => {
     ev.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const body = Object.fromEntries(Object.entries(answers).filter(([, v]) => !blank(v)));
+      const codes = new Set(shown.map((q) => q.code));
+      const body = Object.fromEntries(Object.entries(answers).filter(([k, v]) => codes.has(k) && !blank(v)));
       await post(url, { answers: body });
       r.reload();
     } catch (err) {

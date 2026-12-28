@@ -152,6 +152,7 @@ export default function FeedbackFormPage() {
                 <span className="shrink-0 text-muted">
                   {TYPE_LABELS[q.type]}
                   {q.mandatory ? '' : ' · optional'}
+                  {q.showIf ? ` · only if ${q.showIf.code} is ${q.showIf.answers.map((x) => (x === 'yes' ? 'Yes' : x === 'no' ? 'No' : String(x))).join(' or ')}` : ''}
                 </span>
               </li>
             ))}

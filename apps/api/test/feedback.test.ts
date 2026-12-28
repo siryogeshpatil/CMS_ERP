@@ -363,6 +363,60 @@ describe('sending a form by hand, and new versions', () => {
     expect((await instA.patch(`/feedback/forms/${ids.form}`, { confidential: false }, f.body.version)).status).toBe(409);
   });
 
+  it('shows a question only when an earlier answer calls for it', async () => {
+    const form = await instA.post('/feedback/forms', { institutionId: w.institutions.a, code: 'LIB', name: 'Library survey', kind: 'institutional' });
+    expect(form.status, JSON.stringify(form.body)).toBe(201);
+    const v = (await instA.get(`/feedback/forms/${form.body.id}`)).body.versions[0];
+    const base = [
+      { code: 'USE', text: 'Do you use the library?', type: 'yesno', mandatory: true },
+      { code: 'HOW', text: 'What do you use it for?', type: 'multi', mandatory: true, options: ['Reading', 'Borrowing', 'Internet'], showIf: { code: 'USE', answers: ['yes'] } },
+      { code: 'WHY', text: 'Why not?', type: 'long', mandatory: true, showIf: { code: 'USE', answers: ['no'] } },
+      { code: 'NET', text: 'How good is the internet there?', type: 'rating', mandatory: true, scale: [{ value: 1, label: 'Poor' }, { value: 2, label: 'Fair' }, { value: 3, label: 'Good' }], showIf: { code: 'HOW', answers: ['Internet'] } },
+      { code: 'FIX', text: 'What would improve it?', type: 'short', mandatory: false, showIf: { code: 'NET', answers: [1, 2] } },
+    ];
+    const save = (questions: unknown[]) => instA.patch(`/feedback/versions/${v.id}`, { questions }, v.version);
+    // A condition is on an earlier question with fixed answers, naming answers it offers.
+    for (const bad of [
+      [{ ...base[1], showIf: { code: 'WHY', answers: ['yes'] } }, base[0], base[2]],
+      [base[0], { ...base[2], showIf: undefined }, { ...base[1], showIf: { code: 'WHY', answers: ['x'] } }],
+      [base[0], { ...base[1], showIf: { code: 'USE', answers: ['maybe'] } }],
+      [base[0], { ...base[1], showIf: { code: 'USE', answers: ['yes', 'yes'] } }],
+      [base[0], base[1], { ...base[3], showIf: { code: 'HOW', answers: ['Films'] } }],
+      [base[0], base[1], base[3], { ...base[4], showIf: { code: 'NET', answers: ['Poor'] } }],
+      [base[0], { ...base[1], showIf: { code: 'NOPE', answers: ['yes'] } }],
+    ]) {
+      expect((await save(bad)).status, JSON.stringify(bad.map((q) => q.code))).toBe(422);
+    }
+    const saved = await save(base);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.versions[0].questions[1].showIf).toEqual({ code: 'USE', answers: ['yes'] });
+    await instA.postIf(`/feedback/versions/${v.id}/publish`, saved.body.versions[0].version);
+    const sent = await instA.post('/feedback/instances', { formId: form.body.id, batchId: ids.batch, title: 'Library survey 2026', opensAt: at(-1), closesAt: at(48) });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+    const answer = (k: 's1' | 's2' | 's3', answers: Record<string, unknown>) => students[k].post(`/me/enrolments/${ids[k]}/feedback/${sent.body.id}`, { answers });
+
+    // A shown question that is required must be answered; a hidden one may not be, even if required.
+    expect((await answer('s1', { USE: 'yes' })).status).toBe(422);
+    expect((await answer('s1', { USE: 'yes', HOW: ['Reading'], WHY: 'Too far' })).body.detail).toMatch(/not shown/);
+    expect((await answer('s1', { USE: 'yes', HOW: ['Reading'], NET: 3 })).body.detail).toMatch(/not shown/);
+    expect((await answer('s1', { USE: 'yes', HOW: ['Reading', 'Internet'] })).status).toBe(422);
+    // Asha uses it for the internet and finds it fair: she sees the follow-up too, which she may leave blank.
+    expect((await answer('s1', { USE: 'yes', HOW: ['Reading', 'Internet'], NET: 2, FIX: 'More bandwidth' })).status).toBe(200);
+    // Bala does not use it: only the reason is asked, and a later question depending on a hidden one is hidden too.
+    expect((await answer('s2', { USE: 'no', WHY: 'I study at home', FIX: 'Longer hours' })).body.detail).toMatch(/not shown/);
+    expect((await answer('s2', { USE: 'no', WHY: 'I study at home' })).status).toBe(200);
+    // Chitra rates the internet good, so the improvement question is not shown.
+    expect((await answer('s3', { USE: 'yes', HOW: ['Internet'], NET: 3, FIX: 'Nothing' })).body.detail).toMatch(/not shown/);
+    expect((await answer('s3', { USE: 'yes', HOW: ['Internet'], NET: 3 })).status).toBe(200);
+
+    const counts = await owner(async (c) =>
+      Object.fromEntries(
+        (await c.query(`select a.question_code as q, count(*)::int as n from fbk.answers a join fbk.responses r on r.id = a.response_id where r.instance_id = $1 group by 1`, [sent.body.id])).rows.map((r) => [r.q, r.n]),
+      ),
+    );
+    expect(counts).toEqual({ USE: 3, HOW: 2, WHY: 1, NET: 2, FIX: 1 });
+  });
+
   it('audits forms, versions, settings, sent feedback and moderation', async () => {
     const rows = await owner(async (c) =>
       (await c.query(`select distinct entity_type || ' ' || action as k from ops.audit_logs where entity_type like 'fbk.%' and group_id = $1`, [w.groups.g1])).rows.map((r) => r.k),
