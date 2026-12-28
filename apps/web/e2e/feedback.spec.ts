@@ -38,6 +38,8 @@ test('the admin builds an end-of-term form, previews, publishes and sends it to 
   await page.getByRole('button', { name: 'Add question' }).click();
   const q1 = page.getByRole('group', { name: 'Question 1' });
   await q1.getByRole('textbox', { name: 'Question 1 text' }).fill('The subject was taught well');
+  // The rating counts towards indirect attainment of CO1.
+  await q1.getByRole('textbox', { name: 'Question 1 course outcome' }).fill('CO1');
   await page.getByRole('button', { name: 'Add question' }).click();
   const q2 = page.getByRole('group', { name: 'Question 2' });
   await q2.getByRole('textbox', { name: 'Question 2 text' }).fill('What should change?');
@@ -52,6 +54,7 @@ test('the admin builds an end-of-term form, previews, publishes and sends it to 
   await q3.getByRole('group', { name: 'Answers to Q01 that show question' }).getByRole('checkbox', { name: 'Poor' }).check();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Saved.')).toBeVisible();
+  await expect(q1.getByRole('textbox', { name: 'Question 1 course outcome' })).toHaveValue('CO1');
 
   await page.getByRole('button', { name: 'Preview' }).click();
   await expect(page.getByRole('radio', { name: 'Excellent' })).toBeVisible();

@@ -58,6 +58,8 @@ export interface FbQuestion {
   help?: string;
   options?: string[];
   scale?: { value: number; label: string }[];
+  /** The course outcome a rating question asks about, such as CO1, for indirect CO attainment. */
+  outcome?: string;
   /** Shown only when an earlier question was answered with one of these. */
   showIf?: { code: string; answers: (string | number)[] };
 }
@@ -168,6 +170,7 @@ export function QuestionsEditor({ value, onChange }: { value: FbQuestion[]; onCh
                     type,
                     options: type === 'single' || type === 'multi' ? (q.options ?? ['', '']) : undefined,
                     scale: type === 'rating' ? (q.scale ?? SCALES.quality5.points) : undefined,
+                    outcome: type === 'rating' ? q.outcome : undefined,
                   });
                 }}
               >
@@ -184,16 +187,28 @@ export function QuestionsEditor({ value, onChange }: { value: FbQuestion[]; onCh
             </label>
           </div>
           {q.type === 'rating' ? (
-            <label className="block">
-              <span className="block text-muted">Scale</span>
-              <Select value={scaleKey(q.scale)} onChange={(e) => set(i, { scale: SCALES[e.target.value].points })}>
-                {Object.entries(SCALES).map(([k, s]) => (
-                  <option key={k} value={k}>
-                    {s.label}
-                  </option>
-                ))}
-              </Select>
-            </label>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="block">
+                <span className="block text-muted">Scale</span>
+                <Select value={scaleKey(q.scale)} onChange={(e) => set(i, { scale: SCALES[e.target.value].points })}>
+                  {Object.entries(SCALES).map(([k, s]) => (
+                    <option key={k} value={k}>
+                      {s.label}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <label className="w-40">
+                <span className="block text-muted">Course outcome</span>
+                <Input
+                  aria-label={`Question ${i + 1} course outcome`}
+                  placeholder="e.g. CO1"
+                  maxLength={16}
+                  value={q.outcome ?? ''}
+                  onChange={(e) => set(i, { outcome: e.target.value.trim() || undefined })}
+                />
+              </label>
+            </div>
           ) : null}
           {q.type === 'single' || q.type === 'multi' ? (
             <label className="block">
