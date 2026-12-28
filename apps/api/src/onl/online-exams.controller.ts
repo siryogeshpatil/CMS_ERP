@@ -65,6 +65,11 @@ export class OnlineExamsController {
     return this.s.attempt(a, parseId(id), parseId(aid));
   }
 
+  @Post(':id/attempts/:aid/resume-code') @HttpCode(200) @RequirePermission(...MANAGE)
+  resumeCode(@Access() a: AccessContext, @Param('id') id: string, @Param('aid') aid: string) {
+    return this.s.issueResumeCode(a, parseId(id), parseId(aid));
+  }
+
   @Put(':id/attempts/:aid/questions/:qid/marks') @RequirePermission(...MANAGE)
   mark(@Access() a: AccessContext, @Param('id') id: string, @Param('aid') aid: string, @Param('qid') qid: string, @Body() b: unknown) {
     return this.s.markAnswer(a, parseId(id), parseId(aid), parseId(qid), parse(S.answerMarks, b));
@@ -87,8 +92,8 @@ export class MyOnlineExamsController {
   }
 
   @Post('online-exams/:eid/attempts') @HttpCode(200) @RequirePermission('portal.self.view')
-  start(@Access() a: AccessContext, @Param('id') id: string, @Param('eid') eid: string) {
-    return this.s.start(a, parseId(id), parseId(eid));
+  start(@Access() a: AccessContext, @Param('id') id: string, @Param('eid') eid: string, @Body() b: unknown) {
+    return this.s.start(a, parseId(id), parseId(eid), parse(S.attemptStart, b ?? {}).resumeCode);
   }
 
   @Get('attempts/:aid') @RequirePermission('portal.self.view')

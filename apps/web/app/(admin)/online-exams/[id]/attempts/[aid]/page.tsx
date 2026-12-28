@@ -8,7 +8,7 @@ import { when } from '@/components/exams';
 import { type ExamSection, type OnlineExam, sectionRule } from '@/components/online';
 import { answerText, OBJECTIVE, QuestionPicture, TYPE_LABELS } from '@/components/qbank';
 import { Alert, Badge, Button, Input, PageHeader, Textarea } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, post } from '@/lib/api';
 
 interface AttemptQuestion {
   id: string;
@@ -62,6 +62,9 @@ const EVENT_LABELS: Record<string, string> = {
   submit: 'Submitted',
   auto_submit: 'Submitted automatically when time ran out',
   late_save_refused: 'A save after the deadline was refused',
+  resume_code_issued: 'Resume code given',
+  resume_code_used: 'Continued on another device with a resume code',
+  resume_code_refused: 'A wrong or expired resume code was refused',
 };
 
 const responseText = (q: AttemptQuestion) => {
@@ -78,12 +81,23 @@ const responseText = (q: AttemptQuestion) => {
 export default function AttemptMarkingPage() {
   const { id, aid } = useParams<{ id: string; aid: string }>();
   const exam = useResource<OnlineExam>(`/online-exams/${id}`);
+  const [code, setCode] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [codeError, setCodeError] = useState<string | null>(null);
   const attempt = useResource<Attempt>(`/online-exams/${id}/attempts/${aid}`);
   if (exam.error || attempt.error) return <Alert>{errorText(exam.error ?? attempt.error)}</Alert>;
   if (!exam.data || !attempt.data) return <p className="text-sm text-muted">Loading…</p>;
   const e = exam.data;
   const a = attempt.data;
   const canMark = !!e.canManage && a.status === 'submitted' && !e.resultsReleasedAt;
+  const giveCode = async () => {
+    setCodeError(null);
+    try {
+      setCode(await post<{ code: string; expiresAt: string }>(`/online-exams/${id}/attempts/${aid}/resume-code`));
+      attempt.reload();
+    } catch (err) {
+      setCodeError(errorText(err));
+    }
+  };
 
   return (
     <div>
@@ -96,6 +110,21 @@ export default function AttemptMarkingPage() {
         title={`${a.studentName} · attempt ${a.attemptNo}`}
         description={`${a.enrolmentNo} · started ${when(a.startedAt)}${a.submittedAt ? ` · submitted ${when(a.submittedAt)}` : ''}`}
       />
+      {e.canManage && e.resumeCodeRequired && a.status === 'in_progress' ? (
+        <section aria-label="Resume code" className="mb-4 space-y-2 rounded-lg border border-line bg-white p-4 text-sm">
+          <p>If the student has to continue on another device or after signing in again, give them a code. It works once, within 15 minutes.</p>
+          {code ? (
+            <p role="status">
+              Resume code <span className="font-mono text-lg font-semibold tracking-widest">{code.code}</span>, valid until{' '}
+              {new Date(code.expiresAt).toLocaleTimeString('en-IN', { timeStyle: 'short' })}. A new code replaces it.
+            </p>
+          ) : null}
+          {codeError ? <Alert>{codeError}</Alert> : null}
+          <Button variant="secondary" onClick={giveCode}>
+            {code ? 'Give a new code' : 'Give a resume code'}
+          </Button>
+        </section>
+      ) : null}
       <section aria-label="Score" className="mb-6 flex flex-wrap gap-6 rounded-lg border border-line bg-white p-4 text-sm">
         <div>
           <p className="text-muted">Status</p>

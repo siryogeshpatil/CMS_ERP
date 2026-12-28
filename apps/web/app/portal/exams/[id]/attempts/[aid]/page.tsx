@@ -72,22 +72,61 @@ export default function AttemptPage() {
   const base = `/me/enrolments/${en.enrolmentId}/attempts/${aid}`;
   const [data, setData] = useState<Attempt | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [needsCode, setNeedsCode] = useState(false);
 
   const load = useCallback(async () => {
     try {
       setData(await get<Attempt>(base));
+      setNeedsCode(false);
+      setError(null);
     } catch (e) {
-      setError(errorText(e));
+      if (e instanceof ApiError && e.slug === 'resume-code-required') setNeedsCode(true);
+      else setError(errorText(e));
     }
   }, [base]);
   useEffect(() => {
     void load();
   }, [load]);
 
+  if (needsCode) return <ResumeCode examId={id} enrolmentId={en.enrolmentId} onDone={load} />;
   if (error && !data) return <Alert>{error}</Alert>;
   if (!data) return <p className="text-sm text-muted">Loading…</p>;
   if (data.status !== 'in_progress') return <Receipt a={data} examId={id} base={base} />;
   return <Taking key={data.id} a={data} base={base} onFinished={(a) => setData(a)} onReload={load} />;
+}
+
+/** The attempt is open on another device or sign-in: continue here with the invigilator's code. */
+function ResumeCode({ examId, enrolmentId, onDone }: { examId: string; enrolmentId: string; onDone: () => Promise<void> }) {
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const go = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await post(`/me/enrolments/${enrolmentId}/online-exams/${examId}/attempts`, { resumeCode: code.trim() });
+      await onDone();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={go} aria-label="Continue with a resume code" className="space-y-3 rounded-lg border border-line bg-white p-4 text-sm">
+      <h1 className="text-lg font-semibold text-navy">Ask your invigilator for a code</h1>
+      <p>This attempt is open on another device or sign-in. To continue here, enter the six-digit code your invigilator gives you. Your saved answers and the timer carry on.</p>
+      {error ? <Alert>{error}</Alert> : null}
+      <label className="block space-y-1">
+        <span className="font-medium">Resume code</span>
+        <Input inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
+      </label>
+      <Button type="submit" busy={busy} className="w-full">
+        Continue the exam
+      </Button>
+    </form>
+  );
 }
 
 function Taking({ a, base, onFinished, onReload }: { a: Attempt; base: string; onFinished: (a: Attempt) => void; onReload: () => Promise<void> }) {
