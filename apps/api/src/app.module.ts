@@ -121,6 +121,7 @@ import { AttainmentController } from './obe/attainment.controller';
 import { AccreditationController } from './qa/accreditation.controller';
 import { IqacController } from './qa/iqac.controller';
 import { AuditsController } from './qa/audits.controller';
+import { VisitsController } from './qa/visits.controller';
 import { EarlyWarningController, MyFlagsController } from './ews/early-warning.controller';
 import { DashboardController } from './dsh/dashboard.controller';
 import { GradeCardsController } from './exm/grade-cards.controller';
@@ -134,6 +135,7 @@ import { EarlyWarningService } from './ews/early-warning.service';
 import { AccreditationService } from './qa/accreditation.service';
 import { IqacService } from './qa/iqac.service';
 import { AuditsService } from './qa/audits.service';
+import { VisitsService } from './qa/visits.service';
 import { AttainmentService } from './obe/attainment.service';
 import { MyOnlineExamsController, OnlineExamsController } from './onl/online-exams.controller';
 import { OnlineExamsService } from './onl/online-exams.service';
@@ -300,6 +302,7 @@ export class AppModule implements OnModuleInit {
         AccreditationController,
         IqacController,
         AuditsController,
+        VisitsController,
         EarlyWarningController,
         MyFlagsController,
         DashboardController,
@@ -393,6 +396,7 @@ export class AppModule implements OnModuleInit {
         AccreditationService,
         IqacService,
         AuditsService,
+        VisitsService,
         EarlyWarningService,
         DashboardService,
         ReportsService,
