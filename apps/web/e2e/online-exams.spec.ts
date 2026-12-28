@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { MFA_FILE } from '../playwright.config';
 import { E2E, signIn } from './fixtures';
 
@@ -19,6 +19,16 @@ const EXAM = 'COM101 Online quiz 1';
 const Q_MCQ = 'Which account is debited when the owner brings in cash as capital?';
 const Q_TF = 'A trial balance that agrees proves the books are free of all errors.';
 const Q_SHORT = 'Explain the difference between capital and revenue expenditure.';
+const PICTURE_ALT = 'A ledger with a machine bought and a repair paid';
+// A 1 by 1 PNG, enough for the browser to draw.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+/** The picture is shown: drawn, not a broken image. */
+async function expectPicture(where: Locator) {
+  const img = where.getByRole('img', { name: PICTURE_ALT });
+  await expect(img).toBeVisible();
+  await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+}
 
 const local = (minutes: number) => {
   const d = new Date(Date.now() + minutes * 60_000);
@@ -38,7 +48,7 @@ async function openBank(page: Page) {
   await expect(page).toHaveURL(/subjectId=/);
 }
 
-async function writeQuestion(page: Page, q: { type: string; body: string; marks: string; options?: string[]; tf?: 'true' | 'false' }) {
+async function writeQuestion(page: Page, q: { type: string; body: string; marks: string; options?: string[]; tf?: 'true' | 'false'; picture?: boolean }) {
   await page.getByRole('button', { name: 'New question' }).click();
   const d = page.getByRole('dialog');
   await d.getByLabel('Type').selectOption(q.type);
@@ -47,6 +57,10 @@ async function writeQuestion(page: Page, q: { type: string; body: string; marks:
   for (const [i, text] of (q.options ?? []).entries()) await d.getByLabel(`Option ${'ABCDEF'[i]}`, { exact: true }).fill(text);
   if (q.tf) await d.getByLabel('Correct answer').selectOption(q.tf);
   await d.getByLabel('Difficulty').selectOption('easy');
+  if (q.picture) {
+    await d.getByLabel('Add a picture').setInputFiles({ name: 'ledger.png', mimeType: 'image/png', buffer: PNG });
+    await d.getByLabel('What the picture shows').fill(PICTURE_ALT);
+  }
   await d.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('region', { name: 'Question' })).toContainText(q.body);
 }
@@ -166,8 +180,9 @@ test('the teacher writes two more questions, builds the paper and publishes the 
   await nd.getByLabel('Question *', { exact: true }).fill(Q_SHORT);
   await expect(similar).toHaveCount(0);
   await nd.getByRole('button', { name: 'Cancel' }).click();
-  await writeQuestion(page, { type: 'short', body: Q_SHORT, marks: '10' });
+  await writeQuestion(page, { type: 'short', body: Q_SHORT, marks: '10', picture: true });
   await expect(page.getByRole('region', { name: 'Question' })).toContainText('Approved');
+  await expectPicture(page.getByRole('region', { name: 'Question' }));
 
   await nav(page).getByRole('link', { name: 'Online exams', exact: true }).click();
   await chooseBatchYear(page);
@@ -210,7 +225,10 @@ test('the student takes the exam on a phone, with answers saved as they go', asy
     const text = await q.innerText();
     if (text.includes(Q_MCQ)) await q.getByRole('radio', { name: 'Cash', exact: true }).check();
     else if (text.includes(Q_TF)) await q.getByRole('radio', { name: 'False' }).check();
-    else await q.getByRole('textbox', { name: 'Your answer' }).fill('Capital expenditure buys lasting assets; revenue expenditure keeps the business running.');
+    else {
+      await expectPicture(q);
+      await q.getByRole('textbox', { name: 'Your answer' }).fill('Capital expenditure buys lasting assets; revenue expenditure keeps the business running.');
+    }
   }
   await expect(page.getByText(/All answers saved/)).toBeVisible();
 
@@ -240,6 +258,7 @@ test('the teacher closes the exam, marks the written answer, releases results an
   await expect(page.getByRole('region', { name: 'Score' })).toContainText('1 answer to mark');
   const short = page.getByRole('article').filter({ hasText: Q_SHORT });
   await expect(short).toContainText('lasting assets');
+  await expectPicture(short);
   await short.getByLabel(/^Marks for question/).fill('7.5');
   await short.getByLabel(/^Feedback for question/).fill('Give an example of each.');
   await short.getByRole('button', { name: 'Save marks' }).click();

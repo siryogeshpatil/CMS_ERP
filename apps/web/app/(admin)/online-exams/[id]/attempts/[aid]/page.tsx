@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { when } from '@/components/exams';
 import type { OnlineExam } from '@/components/online';
-import { answerText, OBJECTIVE, TYPE_LABELS } from '@/components/qbank';
+import { answerText, OBJECTIVE, QuestionPicture, TYPE_LABELS } from '@/components/qbank';
 import { Alert, Badge, Button, Input, PageHeader, Textarea } from '@/components/ui';
 import { api } from '@/lib/api';
 
@@ -15,6 +15,8 @@ interface AttemptQuestion {
   position: number;
   type: string;
   body: string;
+  hasImage: boolean;
+  imageAlt: string | null;
   options: { key: string; text: string }[];
   answer: unknown;
   marks: number;
@@ -175,6 +177,7 @@ function QuestionMarking({ examId, attemptId, q, canMark, onSaved }: { examId: s
         </p>
       </div>
       <p className="whitespace-pre-line">{q.body}</p>
+      {q.hasImage ? <QuestionPicture src={`/api/v1/questions/${q.id}/image`} alt={q.imageAlt} /> : null}
       {q.options.length ? (
         <ol className="space-y-1">
           {q.options.map((o) => (

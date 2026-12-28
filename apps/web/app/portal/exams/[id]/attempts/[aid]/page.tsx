@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText } from '@/components/academics';
 import { when } from '@/components/exams';
 import { useEnrolment } from '@/components/portal';
-import { answerText, TYPE_LABELS } from '@/components/qbank';
+import { answerText, QuestionPicture, TYPE_LABELS } from '@/components/qbank';
 import { Alert, Badge, Button, Dialog, Input, Textarea } from '@/components/ui';
 import { api, ApiError, get, post } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -16,6 +16,8 @@ interface Q {
   position: number;
   type: string;
   body: string;
+  hasImage: boolean;
+  imageAlt: string | null;
   marks: number;
   negativeMarks: number;
   options: { key: string; text: string }[];
@@ -66,7 +68,7 @@ export default function AttemptPage() {
 
   if (error && !data) return <Alert>{error}</Alert>;
   if (!data) return <p className="text-sm text-muted">Loading…</p>;
-  if (data.status !== 'in_progress') return <Receipt a={data} examId={id} />;
+  if (data.status !== 'in_progress') return <Receipt a={data} examId={id} base={base} />;
   return <Taking key={data.id} a={data} base={base} onFinished={(a) => setData(a)} onReload={load} />;
 }
 
@@ -303,6 +305,7 @@ function Taking({ a, base, onFinished, onReload }: { a: Attempt; base: string; o
           </span>
         </div>
         <p className="whitespace-pre-line">{q.body}</p>
+        {q.hasImage ? <QuestionPicture src={`/api/v1${base}/questions/${q.id}/image`} alt={q.imageAlt} /> : null}
         <AnswerInput q={q} value={answers[q.id].response} onChange={(response) => change(q.id, { response })} />
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3 text-sm">
           <label className="flex items-center gap-2">
@@ -417,7 +420,7 @@ function shown(q: Q): string | null {
   return String(r);
 }
 
-function Receipt({ a, examId }: { a: Attempt; examId: string }) {
+function Receipt({ a, examId, base }: { a: Attempt; examId: string; base: string }) {
   const answered = a.questions.filter((q) => !blank(q.response)).length;
   return (
     <div className="space-y-4">
@@ -452,6 +455,7 @@ function Receipt({ a, examId }: { a: Attempt; examId: string }) {
                 </Badge>
               </div>
               <p className="whitespace-pre-line">{q.body}</p>
+              {q.hasImage ? <QuestionPicture src={`/api/v1${base}/questions/${q.id}/image`} alt={q.imageAlt} /> : null}
               <p>
                 <span className="text-muted">Your answer: </span>
                 {shown(q) ?? 'Not answered'}

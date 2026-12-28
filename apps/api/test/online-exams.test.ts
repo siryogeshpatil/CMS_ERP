@@ -20,6 +20,23 @@ const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOStri
 const consent = { noticeVersion: 'N-2026-1', givenBy: 'self' as const };
 const emailOf = (k: string) => `${k}.onl.${w.suffix}@example.test`.toLowerCase();
 
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+const putImage = (c: Client, id: string, body: Buffer, version: number, alt?: string) => {
+  const r = c.agent
+    .post(`/api/v1/questions/${id}/image`)
+    .set('X-CSRF-Token', c.csrf)
+    .set('Content-Type', 'application/octet-stream')
+    .set('X-File-Name', encodeURIComponent('ledger.png'))
+    .set('If-Match', `"${version}"`);
+  return alt === undefined ? r.send(body) : r.set('X-Image-Alt', encodeURIComponent(alt)).send(body);
+};
+const picture = (c: Client, path: string) => c.agent.get(`/api/v1${path}`).buffer(true).parse((res, cb) => {
+  const chunks: Buffer[] = [];
+  res.on('data', (d: Buffer) => chunks.push(d));
+  res.on('end', () => cb(null, Buffer.concat(chunks)));
+});
+
 const opts = (...texts: string[]) => texts.map((text, i) => ({ key: 'ABCDEF'[i], text }));
 const Q = () => ({ subjectId: ids.COM101, ...C() });
 const C = () => ({ unitId: ids.unit1, difficulty: 'medium', coIds: [ids.co1] });
@@ -188,6 +205,45 @@ describe('question bank', () => {
     expect((await students.s1.post('/questions/similar', { subjectId: ids.COM101, body: 'x' })).status).toBe(403);
     expect((await find(faculty, '')).status).toBe(422);
   });
+
+  it('puts a picture in a question, which goes back for approval', async () => {
+    let q = await faculty.get(`/questions/${qid.mcq}`);
+    expect(q.body).toMatchObject({ status: 'approved', imageId: null, imageAlt: null });
+    // Only a PNG or JPEG, checked by its bytes, of at most 2 MB; and only by someone who may change the question.
+    expect((await putImage(faculty, qid.mcq, PDF, q.body.version)).status).toBe(422);
+    expect((await putImage(faculty, qid.mcq, Buffer.from('just text'), q.body.version)).status).toBe(422);
+    expect((await putImage(faculty, qid.mcq, Buffer.concat([PNG, Buffer.alloc(2 * 1024 * 1024)]), q.body.version)).status).toBe(422);
+    const stale = await putImage(faculty, qid.mcq, PNG, q.body.version + 1);
+    expect(stale.status, JSON.stringify(stale.body)).toBe(412);
+    expect((await putImage(instB, qid.mcq, PNG, q.body.version)).status).toBe(404);
+    const put = await putImage(faculty, qid.mcq, PNG, q.body.version, 'A cash book page with a purchase entry');
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    expect(put.body).toMatchObject({ status: 'draft', imageAlt: 'A cash book page with a purchase entry' });
+    expect(put.body.imageId).toBeTruthy();
+
+    const img = await picture(faculty, `/questions/${qid.mcq}/image`);
+    expect(img.status).toBe(200);
+    expect(img.headers['content-type']).toBe('image/png');
+    expect(img.headers['content-security-policy']).toContain('sandbox');
+    expect(img.headers['x-content-type-options']).toBe('nosniff');
+    expect(Buffer.compare(img.body as Buffer, PNG)).toBe(0);
+    expect((await picture(hod, `/questions/${qid.mcq}/image`)).status).toBe(200);
+    expect((await picture(instB, `/questions/${qid.mcq}/image`)).status).toBe(404);
+    expect((await picture(students.s1, `/questions/${qid.mcq}/image`)).status).toBe(403);
+    expect((await picture(faculty, `/questions/${qid.tf1}/image`)).status).toBe(404);
+
+    // Editing keeps the picture and can change its description; taking it away clears both.
+    q = await faculty.get(`/questions/${qid.mcq}`);
+    const kept = await faculty.patch(`/questions/${qid.mcq}`, { ...C(), type: 'mcq', body: q.body.body, options: q.body.options, answer: 'B', marks: 2, negativeMarks: 0.5, imageAlt: 'A cash book page' }, q.body.version);
+    expect(kept.body).toMatchObject({ imageId: put.body.imageId, imageAlt: 'A cash book page' });
+    const off = await faculty.del(`/questions/${qid.mcq}/image`, kept.body.version);
+    expect(off.body).toMatchObject({ imageId: null, imageAlt: null });
+    expect((await faculty.del(`/questions/${qid.mcq}/image`, off.body.version)).status).toBe(404);
+    const again = await putImage(faculty, qid.mcq, PNG, off.body.version, 'A cash book page');
+    expect(again.status).toBe(200);
+    expect((await hod.postIf(`/questions/${qid.mcq}/approve`, again.body.version)).body.status).toBe('approved');
+    ids.image = again.body.imageId;
+  });
 });
 
 describe('setting an online exam', () => {
@@ -256,6 +312,15 @@ describe('taking the exam', () => {
     const mcq = a.body.questions.find((q: { id: string }) => q.id === qid.mcq);
     expect(mcq.options.map((o: { key: string }) => o.key).sort()).toEqual(['A', 'B', 'C']);
     expect(mcq.options.find((o: { key: string }) => o.key === 'B').text).toBe('Purchases');
+    expect(mcq).toMatchObject({ hasImage: true, imageAlt: 'A cash book page' });
+    expect(a.body.questions.filter((q: { hasImage: boolean }) => q.hasImage)).toHaveLength(1);
+    // The student sees the picture only through their own attempt.
+    const mine = `/me/enrolments/${ids.s1}/attempts/${ids.a1}/questions`;
+    const img = await picture(students.s1, `${mine}/${qid.mcq}/image`);
+    expect(img.status).toBe(200);
+    expect(img.headers['content-type']).toBe('image/png');
+    expect((await picture(students.s1, `${mine}/${qid.msq}/image`)).status).toBe(404);
+    expect((await picture(students.s2, `${mine}/${qid.mcq}/image`)).status).toBe(404);
     ids.drawn = a.body.questions.filter((q: { id: string }) => ![qid.mcq, qid.msq, qid.num, qid.desc].includes(q.id)).map((q: { id: string }) => q.id).join(',');
   });
 
@@ -366,9 +431,11 @@ describe('marking and results', () => {
     const edit = await faculty.patch(`/questions/${qid.mcq}`, body, q.body.version);
     expect(edit.status).toBe(409);
     expect(edit.body.detail).toMatch(/create a new version/);
+    expect((await faculty.del(`/questions/${qid.mcq}/image`, q.body.version)).status).toBe(409);
+    expect((await putImage(faculty, qid.mcq, PNG, q.body.version)).status).toBe(409);
     const v2 = await faculty.postIf(`/questions/${qid.mcq}/versions`, q.body.version, body);
     expect(v2.status).toBe(201);
-    expect(v2.body).toMatchObject({ versionNo: 2, supersedesId: qid.mcq, rootId: qid.mcq, status: 'draft', negativeMarks: 0 });
+    expect(v2.body).toMatchObject({ versionNo: 2, supersedesId: qid.mcq, rootId: qid.mcq, status: 'draft', negativeMarks: 0, imageId: ids.image, imageAlt: 'A cash book page' });
     expect((await faculty.get(`/questions/${qid.mcq}`)).body).toMatchObject({ status: 'retired', versions: [expect.objectContaining({ versionNo: 1 }), expect.objectContaining({ versionNo: 2 })] });
   });
 

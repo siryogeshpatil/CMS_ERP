@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
-import { answerText, BLOOM_LABELS, DIFFICULTY_LABELS, type Question, QuestionDialog, QuestionStatus, TYPE_LABELS } from '@/components/qbank';
+import { answerText, BLOOM_LABELS, DIFFICULTY_LABELS, type Question, QuestionDialog, QuestionPicture, QuestionStatus, TYPE_LABELS } from '@/components/qbank';
 import { Alert, Button, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 
@@ -70,6 +70,7 @@ export default function QuestionPage() {
       <section aria-label="Question" className="space-y-4 rounded-lg border border-line bg-white p-4 text-sm">
         <QuestionStatus status={x.status} />
         <p className="whitespace-pre-line text-base">{x.body}</p>
+        {x.imageId ? <QuestionPicture src={`/api/v1/questions/${x.id}/image?v=${x.imageId}`} alt={x.imageAlt} /> : null}
         {x.options.length ? (
           <ol className="space-y-1">
             {x.options.map((o) => (
