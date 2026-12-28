@@ -179,3 +179,36 @@ test('the HR report and the workload page count Faculty One', async ({ page }) =
   await page.getByLabel('Institution').selectOption({ label: COLLEGE });
   await expect(page.getByRole('row', { name: 'Faculty One' })).toContainText('Assistant Professor');
 });
+
+test('HR writes Faculty One’s service book and Faculty One downloads it', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Staff', exact: true }).click();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('link', { name: 'Faculty One' }).click();
+  await page.getByRole('link', { name: 'Service book' }).click();
+  await expect(page.getByRole('heading', { name: 'Service book: Faculty One' })).toBeVisible();
+  const entries = page.getByRole('region', { name: 'Service entries' });
+  await expect(entries.getByRole('row', { name: 'Joined 2020-06-15' })).toContainText('Joined as Assistant Professor');
+  await expect(page.getByRole('region', { name: 'Qualifications and leave' })).toContainText('PhD (Commerce)');
+
+  await page.getByRole('button', { name: 'Add an entry' }).click();
+  const d = page.getByRole('dialog');
+  await d.getByLabel('Kind').selectOption('confirmation');
+  await d.getByLabel('With effect from').fill('2022-06-15');
+  await d.getByLabel('Order number').fill('EST/CONF/2022/12');
+  await d.getByLabel('Particulars').fill('Confirmed as Assistant Professor after probation');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  const row = entries.getByRole('row', { name: 'Confirmation 2022-06-15' });
+  await expect(row).toContainText('Not attested');
+  // The person who wrote the entry cannot attest it.
+  await expect(row).toContainText('Someone else attests');
+  await expect(row.getByRole('button', { name: 'Attest' })).toHaveCount(0);
+
+  await page.context().clearCookies();
+  await signIn(page, faculty.email, faculty.password);
+  await nav(page).getByRole('link', { name: 'My HR' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'My service book' }).click();
+  expect(readFileSync(await (await download).path(), 'latin1')).toContain('%PDF');
+});

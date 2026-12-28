@@ -191,6 +191,9 @@ export default function StaffDetailPage() {
         <Link className="text-brand underline" href="/staff">
           All staff
         </Link>
+        <Link className="ml-4 text-brand underline" href={`/staff/${s.id}/service-book`}>
+          Service book
+        </Link>
       </p>
 
       <StaffDialog existing={s} open={editing} onClose={() => setEditing(false)} onDone={() => { setEditing(false); r.reload(); }} />

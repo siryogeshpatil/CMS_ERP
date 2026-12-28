@@ -113,6 +113,8 @@ import { MyPayslipsController, MyTaxController, PayrollController, PayrollFiling
 import { PayrollTaxService } from './pay/tax.service';
 import { PayrollService } from './pay/payroll.service';
 import { HrService } from './hr/hr.service';
+import { MyServiceBookController, ServiceBookController, ServiceEntriesController } from './hr/service-book.controller';
+import { ServiceBookService } from './hr/service-book.service';
 import { AlumniNewslettersController, PublicNewslettersController } from './alumni/newsletters.controller';
 import { NewslettersService } from './alumni/newsletters.service';
 import { AlumniChaptersController, AlumniMentorshipsController, AlumniReceiptSettingsController, AlumniContributionsController, AlumniController, AlumniEventsController, MyAlumniController, MyMentoringController } from './alumni/alumni.controller';
@@ -272,6 +274,9 @@ export class AppModule implements OnModuleInit {
         HrController,
         // Before StaffController, whose POST staff/:id/:kind would take staff/:id/photo.
         StaffCardsController,
+        ServiceBookController,
+        ServiceEntriesController,
+        MyServiceBookController,
         StaffController,
         StaffRecordsController,
         LeaveTypesController,
@@ -385,6 +390,7 @@ export class AppModule implements OnModuleInit {
         PlacementsService,
         PlacementSessionsService,
         HrService,
+        ServiceBookService,
         StaffCardsService,
         StaffAttendanceService,
         PayrollService,
