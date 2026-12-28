@@ -60,7 +60,7 @@ test('the office schedules training, Tanvi registers on her phone, and the offic
   await expect(detail).toContainText('Attendance can be marked once the session starts.');
 });
 
-test('a drive needing a talk or training attended tells the office why Tanvi cannot apply yet', async ({ page }) => {
+test('a drive needing a training session attended tells the office why Tanvi cannot apply yet', async ({ page }) => {
   await signIn(page, E2E.admin.email, E2E.admin.password, readFileSync(MFA_FILE, 'utf8').trim());
   await nav(page).getByRole('link', { name: 'Drives', exact: true }).click();
   await page.getByRole('button', { name: 'New drive' }).click();
@@ -70,12 +70,14 @@ test('a drive needing a talk or training attended tells the office why Tanvi can
   await d.getByLabel('Title').fill('Accounts trainee 2027');
   await d.getByLabel('Selection rounds').fill('Interview');
   await d.getByLabel('Talks and training attended').fill('1');
+  // Only training counts for this drive; pre-placement talks do not.
+  await d.getByLabel('Sessions that count').selectOption({ label: 'Only training' });
   await d.getByRole('checkbox', { name: 'BCOM-2026' }).check();
   await d.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('heading', { name: 'Accounts trainee 2027' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Drive details' })).toContainText('1 talk or training session attended');
+  await expect(page.getByRole('region', { name: 'Drive details' })).toContainText('1 training session attended');
   const elig = page.getByRole('region', { name: 'Eligibility' });
   await elig.getByRole('button', { name: 'Check eligibility' }).click();
   await expect(elig).toContainText('Tanvi Joshi');
-  await expect(elig).toContainText('Needs 1 talk or training session attended; you have attended 0');
+  await expect(elig).toContainText('Needs 1 training session attended; you have attended 0');
 });

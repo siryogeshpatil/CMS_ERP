@@ -623,4 +623,38 @@ describe('pre-placement talks and training', () => {
     expect((await students.s3.post(`/me/enrolments/${ids.s3}/placements/drives/${d.body.id}/apply`, { consent: true })).status).toBe(409);
     expect((await officer.patch(`/placement-drives/${d.body.id}`, { minSessionsAttended: 2 }, pub.body.drive.version)).status).toBe(409);
   });
+
+  it('counts only the kinds of session a drive chooses', async () => {
+    // Kinds go with a number of sessions, each kind once.
+    expect((await drive(officer, { kind: 'internship', title: 'Kinds alone', sessionKinds: ['training'] })).status).toBe(422);
+    expect((await drive(officer, { kind: 'internship', title: 'Twice', minSessionsAttended: 1, sessionKinds: ['training', 'training'] })).status).toBe(422);
+    expect((await drive(officer, { kind: 'internship', title: 'Unknown', minSessionsAttended: 1, sessionKinds: ['webinar'] })).status).toBe(422);
+
+    // Asha attended a pre-placement talk: it counts for a drive that takes talks, not for one that needs training.
+    const training = await drive(officer, { kind: 'internship', title: 'Analyst trainee', minSessionsAttended: 1, sessionKinds: ['training'] });
+    expect(training.status, JSON.stringify(training.body)).toBe(201);
+    expect(training.body.sessionKinds).toEqual(['training']);
+    let byName = Object.fromEntries((await officer.get(`/placement-drives/${training.body.id}/eligible`)).body.data.map((r: { studentName: string }) => [r.studentName, r]));
+    expect(byName['Asha Nair'].reasons).toEqual(['Needs 1 training session attended; you have attended 0']);
+    const talks = await drive(officer, { kind: 'internship', title: 'Campus ambassador', minSessionsAttended: 1, sessionKinds: ['talk'] });
+    byName = Object.fromEntries((await officer.get(`/placement-drives/${talks.body.id}/eligible`)).body.data.map((r: { studentName: string }) => [r.studentName, r]));
+    expect(byName['Asha Nair']).toMatchObject({ eligible: true });
+    expect(byName['Chitra Nair'].reasons).toEqual(['Needs 1 pre-placement talk attended; you have attended 0']);
+    // Both kinds read as before.
+    const both = await drive(officer, { kind: 'internship', title: 'Any session', minSessionsAttended: 2, sessionKinds: ['talk', 'training'] });
+    byName = Object.fromEntries((await officer.get(`/placement-drives/${both.body.id}/eligible`)).body.data.map((r: { studentName: string }) => [r.studentName, r]));
+    expect(byName['Asha Nair'].reasons).toEqual(['Needs 2 talks or training sessions attended; you have attended 1']);
+
+    // The student sees the kinds and counts only those; the kinds are fixed once published.
+    const pub = await officer.postIf(`/placement-drives/${training.body.id}/publish`, training.body.version);
+    expect(pub.status, JSON.stringify(pub.body)).toBe(200);
+    const seen = (await mine('s1')).drives.find((x: { id: string }) => x.id === training.body.id);
+    expect(seen.rules).toMatchObject({ minSessionsAttended: 1, sessionKinds: ['training'] });
+    expect(seen.eligibility).toMatchObject({ eligible: false, sessionsAttended: 0 });
+    expect((await officer.patch(`/placement-drives/${training.body.id}`, { sessionKinds: ['talk'] }, pub.body.drive.version)).status).toBe(409);
+    // A draft can change its kinds, or drop them.
+    const edited = await officer.patch(`/placement-drives/${talks.body.id}`, { sessionKinds: null }, talks.body.version);
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    expect(edited.body.sessionKinds).toBeNull();
+  });
 });
