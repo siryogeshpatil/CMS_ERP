@@ -13,7 +13,7 @@ export const MATERIAL: Record<string, string> = {
 export const DIGITAL = new Set(['ebook', 'ejournal', 'database']);
 export const COPY_STATUS: Record<string, ['good' | 'warn' | 'bad' | 'neutral', string]> = {
   available: ['good', 'On the shelf'], on_loan: ['warn', 'On loan'], on_hold: ['warn', 'On hold'], damaged: ['bad', 'Damaged'],
-  lost: ['bad', 'Lost'], withdrawn: ['neutral', 'Withdrawn'],
+  lost: ['bad', 'Lost'], withdrawn: ['neutral', 'Withdrawn'], inter_library: ['warn', 'At another library'],
 };
 export const FINE_KIND: Record<string, string> = { overdue: 'Overdue', lost: 'Lost item', damaged: 'Damage' };
 export const FINE_MODE: Record<string, string> = { cash: 'Cash', upi: 'UPI', card: 'Card', bank_transfer: 'Bank transfer', cheque: 'Cheque', online: 'Online' };
