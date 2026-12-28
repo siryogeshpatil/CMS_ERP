@@ -28,6 +28,8 @@ interface Report {
   rules: (Rules & { version: number }) | null;
   subjects: { schemeId: string; subjectCode: string; subjectName: string; cos: { id: string; code: string; level: number | null }[] }[];
   outcomes: Outcome[];
+  frozen: { id: string; version: number; at: string; by: string | null; reason: string | null } | null;
+  live?: boolean;
 }
 
 export default function PoAttainmentPage() {
@@ -35,11 +37,13 @@ export default function PoAttainmentPage() {
   const schemes = useResource<{ data: SchemeRow[] }>('/attainment/schemes');
   const [chosen, setChosen] = useState('');
   const [editing, setEditing] = useState<Outcome | null>(null);
+  const [showLive, setShowLive] = useState(false);
+  const [freezing, setFreezing] = useState<'freeze' | 'unfreeze' | null>(null);
   // Programme and year pairs that have approved schemes.
   const pairs = [...new Map((schemes.data?.data ?? []).map((s) => [`${s.programmeVersionId}|${s.academicYearId}`, s])).values()];
   const key = chosen || (pairs.length === 1 ? `${pairs[0].programmeVersionId}|${pairs[0].academicYearId}` : '');
   const [pv, year] = key ? key.split('|') : ['', ''];
-  const r = useResource<Report>(key ? `/attainment/programme?programmeVersionId=${pv}&academicYearId=${year}` : null);
+  const r = useResource<Report>(key ? `/attainment/programme?programmeVersionId=${pv}&academicYearId=${year}${showLive ? '&live=true' : ''}` : null);
   const d = r.data && r.data.programmeVersionId === pv && r.data.academicYearId === year ? r.data : null;
   const manage = can('obe.settings.manage');
   return (
@@ -79,6 +83,32 @@ export default function PoAttainmentPage() {
             Direct attainment counts {d.rules.poDirectWeight ?? 0}% and indirect {100 - (d.rules.poDirectWeight ?? 0)}%; while no indirect level is recorded, direct attainment alone is shown. Target level{' '}
             {d.rules.targetLevel}.
           </p>
+          <section aria-label="Freezing for accreditation" className="space-y-2">
+            {d.frozen ? (
+              <Alert tone="info">
+                Frozen for accreditation on {new Date(d.frozen.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                {d.frozen.by ? ` by ${d.frozen.by}` : ''}
+                {d.frozen.reason ? ` (${d.frozen.reason})` : ''}.{' '}
+                {d.live
+                  ? 'You are seeing live figures, which may differ from the frozen ones.'
+                  : 'These are the figures as they were then; the mappings and indirect levels of this year are locked.'}
+              </Alert>
+            ) : (
+              <p className="text-sm text-muted">Freeze this year once its figures are final, to keep them as they are for accreditation.</p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {d.frozen ? (
+                <Button variant="secondary" onClick={() => setShowLive(!d.live)}>
+                  {d.live ? 'Show frozen figures' : 'Show live figures'}
+                </Button>
+              ) : null}
+              {manage ? (
+                <Button variant={d.frozen ? 'danger' : 'primary'} onClick={() => setFreezing(d.frozen ? 'unfreeze' : 'freeze')}>
+                  {d.frozen ? 'Unfreeze' : 'Freeze this year'}
+                </Button>
+              ) : null}
+            </div>
+          </section>
           <div className="overflow-x-auto rounded-lg border border-line bg-white">
             <table className="w-full text-sm">
               <thead className="bg-surface text-left text-muted">
@@ -115,7 +145,7 @@ export default function PoAttainmentPage() {
                       {o.final !== null ? <LevelBadge level={o.final} met={o.met} /> : <LevelBadge level={null} met={null} />}
                     </td>
                     <td className="px-4 py-2 text-right">
-                      {manage ? (
+                      {manage && !d.frozen ? (
                         <Button variant="secondary" onClick={() => setEditing(o)}>
                           Indirect
                         </Button>
@@ -142,6 +172,18 @@ export default function PoAttainmentPage() {
         </div>
       )}
       {d ? (
+        <FreezeDialog
+          mode={freezing}
+          report={d}
+          onClose={() => setFreezing(null)}
+          onDone={() => {
+            setFreezing(null);
+            setShowLive(false);
+            r.reload();
+          }}
+        />
+      ) : null}
+      {d ? (
         <IndirectDialog
           outcome={editing}
           academicYearId={d.academicYearId}
@@ -154,6 +196,60 @@ export default function PoAttainmentPage() {
         />
       ) : null}
     </div>
+  );
+}
+
+function FreezeDialog({ mode, report, onClose, onDone }: { mode: 'freeze' | 'unfreeze' | null; report: Report; onClose: () => void; onDone: () => void }) {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [last, setLast] = useState<typeof mode>(null);
+  if (mode !== last) {
+    setLast(mode);
+    setReason('');
+    setError(null);
+  }
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      if (mode === 'freeze') {
+        await api('POST', '/attainment/freezes', {
+          body: { programmeVersionId: report.programmeVersionId, academicYearId: report.academicYearId, ...(reason.trim() ? { reason: reason.trim() } : {}) },
+        });
+      } else if (report.frozen) {
+        await api('POST', `/attainment/freezes/${report.frozen.id}/unfreeze`, { body: { reason: reason.trim() }, ifMatch: report.frozen.version });
+      }
+      onDone();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={mode !== null} title={mode === 'unfreeze' ? 'Unfreeze attainment' : `Freeze ${report.programmeLabel} · ${report.yearLabel}`} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        {error ? <Alert>{error}</Alert> : null}
+        <p className="text-sm text-muted">
+          {mode === 'unfreeze'
+            ? 'Live figures will be shown again and this year’s mappings and indirect levels can change. The freeze stays in the history with your reason.'
+            : 'The CO and PO attainment shown now is kept for accreditation, and this year’s mappings and indirect levels are locked until someone unfreezes it.'}
+        </p>
+        <Field label={mode === 'unfreeze' ? 'Why unfreeze?' : 'Reason (optional)'} required={mode === 'unfreeze'}>
+          {(id) => <Input id={id} required={mode === 'unfreeze'} minLength={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />}
+        </Field>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant={mode === 'unfreeze' ? 'danger' : 'primary'} busy={busy}>
+            {mode === 'unfreeze' ? 'Unfreeze' : 'Freeze'}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
