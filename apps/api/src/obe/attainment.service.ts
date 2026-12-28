@@ -15,7 +15,8 @@ export const settingsPut = z.strictObject({
   targetLevel: z.number().gt(0).max(5),
   poDirectWeight: z.number().min(0).max(100),
 });
-export const mappingPut = z.strictObject({ coIds: z.array(uuid).max(50) });
+// fromQuestions: an online component counts by its questions' outcome tags instead of the coIds given.
+export const mappingPut = z.strictObject({ coIds: z.array(uuid).max(50), fromQuestions: z.boolean().default(false) });
 export const schemeQuery = z.object({ programmeVersionId: uuid.optional(), academicYearId: uuid.optional() });
 export const programmeQuery = z.object({ programmeVersionId: uuid, academicYearId: uuid });
 export const indirectPut = z.strictObject({
@@ -109,8 +110,9 @@ export class AttainmentService {
                 s.programme_version_id as "programmeVersionId", s.academic_year_id as "academicYearId",
                 pr.code || ' ' || v.version_label as "programmeLabel", sub.code as "subjectCode", sub.name as "subjectName", y.label as "yearLabel",
                 (select count(*)::int from exm.scheme_components c where c.scheme_id = s.id) as components,
-                (select count(distinct x.component_id)::int from obe.component_outcomes x join exm.scheme_components c on c.id = x.component_id
-                  where c.scheme_id = s.id) as "mappedComponents"
+                (select count(*)::int from exm.scheme_components c where c.scheme_id = s.id
+                    and (exists (select 1 from obe.component_outcomes x where x.component_id = c.id)
+                         or exists (select 1 from obe.question_tag_components g where g.component_id = c.id))) as "mappedComponents"
            from exm.schemes s join acad.programme_versions v on v.id = s.programme_version_id join acad.programmes pr on pr.id = v.programme_id
            join acad.subjects sub on sub.id = s.subject_id join acad.academic_years y on y.id = s.academic_year_id
           where s.status <> 'draft' and ($1::uuid is null or s.programme_version_id = $1) and ($2::uuid is null or s.academic_year_id = $2)
@@ -125,14 +127,23 @@ export class AttainmentService {
     return this.db.tx(access, (tx) => this.schemeDetail(tx, access, schemeId));
   }
 
-  /** Replaces the course outcomes one component assesses. */
-  mapComponent(access: AccessContext, schemeId: string, componentId: string, coIds: string[]) {
+  /** Replaces the course outcomes one component assesses, or makes an online component count by its questions' tags. */
+  mapComponent(access: AccessContext, schemeId: string, componentId: string, coIds: string[], fromQuestions = false) {
     return this.run(access, async (tx) => {
       const s = await this.schemeRow(tx, access, schemeId);
       access.assert('obe.mapping.manage', target(s));
       const c = (await tx.query('select 1 from exm.scheme_components where id = $1 and scheme_id = $2', [componentId, schemeId])).rows[0];
       if (!c) throw notFound('Component');
-      const want = [...new Set(coIds)];
+      const want = fromQuestions ? [] : [...new Set(coIds)];
+      if (fromQuestions) {
+        await tx.query(
+          `insert into obe.question_tag_components (group_id, institution_id, component_id, created_by) values ($1, $2, $3, $4)
+           on conflict (component_id) do nothing`,
+          [s.groupId, s.institutionId, componentId, access.user.id],
+        );
+      } else {
+        await tx.query('delete from obe.question_tag_components where component_id = $1', [componentId]);
+      }
       await tx.query('delete from obe.component_outcomes where component_id = $1 and co_id <> all ($2::uuid[])', [componentId, want]);
       for (const co of want) {
         await tx.query(
@@ -269,7 +280,8 @@ export class AttainmentService {
     const rules = await this.rulesRow(tx, s.institutionId as string);
     const components = (
       await tx.query(
-        `select c.id, c.seq, c.name, c.max_marks::float8 as "maxMarks", t.name as "examTypeName", t.head,
+        `select c.id, c.seq, c.name, c.max_marks::float8 as "maxMarks", t.name as "examTypeName", t.head, t.mode,
+                exists (select 1 from obe.question_tag_components g where g.component_id = c.id) as "fromQuestions",
                 coalesce((select array_agg(x.co_id) from obe.component_outcomes x where x.component_id = c.id), '{}') as "coIds",
                 (select count(*)::int from exm.mark_sheets sh where sh.component_id = c.id) as sheets,
                 (select count(*)::int from exm.mark_sheets sh where sh.component_id = c.id and sh.status = 'approved') as "approvedSheets"
