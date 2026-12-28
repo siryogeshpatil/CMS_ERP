@@ -15,7 +15,9 @@ interface Sheet {
   status: 'open' | 'submitted' | 'reviewed' | 'approved';
   batchCode: string;
   component: { name: string; maxMarks: number; examTypeCode: string; head: string; subjectCode: string; subjectName: string };
-  roster: { enrolmentId: string; enrolmentNo: string; divisionCode: string | null; name: string; attendance: string | null; marks: number | null }[];
+  roster: { enrolmentId: string; enrolmentNo: string; divisionCode: string | null; name: string; attendance: string | null; marks: number | null; parts: Record<string, number> }[];
+  /** The questions of an assessment split into questions, for question-wise marks. */
+  parts: { id: string; label: string; maxMarks: number; coCodes: string[] }[];
   reviewRequired: boolean;
   canEnter: boolean;
   canReview: boolean;
@@ -36,7 +38,8 @@ interface HistoryRow {
   changedAt: string;
   changedBy: string | null;
 }
-type Entry = { attendance: string; marks: string };
+type Entry = { attendance: string; marks: string; parts: Record<string, string> };
+const sumOf = (parts: Record<string, string>) => Math.round(Object.values(parts).reduce((t, x) => t + (x.trim() ? Number(x) : 0), 0) * 100) / 100;
 const show = (a: string | null, m: number | null) => (a === null ? '—' : a === 'present' ? String(m) : a.charAt(0).toUpperCase() + a.slice(1));
 
 export default function MarkSheetPage() {
@@ -51,7 +54,14 @@ export default function MarkSheetPage() {
   const roster = s.data?.roster;
   useEffect(() => {
     if (!roster) return;
-    setEntries(Object.fromEntries(roster.map((r) => [r.enrolmentId, { attendance: r.attendance ?? '', marks: r.marks === null ? '' : String(r.marks) }])));
+    setEntries(
+      Object.fromEntries(
+        roster.map((r) => [
+          r.enrolmentId,
+          { attendance: r.attendance ?? '', marks: r.marks === null ? '' : String(r.marks), parts: Object.fromEntries(Object.entries(r.parts ?? {}).map(([k, v]) => [k, String(v)])) },
+        ]),
+      ),
+    );
   }, [roster]);
 
   if (s.error) return <Alert>{s.error.status === 404 ? 'This mark sheet does not exist or is outside your access.' : errorText(s.error)}</Alert>;
@@ -74,7 +84,14 @@ export default function MarkSheetPage() {
     try {
       const marks = Object.entries(entries)
         .filter(([, v]) => v.attendance)
-        .map(([enrolmentId, v]) => ({ enrolmentId, attendance: v.attendance, marks: v.attendance === 'present' ? Number(v.marks) : null }));
+        .map(([enrolmentId, v]) =>
+          v.attendance === 'present' && d.parts.length
+            ? {
+                enrolmentId, attendance: v.attendance, marks: sumOf(v.parts),
+                parts: Object.fromEntries(d.parts.map((p) => [p.id, (v.parts[p.id] ?? '').trim() ? Number(v.parts[p.id]) : null])),
+              }
+            : { enrolmentId, attendance: v.attendance, marks: v.attendance === 'present' ? Number(v.marks) : null },
+        );
       if (!marks.length) throw new Error('Enter at least one student.');
       await api('PUT', `/mark-sheets/${id}/marks`, { body: { marks }, reason: reason.trim() || undefined });
       setNotice('Marks saved.');
@@ -162,12 +179,17 @@ export default function MarkSheetPage() {
               <th className="px-4 py-2 font-medium">Student</th>
               <th className="px-4 py-2 font-medium">Enrolment no.</th>
               <th className="px-4 py-2 font-medium">Attendance</th>
-              <th className="px-4 py-2 font-medium">Marks</th>
+              {d.parts.map((p) => (
+                <th key={p.id} className="px-2 py-2 font-medium" title={p.coCodes.length ? `Assesses ${p.coCodes.join(', ')}` : undefined}>
+                  {p.label} <span className="font-normal">/ {p.maxMarks}</span>
+                </th>
+              ))}
+              <th className="px-4 py-2 font-medium">{d.parts.length ? 'Total' : 'Marks'}</th>
             </tr>
           </thead>
           <tbody>
             {d.roster.map((r) => {
-              const e = entries[r.enrolmentId] ?? { attendance: '', marks: '' };
+              const e = entries[r.enrolmentId] ?? { attendance: '', marks: '', parts: {} };
               return (
                 <tr key={r.enrolmentId} className="border-t border-line">
                   <td className="px-4 py-2 font-medium">{r.name}</td>
@@ -177,7 +199,9 @@ export default function MarkSheetPage() {
                       <Select
                         aria-label={`Attendance for ${r.name}`}
                         value={e.attendance}
-                        onChange={(x) => setEntry(r.enrolmentId, { attendance: x.target.value, marks: x.target.value === 'present' ? e.marks : '' })}
+                        onChange={(x) =>
+                          setEntry(r.enrolmentId, { attendance: x.target.value, marks: x.target.value === 'present' ? e.marks : '', parts: x.target.value === 'present' ? e.parts : {} })
+                        }
                         className="w-36"
                       >
                         <option value="">Not entered</option>
@@ -191,8 +215,29 @@ export default function MarkSheetPage() {
                       '—'
                     )}
                   </td>
+                  {d.parts.map((p) => (
+                    <td key={p.id} className="px-2 py-2">
+                      {editable ? (
+                        <Input
+                          aria-label={`${p.label} marks for ${r.name}`}
+                          type="number"
+                          min={0}
+                          max={p.maxMarks}
+                          step="any"
+                          className="w-20"
+                          disabled={e.attendance !== 'present'}
+                          value={e.parts[p.id] ?? ''}
+                          onChange={(x) => setEntry(r.enrolmentId, { parts: { ...e.parts, [p.id]: x.target.value } })}
+                        />
+                      ) : (
+                        (r.parts?.[p.id] ?? '—')
+                      )}
+                    </td>
+                  ))}
                   <td className="px-4 py-2">
-                    {editable ? (
+                    {editable && d.parts.length ? (
+                      <span aria-label={`Total for ${r.name}`}>{e.attendance === 'present' ? sumOf(e.parts) : '—'}</span>
+                    ) : editable ? (
                       <Input
                         aria-label={`Marks for ${r.name}`}
                         type="number"

@@ -361,6 +361,27 @@ export class ExamsService {
               where (exm.marks.attendance, exm.marks.marks) is distinct from (excluded.attendance, excluded.marks)`,
             [sheet.groupId, sheet.institutionId, id, m.enrolmentId, m.attendance, m.marks ?? null, access.user.id],
           );
+          // Question-wise marks go with the total; a student no longer present has none.
+          if (m.attendance !== 'present') {
+            await tx.query('delete from obe.part_marks where sheet_id = $1 and enrolment_id = $2', [id, m.enrolmentId]);
+          } else if (m.parts) {
+            const parts = Object.entries(m.parts);
+            const total = parts.reduce((t, [, x]) => t + (x ?? 0), 0);
+            if (total > sheet.component.maxMarks) throw conflict(`The question-wise marks add up to ${total}, more than the ${sheet.component.maxMarks} the assessment is out of`);
+            for (const [partId, x] of parts) {
+              if (x === null) {
+                await tx.query('delete from obe.part_marks where sheet_id = $1 and enrolment_id = $2 and part_id = $3', [id, m.enrolmentId, partId]);
+              } else {
+                await tx.query(
+                  `insert into obe.part_marks (group_id, institution_id, sheet_id, enrolment_id, part_id, marks, created_by, updated_by)
+                   values ($1, $2, $3, $4, $5, $6, $7, $7)
+                   on conflict (sheet_id, enrolment_id, part_id) do update set marks = excluded.marks, updated_by = excluded.updated_by
+                    where obe.part_marks.marks is distinct from excluded.marks`,
+                  [sheet.groupId, sheet.institutionId, id, m.enrolmentId, partId, x, access.user.id],
+                );
+              }
+            }
+          }
         }
         if (after) await after(tx);
         return this.sheetIn(tx, access, id);
@@ -880,7 +901,8 @@ export class ExamsService {
     const roster = (
       await tx.query(
         `select e.id as "enrolmentId", e.enrolment_no as "enrolmentNo", d.code as "divisionCode",
-                concat_ws(' ', s.first_name, s.middle_name, s.last_name) as name, m.attendance, m.marks::float8 as marks
+                concat_ws(' ', s.first_name, s.middle_name, s.last_name) as name, m.attendance, m.marks::float8 as marks,
+                (select coalesce(jsonb_object_agg(pm.part_id, pm.marks), '{}') from obe.part_marks pm where pm.sheet_id = $1 and pm.enrolment_id = e.id) as parts
            from stu.enrolments e join stu.students s on s.id = e.student_id left join acad.divisions d on d.id = e.division_id
            left join exm.marks m on m.enrolment_id = e.id and m.sheet_id = $1
           where e.batch_id = $2 and ((e.status = any ($3::stu.enrolment_status[]) and acad.takes(e.id, $4)) or m.id is not null)
@@ -889,12 +911,22 @@ export class ExamsService {
       )
     ).rows;
     const review = (await tx.query('select review_required from exm.settings where institution_id = $1', [sheet.institutionId])).rows[0]?.review_required ?? true;
+    // The questions of an assessment split into questions, for question-wise marks.
+    const parts = (
+      await tx.query(
+        `select p.id, p.seq, p.label, p.max_marks::float8 as "maxMarks",
+                coalesce((select array_agg(o.code order by o.code) from acad.course_outcomes o where o.id = any (p.co_ids)), '{}') as "coCodes"
+           from obe.component_parts p where p.component_id = $1 order by p.seq`,
+        [sheet.componentId],
+      )
+    ).rows;
     return {
       ...sheet,
       target: b.target,
       batchCode: b.code,
       component: c,
       roster,
+      parts,
       reviewRequired: review,
       canEnter,
       canReview: access.has('exm.marks.review', b.target),

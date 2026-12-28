@@ -4,7 +4,7 @@ import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { errorText, useResource } from '@/components/academics';
 import { fmt, LevelBadge, type Rules, rulesText } from '@/components/attainment';
-import { Alert, PageHeader } from '@/components/ui';
+import { Alert, Button, Dialog, Input, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useSession } from '@/lib/session';
 
@@ -14,11 +14,18 @@ interface Detail {
   subjectName: string;
   yearLabel: string;
   rules: Rules | null;
-  components: { id: string; seq: number; name: string; maxMarks: number; examTypeName: string; mode: string; fromQuestions: boolean; coIds: string[]; sheets: number; approvedSheets: number }[];
+  components: { id: string; seq: number; name: string; maxMarks: number; examTypeName: string; mode: string; fromQuestions: boolean; coIds: string[]; parts: Part[]; sheets: number; approvedSheets: number }[];
   courseOutcomes: { id: string; code: string; statement: string }[];
   outcomes:
     | { id: string; code: string; statement: string; components: number; students: number; attained: number; percent: number | null; averagePercent: number | null; level: number | null; met: boolean | null; heads: { head: string; weight: number | null; students: number; attained: number; percent: number | null; level: number | null }[] | null; directLevel: number | null; indirect: { respondents: number; attained: number; percent: number | null; level: number | null } | null }[]
     | null;
+}
+
+interface Part {
+  id?: string;
+  label: string;
+  maxMarks: number;
+  coIds: string[];
 }
 
 export default function SchemeAttainmentPage() {
@@ -27,6 +34,7 @@ export default function SchemeAttainmentPage() {
   const r = useResource<Detail>(`/attainment/schemes/${id}`);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [splitting, setSplitting] = useState<Detail['components'][number] | null>(null);
   const d = r.data;
   if (r.error) return <Alert>{errorText(r.error)}</Alert>;
   if (!d) return <p className="text-sm text-muted">Loading…</p>;
@@ -95,11 +103,23 @@ export default function SchemeAttainmentPage() {
                           Count by question tags
                         </label>
                       ) : null}
+                      {c.mode !== 'online' && manage ? (
+                        <Button variant="secondary" className="mt-1" disabled={busy} onClick={() => setSplitting(c)}>
+                          {c.parts.length ? 'Edit questions' : 'Split into questions'}
+                        </Button>
+                      ) : null}
                     </td>
                     <td className="px-4 py-2">
                       {c.approvedSheets} of {c.sheets} {c.sheets === 1 ? 'sheet' : 'sheets'}
                     </td>
-                    {c.fromQuestions ? (
+                    {c.parts.length ? (
+                      <td colSpan={d.courseOutcomes.length} className="px-4 py-2 text-center text-muted">
+                        By question:{' '}
+                        {c.parts
+                          .map((p) => `${p.label} (${p.maxMarks}) ${p.coIds.map((x) => d.courseOutcomes.find((o) => o.id === x)?.code ?? '').join(', ') || 'no outcome'}`)
+                          .join(' · ')}
+                      </td>
+                    ) : c.fromQuestions ? (
                       <td colSpan={d.courseOutcomes.length} className="px-4 py-2 text-center text-muted">
                         By the outcomes tagged on its questions
                       </td>
@@ -125,6 +145,17 @@ export default function SchemeAttainmentPage() {
           </div>
         )}
       </section>
+      <PartsDialog
+        component={splitting}
+        outcomes={d.courseOutcomes}
+        onClose={() => setSplitting(null)}
+        onSave={async (parts) => {
+          if (!splitting) return;
+          const next = await api<Detail>('PUT', `/attainment/schemes/${id}/components/${splitting.id}/parts`, { body: { parts } });
+          r.setData(next);
+          setSplitting(null);
+        }}
+      />
       <section aria-label="Attainment">
         <h2 className="mb-1 text-lg font-semibold text-navy">Attainment</h2>
         {!d.rules || !d.outcomes ? (
@@ -197,5 +228,116 @@ export default function SchemeAttainmentPage() {
         )}
       </section>
     </div>
+  );
+}
+
+/** The questions of a paper, each with its marks and the outcomes it assesses, for question-wise marks. */
+function PartsDialog({
+  component,
+  outcomes,
+  onClose,
+  onSave,
+}: {
+  component: { id: string; name: string; maxMarks: number; parts: Part[] } | null;
+  outcomes: { id: string; code: string }[];
+  onClose: () => void;
+  onSave: (parts: Part[]) => Promise<void>;
+}) {
+  const [rows, setRows] = useState<{ label: string; maxMarks: string; coIds: string[] }[]>([]);
+  const [last, setLast] = useState<typeof component>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (component !== last) {
+    setLast(component);
+    setError(null);
+    if (component) {
+      setRows(
+        component.parts.length
+          ? component.parts.map((p) => ({ label: p.label, maxMarks: String(p.maxMarks), coIds: p.coIds }))
+          : [{ label: 'Q1', maxMarks: '', coIds: [] }],
+      );
+    }
+  }
+  const set = (i: number, patch: Partial<(typeof rows)[number]>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const save = async (parts: Part[]) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onSave(parts);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={component !== null} title={component ? `Questions of ${component.name}` : 'Questions'} onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(rows.map((r) => ({ label: r.label.trim(), maxMarks: Number(r.maxMarks), coIds: r.coIds })));
+        }}
+        className="space-y-3 text-sm"
+      >
+        {error ? <Alert>{error}</Alert> : null}
+        <p className="text-muted">
+          List the paper&apos;s questions with their marks and the outcomes each assesses. Teachers then enter marks question by question, and
+          each outcome counts only the marks of its questions. The assessment is out of {component?.maxMarks}.
+        </p>
+        {rows.map((r, i) => (
+          <fieldset key={i} aria-label={`Question ${i + 1}`} className="flex flex-wrap items-end gap-2 rounded border border-line p-2">
+            <label className="w-20">
+              <span className="block text-muted">Label</span>
+              <Input aria-label={`Question ${i + 1} label`} required maxLength={20} value={r.label} onChange={(e) => set(i, { label: e.target.value })} />
+            </label>
+            <label className="w-24">
+              <span className="block text-muted">Marks</span>
+              <Input
+                aria-label={`Question ${i + 1} marks`}
+                type="number"
+                min={0.01}
+                max={component?.maxMarks}
+                step="any"
+                required
+                value={r.maxMarks}
+                onChange={(e) => set(i, { maxMarks: e.target.value })}
+              />
+            </label>
+            <div className="flex flex-wrap gap-2 pb-2">
+              {outcomes.map((o) => (
+                <label key={o.id} className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    aria-label={`Question ${i + 1} assesses ${o.code}`}
+                    checked={r.coIds.includes(o.id)}
+                    onChange={(e) => set(i, { coIds: e.target.checked ? [...r.coIds, o.id] : r.coIds.filter((x) => x !== o.id) })}
+                  />
+                  {o.code}
+                </label>
+              ))}
+            </div>
+            <Button type="button" variant="ghost" aria-label={`Remove question ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+              Remove
+            </Button>
+          </fieldset>
+        ))}
+        <Button type="button" variant="secondary" onClick={() => setRows([...rows, { label: `Q${rows.length + 1}`, maxMarks: '', coIds: [] }])}>
+          Add a question
+        </Button>
+        <div className="flex justify-end gap-2">
+          {component?.parts.length ? (
+            <Button type="button" variant="danger" busy={busy} onClick={() => void save([])}>
+              Use the whole assessment
+            </Button>
+          ) : null}
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" busy={busy} disabled={!rows.length}>
+            Save
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }

@@ -79,7 +79,15 @@ export const marksPut = z.strictObject({
           enrolmentId: uuid,
           attendance: z.enum(['present', 'absent', 'exempt']),
           marks: z.number().min(0).max(1000).nullable().optional(),
+          /** Question-wise marks, by question id, for an assessment split into questions; the total defaults to their sum. */
+          parts: z.record(uuid, z.number().min(0).max(1000).nullable()).optional(),
         })
+        .transform((m) =>
+          m.attendance === 'present' && (m.marks === null || m.marks === undefined) && m.parts && Object.values(m.parts).some((x) => x !== null)
+            ? { ...m, marks: Math.round(Object.values(m.parts).reduce<number>((t, x) => t + (x ?? 0), 0) * 100) / 100 }
+            : m,
+        )
+        .refine((m) => !m.parts || m.attendance === 'present', { path: ['parts'], message: 'question-wise marks are only for a present student' })
         .refine((m) => (m.attendance === 'present') === (m.marks !== null && m.marks !== undefined), {
           path: ['marks'],
           message: 'give marks for a present student, and only then',
