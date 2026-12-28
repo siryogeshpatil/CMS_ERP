@@ -91,4 +91,37 @@ describe('library barcode labels', () => {
     const logged = (await owner((c) => c.query("select count(*)::int as n from ops.audit_logs where action = 'lib.labels_printed' and entity_id = $1", [w.institutions.a]))).rows[0].n;
     expect(logged).toBe(3);
   });
+
+  it('prints on other ready-made sheets or on a sheet given by its measurements', async () => {
+    const base = `/library-copies/labels?institutionId=${w.institutions.a}&titleId=${titleId}`;
+    const list = await instA.get('/library-copies/label-sheets');
+    expect(list.status).toBe(200);
+    expect(list.body.data.map((x: { key: string; perSheet: number }) => `${x.key}:${x.perSheet}`)).toEqual(['a4-21:21', 'a4-24:24', 'a4-40:40', 'a4-65:65', 'letter-30:30']);
+    expect((await faculty.get('/library-copies/label-sheets')).status).toBe(403);
+
+    // A sheet of 65 small labels: the barcode and number stay; the institution's name is left out to make room.
+    const small = ((await pdf(instA, `${base}&sheet=a4-65&skip=60`)).body as Buffer).toString('latin1');
+    for (const c of copies) expect(small).toContain(`(${c.accessionNo}) Tj`);
+    expect(pages(Buffer.from(small, 'latin1'))).toBe(copies.length > 5 ? 2 : 1);
+    // US Letter pages for the American sheet.
+    const letter = ((await pdf(instA, `${base}&sheet=letter-30`)).body as Buffer).toString('latin1');
+    expect(letter).toContain('/MediaBox [0 0 612 792]');
+    // Skipping is limited by the sheet's own size.
+    expect((await instA.get(`${base}&sheet=a4-21&skip=21`)).status).toBe(422);
+    expect((await instA.get(`${base}&sheet=a4-65&skip=64`)).status).toBe(200);
+    expect((await instA.get(`${base}&sheet=a4-99`)).status).toBe(422);
+
+    // A custom sheet: two columns of 99 x 57 mm, four down.
+    const custom = `${base}&sheet=custom&columns=2&rows=4&labelWidth=99&labelHeight=57&top=15&left=4.5&gapX=3`;
+    const c = await pdf(instA, custom);
+    expect(c.status).toBe(200);
+    expect((c.body as Buffer).toString('latin1')).toContain(`(${copies[0].accessionNo}) Tj`);
+    // It must be complete and fit on the page.
+    expect((await instA.get(`${base}&sheet=custom&columns=2&rows=4&labelWidth=99&labelHeight=57&top=15`)).status).toBe(422);
+    const wide = await instA.get(`${base}&sheet=custom&columns=3&rows=4&labelWidth=99&labelHeight=57&top=15&left=4.5`);
+    expect(wide.status).toBe(422);
+    expect(JSON.stringify(wide.body)).toContain('wider than the page');
+    expect((await instA.get(`${base}&sheet=custom&columns=2&rows=6&labelWidth=99&labelHeight=57&top=15&left=4.5`)).status).toBe(422);
+    expect((await instA.get(`${base}&sheet=custom&page=letter&columns=2&rows=4&labelWidth=99&labelHeight=57&top=15&left=4.5&skip=8`)).status).toBe(422);
+  });
 });

@@ -5,7 +5,7 @@ import type { AccessContext } from '../auth/access';
 import { Access, RequirePermission } from '../auth/decorators';
 import { withEtag } from '../common/http';
 import { parse, parseId, parseIfMatch, uuid } from '../common/validation';
-import { LibraryLabelsService, labelQuery } from './labels.service';
+import { LibraryLabelsService, labelQuery, labelSheets } from './labels.service';
 import * as S from './library.service';
 import { LibraryService } from './library.service';
 
@@ -109,7 +109,13 @@ export class LibraryCopiesController {
     private readonly labelsS: LibraryLabelsService,
   ) {}
 
-  /** Barcode labels for copies, on A4 sheets of 24. */
+  /** The ready-made label sheets; any other is given by its measurements. */
+  @Get('label-sheets') @RequirePermission(MANAGE)
+  sheets() {
+    return { data: labelSheets() };
+  }
+
+  /** Barcode labels for copies, on a ready-made or custom sheet. */
   @Get('labels') @RequirePermission(MANAGE)
   async labels(@Access() a: AccessContext, @Query() q: Record<string, unknown>, @Res({ passthrough: true }) res: Response) {
     const f = await this.labelsS.labels(a, parse(labelQuery, q));
