@@ -135,3 +135,59 @@ test('the library report shows the damage charge collected', async ({ page }) =>
   await expect(page.getByRole('row', { name: 'Damage' })).toContainText('₹100.00');
   await expect(page.getByRole('region', { name: 'Collection' })).toContainText('Damaged: 1');
 });
+
+test('the library subscribes to a journal, checks in an issue and claims a late one', async ({ page }) => {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const month = (n: number) => {
+    const x = new Date(`${today.slice(0, 8)}01T00:00:00Z`);
+    x.setUTCMonth(x.getUTCMonth() + n);
+    return x.toISOString().slice(0, 10);
+  };
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Catalogue' }).click();
+  await page.getByRole('button', { name: 'New title' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await d.getByLabel('Type').selectOption('journal');
+  await d.getByLabel('Title *').fill('Indian Journal of Commerce');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('heading', { name: 'Indian Journal of Commerce' })).toBeVisible();
+
+  await nav(page).getByRole('link', { name: 'Journal subscriptions' }).click();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('button', { name: 'New subscription' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Journal or magazine').selectOption({ label: 'Indian Journal of Commerce' });
+  await d.getByLabel('Vendor').fill('Prints and Periodicals');
+  await d.getByLabel('From').fill(month(-7));
+  await d.getByLabel('To').fill(month(5));
+  await d.getByLabel('Frequency').selectOption('quarterly');
+  await d.getByLabel('Cost (₹)').fill('2400');
+  await d.getByLabel('Claim after (days)').fill('75');
+  await d.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('heading', { name: 'Indian Journal of Commerce' })).toBeVisible();
+  const issues = page.getByRole('region', { name: 'Issues' });
+  await expect(issues.getByRole('row')).toHaveCount(6);
+
+  const first = issues.getByRole('row', { name: `Issue 1 due ${month(-7)}` });
+  await first.getByRole('button', { name: 'Check in' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Issue as printed').fill('Vol. 59, No. 1');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await expect(issues.getByRole('row', { name: `Vol. 59, No. 1 due ${month(-7)}` })).toContainText('Received');
+
+  const second = issues.getByRole('row', { name: `Issue 2 due ${month(-4)}` });
+  await expect(second).toContainText('To claim');
+  await second.getByRole('button', { name: 'Claim' }).click();
+  await expect(second).toContainText('claimed 1 time');
+
+  await page.getByRole('link', { name: 'All journal subscriptions' }).click();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await expect(page.getByRole('row', { name: `Indian Journal of Commerce ${month(-7)}` })).toContainText('1 of 5');
+  const claims = page.getByRole('region', { name: 'Issues to claim' });
+  await expect(claims).toContainText('Issue 2');
+  const download = page.waitForEvent('download');
+  await claims.getByRole('link', { name: 'Download CSV' }).click();
+  expect(readFileSync(await (await download).path(), 'utf8')).toContain('Prints and Periodicals');
+});
