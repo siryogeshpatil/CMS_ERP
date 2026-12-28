@@ -3,6 +3,7 @@ import type { AccessContext, Target } from '../auth/access';
 import { DbService, type Tx } from '../common/db.service';
 import { forbidden, notFound, Problem } from '../common/problem';
 import type * as S from './questions.schemas';
+import { mostSimilar } from './similarity';
 
 type Row = Record<string, unknown> & { id: string; version: number };
 
@@ -64,6 +65,24 @@ export class QuestionsService {
         data: page.filter((r) => this.canView(access, r)),
         nextCursor: rows.length > q.limit ? Buffer.from(page[page.length - 1].id).toString('base64url') : null,
       };
+    });
+  }
+
+  /**
+   * Questions in the subject's bank (not retired) whose text is nearly the same as the given one, so a
+   * teacher sees a likely duplicate before saving. Exact duplicates are refused when saving anyway.
+   */
+  similar(access: AccessContext, q: S.SimilarQuery) {
+    return this.db.tx(access, async (tx) => {
+      const subject = await this.subject(tx, q.subjectId);
+      if (!this.canView(access, subject) && !(await this.canManage(tx, access, subject))) throw notFound('Subject');
+      const root = q.excludeId ? (await tx.query('select root_id from qbk.questions where id = $1 and subject_id = $2', [q.excludeId, q.subjectId])).rows[0]?.root_id : null;
+      const { rows } = await tx.query(
+        `select q.id, q.body, q.type::text as type, q.status::text as status, q.version_no as "versionNo"
+           from qbk.questions q where q.subject_id = $1 and q.status <> 'retired' and ($2::uuid is null or q.root_id <> $2) and ($3::uuid is null or q.id <> $3)`,
+        [q.subjectId, root ?? null, q.excludeId ?? null],
+      );
+      return { data: mostSimilar(q.body, rows as { id: string; body: string; type: string; status: string; versionNo: number }[]) };
     });
   }
 

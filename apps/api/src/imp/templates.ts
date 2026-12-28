@@ -13,6 +13,7 @@ import { isbnOk, type ImportedTitle, type LibraryService } from '../library/libr
 import type { AttendanceService, ImportedMark } from '../att/attendance.service';
 import { type FeedbackService, LIKERT_5 } from '../fbk/feedback.service';
 import * as ST from '../stu/students.schemas';
+import { normalise, SIMILAR_AT, similarity, trigrams } from '../qbk/similarity';
 import { normaliseAadhaar } from '../stu/identity';
 import type { StudentsService } from '../stu/students.service';
 import type { Cell, SheetSpec } from './xlsx';
@@ -236,12 +237,8 @@ const QB_HEADERS = [
 ];
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** Lower case, spaces collapsed, punctuation dropped: the duplicate rule's form of a question. */
-export const normalise = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+export { normalise };
+const clip = (t: string) => (t.length > 80 ? `${t.slice(0, 77)}...` : t);
 
 async function subjectOptions(access: AccessContext, ctx: Record<string, string>, deps: Deps) {
   const o = (await deps.questions.formOptions(access, ctx.subjectId)) as {
@@ -357,6 +354,9 @@ export const QUESTIONS: TemplateDef = {
     );
     const known = new Set(existing.map((q) => `${q.type}|${normalise(q.body)}`));
     const inFile = new Map<string, number>();
+    // Near-duplicates are only warned about: the bank's questions, and the rows before.
+    const bank = existing.map((q) => ({ body: q.body as string, grams: trigrams(q.body) }));
+    const earlier: { row: number; grams: Map<string, number> }[] = [];
     const errors: RowError[] = [];
     const warnings: RowError[] = [];
     const payload: Q.QuestionContent[] = [];
@@ -421,6 +421,12 @@ export const QUESTIONS: TemplateDef = {
       if (known.has(key)) return err('Question Text', 'The same question is already in the bank');
       if (inFile.has(key)) return err('Question Text', `The same question appears in row ${inFile.get(key)}`);
       inFile.set(key, row);
+      const grams = trigrams(parsed.data.body);
+      const inBank = bank.find((q) => similarity(grams, q.grams) >= SIMILAR_AT);
+      const above = earlier.find((q) => similarity(grams, q.grams) >= SIMILAR_AT);
+      if (inBank) warnings.push({ row, column: 'Question Text', message: `Nearly the same as a question already in the bank: "${clip(inBank.body)}"` });
+      else if (above) warnings.push({ row, column: 'Question Text', message: `Nearly the same as the question in row ${above.row}` });
+      earlier.push({ row, grams });
       payload.push(parsed.data);
     });
     return { payload, errors, warnings, rowsTotal: rows.length };

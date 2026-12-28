@@ -156,6 +156,16 @@ test('the teacher writes two more questions, builds the paper and publishes the 
   await writeQuestion(page, { type: 'tf', body: Q_TF, marks: '10', tf: 'false' });
   await expect(page.getByRole('region', { name: 'Question' })).toContainText('Approved');
   await openBank(page);
+  // A rewording of a question already in the bank is pointed out while writing.
+  await page.getByRole('button', { name: 'New question' }).click();
+  const nd = page.getByRole('dialog');
+  await nd.getByLabel('Question *', { exact: true }).fill('Which account is debited when the owner brings cash in as capital?');
+  const similar = nd.getByRole('status').filter({ hasText: 'Similar questions already in the bank' });
+  await expect(similar).toContainText(Q_MCQ);
+  await expect(similar).toContainText('% alike');
+  await nd.getByLabel('Question *', { exact: true }).fill(Q_SHORT);
+  await expect(similar).toHaveCount(0);
+  await nd.getByRole('button', { name: 'Cancel' }).click();
   await writeQuestion(page, { type: 'short', body: Q_SHORT, marks: '10' });
   await expect(page.getByRole('region', { name: 'Question' })).toContainText('Approved');
 

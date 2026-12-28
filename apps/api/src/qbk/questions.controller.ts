@@ -25,6 +25,11 @@ export class QuestionsController {
     return this.s.formOptions(a, parseId(id));
   }
 
+  @Post('similar') @HttpCode(200) @RequirePermission(...VIEW)
+  similar(@Access() a: AccessContext, @Body() b: unknown) {
+    return this.s.similar(a, parse(S.similarQuery, b));
+  }
+
   @Get(':id') @RequirePermission(...VIEW)
   async get(@Access() a: AccessContext, @Param('id') id: string, @Res({ passthrough: true }) res: Response) {
     return withEtag(res, await this.s.get(a, parseId(id)));

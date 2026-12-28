@@ -332,6 +332,7 @@ describe('question bank (QB-v1)', () => {
       [1, '', 'Every debit has an equal credit.', 'TF', '', '', '', '', 'FALSE', 1, '', 'Easy', '', '', ''],
       [1, '', 'Only one option?', 'MCQ', 'X', '', '', '', 'A', 1, '', 'Easy', '', 'CO9', ''],
       [1, '', 'Essay with an answer', 'LONG', '', '', '', '', 'yes', 5, '', 'Extreme', '', '', ''],
+      [1, '', 'Which account is debited when the cash is received?', 'MCQ', 'Cash', 'Capital', 'Sales', '', 'A', 1, '', 'Easy', '', '', ''],
     ];
     const r = await upload(faculty, q(), refill(wb, 'Questions', rows));
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -344,6 +345,7 @@ describe('question bank (QB-v1)', () => {
       '11 error Course Outcomes: CO9 is not a course outcome of this subject',
       '12 error Correct Answer: Leave empty: a teacher marks this type',
       '12 error Difficulty Level: Easy, Medium or Hard',
+      '13 warning Question Text: Nearly the same as the question in row 2',
     ]);
     expect(r.body.rowsError).toBe(5);
     expect((await faculty.postIf(`/imports/${r.body.id}/discard`, r.body.version)).status).toBe(200);
@@ -383,17 +385,24 @@ describe('question bank (QB-v1)', () => {
     const again = await upload(faculty, q(), file);
     expect(again.body.rowsError).toBe(6);
     expect((again.body.issues as Issue[])[0].message).toBe('The same question is already in the bank');
+    // A rewording of a question now in the bank is only a warning; the row can still be imported.
+    const near = await upload(faculty, q(), refill(wb, 'Questions', [HEAD, [1, '', 'Explain the purpose of the trading account.', 'LONG', '', '', '', '', '', 5, '', 'Hard', '', '', '']]));
+    expect(near.body.rowsError).toBe(0);
+    expect((near.body.issues as Issue[]).map((i) => `${i.level}: ${i.message}`)).toEqual([
+      'warning: Nearly the same as a question already in the bank: "Explain the purpose of a trading account."',
+    ]);
+    expect((await faculty.postIf(`/imports/${near.body.id}/discard`, near.body.version)).status).toBe(200);
   });
 });
 
 describe('import history', () => {
   it("shows people their own imports, and admins every import in their institution only", async () => {
     const mine = (await faculty.get('/imports')).body;
-    expect(mine.items.length).toBe(7);
+    expect(mine.items.length).toBe(8);
     expect(mine.canSeeAll).toBe(false);
     expect(new Set(mine.items.map((x: { templateTitle: string }) => x.templateTitle))).toEqual(new Set(['Offline marks', 'Question bank']));
     const admin = (await instA.get('/imports')).body;
-    expect(admin.items.length).toBe(7);
+    expect(admin.items.length).toBe(8);
     expect(admin.canSeeAll).toBe(true);
     expect((await instA.get('/imports?mine=true')).body.items).toEqual([]);
     expect((await instA.get('/imports?status=imported')).body.items.length).toBe(3);
