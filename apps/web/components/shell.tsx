@@ -163,6 +163,7 @@ const sections: { title: string; items: NavItem[] }[] = [
       { href: '/accreditation-data', label: 'Accreditation data', permission: ['qa.data.view', 'qa.data.manage', 'qa.data.verify'] },
       { href: '/accreditation-evidence', label: 'Evidence', permission: ['qa.data.view', 'qa.data.manage', 'qa.data.verify'] },
       { href: '/iqac', label: 'IQAC meetings', permission: ['qa.data.view', 'qa.data.manage', 'qa.data.verify'] },
+      { href: '/academic-audits', label: 'Academic audits', permission: ['qa.data.view', 'qa.data.manage', 'qa.data.verify'] },
       { href: '/accreditation-frameworks', label: 'Frameworks', permission: ['qa.framework.manage', 'qa.data.view', 'qa.data.manage', 'qa.data.verify'] },
     ],
   },

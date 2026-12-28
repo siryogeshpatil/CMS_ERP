@@ -175,3 +175,49 @@ test('the IQAC records a meeting, approves its minutes and reports the action ta
   const file = await download;
   expect(readFileSync(await file.path(), 'utf8')).toContain('Shared on the portal with each HOD');
 });
+
+test('the IQAC records an academic audit and tracks compliance with it', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Academic audits' }).click();
+  await expect(page.getByRole('heading', { name: 'Academic audits' })).toBeVisible();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByRole('button', { name: 'New audit' }).click();
+  let d = page.getByRole('dialog');
+  await d.getByLabel('Academic year').selectOption({ label: '2026-27' });
+  await d.getByLabel('Date').fill('2026-11-20');
+  await d.getByLabel('Kind').selectOption('external');
+  await d.getByLabel('Auditors').fill('Dr A. Kulkarni, external expert');
+  await d.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('heading', { name: 'Academic audit: Whole institution' })).toBeVisible();
+
+  const report = page.getByRole('form', { name: 'Audit report' });
+  await report.getByLabel('Findings').fill('Lesson plans were incomplete in two courses.');
+  const saved = page.waitForResponse((r) => r.url().includes('/accreditation/audits/') && r.request().method() === 'PATCH' && r.ok());
+  await report.getByRole('button', { name: 'Save' }).click();
+  await saved;
+  await page.getByRole('button', { name: 'Add a recommendation' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Recommendation').fill('Publish lesson plans before term starts');
+  await d.getByLabel('Responsible').fill('Heads of department');
+  await d.getByRole('button', { name: 'Add' }).click();
+  await expect(d).toBeHidden();
+  await page.getByRole('button', { name: 'Approve the report' }).click();
+  await expect(page.getByText(/Report approved/)).toBeVisible();
+
+  const rec = page.getByRole('row', { name: 'Recommendation 1' });
+  await rec.getByRole('button', { name: 'Compliance' }).click();
+  d = page.getByRole('dialog');
+  await d.getByLabel('Status').selectOption('complied');
+  await d.getByLabel('What was done').fill('All lesson plans are on the portal');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(d).toBeHidden();
+  await expect(rec).toContainText('Complied');
+
+  await page.getByRole('link', { name: 'All academic audits' }).click();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  await page.getByLabel('Academic year').selectOption({ label: '2026-27' });
+  await expect(page.getByRole('row', { name: 'Whole institution 2026-11-20' })).toContainText('1 (0 pending)');
+  const download = page.waitForEvent('download');
+  await page.getByRole('region', { name: 'Compliance report' }).getByRole('link', { name: 'Download CSV' }).click();
+  expect(readFileSync(await (await download).path(), 'utf8')).toContain('All lesson plans are on the portal');
+});
