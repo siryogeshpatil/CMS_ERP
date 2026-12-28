@@ -49,6 +49,8 @@ function Form({ d, saved, onSaved }: { d: Settings; saved: boolean; onSaved: () 
     levels: (d.levels.length ? d.levels : [{ level: 1, minPercent: 40 }, { level: 2, minPercent: 60 }, { level: 3, minPercent: 80 }]).map((l) => String(l.minPercent)),
     targetLevel: String(d.targetLevel ?? 2),
     poDirectWeight: String(d.poDirectWeight ?? 80),
+    internalWeight: d.headWeights?.internal === undefined ? '' : String(d.headWeights.internal),
+    externalWeight: d.headWeights?.external === undefined ? '' : String(d.headWeights.external),
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,11 +59,16 @@ function Form({ d, saved, onSaved }: { d: Settings; saved: boolean; onSaved: () 
     e.preventDefault();
     setBusy(true);
     setError(null);
+    // Heads other than internal and external keep the weights they were given.
+    const heads: Record<string, number> = Object.fromEntries(Object.entries(d.headWeights ?? {}).filter(([h]) => h !== 'internal' && h !== 'external'));
+    if (v.internalWeight.trim()) heads.internal = Number(v.internalWeight);
+    if (v.externalWeight.trim()) heads.external = Number(v.externalWeight);
     try {
       await api('PUT', '/attainment/settings', {
         body: {
           institutionId: d.institutionId, targetPercent: Number(v.targetPercent), levels: v.levels.map((p, i) => ({ level: i + 1, minPercent: Number(p) })),
           targetLevel: Number(v.targetLevel), poDirectWeight: Number(v.poDirectWeight),
+          headWeights: Object.keys(heads).length ? heads : null,
         },
         ifMatch: d.version ?? undefined,
       });
@@ -126,6 +133,22 @@ function Form({ d, saved, onSaved }: { d: Settings; saved: boolean; onSaved: () 
           {(id) => <Input id={id} type="number" min={0} max={100} step="0.01" required disabled={!manage} value={v.poDirectWeight} onChange={(e) => setV({ ...v, poDirectWeight: e.target.value })} />}
         </Field>
       </div>
+      <fieldset>
+        <legend className="mb-1 text-sm font-medium">Internal and external attainment</legend>
+        <p className="mb-2 text-sm text-muted">
+          To work out each outcome&apos;s level separately from internal and external assessments and then blend them (for example 40 and
+          60), give each a weight. Leave both empty to pool all of an outcome&apos;s marks. A head an outcome is not assessed in is left out
+          of its blend.
+        </p>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Weight of internal attainment">
+            {(id) => <Input id={id} type="number" min={0.01} max={100} step="0.01" disabled={!manage} value={v.internalWeight} onChange={(e) => setV({ ...v, internalWeight: e.target.value })} />}
+          </Field>
+          <Field label="Weight of external attainment">
+            {(id) => <Input id={id} type="number" min={0.01} max={100} step="0.01" disabled={!manage} value={v.externalWeight} onChange={(e) => setV({ ...v, externalWeight: e.target.value })} />}
+          </Field>
+        </div>
+      </fieldset>
       {manage ? (
         <Button type="submit" busy={busy}>
           Save

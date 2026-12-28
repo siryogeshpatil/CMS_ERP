@@ -8,6 +8,7 @@ export interface Rules {
   levels: { level: number; minPercent: number }[];
   targetLevel: number | null;
   poDirectWeight: number | null;
+  headWeights?: Record<string, number> | null;
 }
 
 export interface SchemeRow {
@@ -35,5 +36,11 @@ export function rulesText(r: Rules) {
   if (r.targetPercent === null) return 'No attainment rules set';
   return `A student attains an outcome with ${r.targetPercent}% of its marks. Levels: ${r.levels
     .map((l) => `${l.level} when ${l.minPercent}% of students attain`)
-    .join(', ')}. Target level ${r.targetLevel}.`;
+    .join(', ')}. Target level ${r.targetLevel}.${
+    r.headWeights
+      ? ` Levels are worked out for each head and blended: ${Object.entries(r.headWeights)
+          .map(([h, w]) => `${h} ${w}`)
+          .join(', ')}.`
+      : ''
+  }`;
 }

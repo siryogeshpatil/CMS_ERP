@@ -49,6 +49,28 @@ test('Faculty One maps the unit test to CO1 and sees it attained', async ({ page
   await expect(co1).toContainText('Level 3');
 });
 
+test('the office blends internal and external attainment 40:60', async ({ page }) => {
+  await asAdmin(page);
+  await nav(page).getByRole('link', { name: 'Attainment rules' }).click();
+  await page.getByLabel('Institution').selectOption({ label: COLLEGE });
+  const form = page.getByRole('form', { name: 'Attainment rules' });
+  await form.getByLabel('Weight of internal attainment').fill('40');
+  await form.getByLabel('Weight of external attainment').fill('60');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toContainText('Saved');
+  await expect(form.getByLabel('Weight of external attainment')).toHaveValue('60');
+
+  await nav(page).getByRole('link', { name: 'CO attainment' }).click();
+  await page.getByRole('row', { name: 'COM101 2026-27' }).getByRole('link').click();
+  const outcomes = page.getByRole('region', { name: 'Attainment' });
+  await expect(outcomes).toContainText('Levels are worked out for each head and blended');
+  await expect(outcomes.getByRole('columnheader', { name: 'internal (40)' })).toBeVisible();
+  // CO1 is assessed only by the internal unit test, so it takes the internal level.
+  const co1 = outcomes.getByRole('row', { name: 'CO1' });
+  await expect(co1).toContainText('Level 3 · 1 of 1');
+  await expect(co1).toContainText('Level 3');
+});
+
 test('Faculty One counts the 2027-28 online quiz by its questions\' outcome tags', async ({ page }) => {
   await signIn(page, faculty.email, faculty.password);
   await nav(page).getByRole('link', { name: 'CO attainment' }).click();

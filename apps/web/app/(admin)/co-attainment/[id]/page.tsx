@@ -17,7 +17,7 @@ interface Detail {
   components: { id: string; seq: number; name: string; maxMarks: number; examTypeName: string; mode: string; fromQuestions: boolean; coIds: string[]; sheets: number; approvedSheets: number }[];
   courseOutcomes: { id: string; code: string; statement: string }[];
   outcomes:
-    | { id: string; code: string; statement: string; components: number; students: number; attained: number; percent: number | null; averagePercent: number | null; level: number | null; met: boolean | null }[]
+    | { id: string; code: string; statement: string; components: number; students: number; attained: number; percent: number | null; averagePercent: number | null; level: number | null; met: boolean | null; heads: { head: string; weight: number | null; students: number; attained: number; percent: number | null; level: number | null }[] | null }[]
     | null;
 }
 
@@ -31,6 +31,7 @@ export default function SchemeAttainmentPage() {
   if (r.error) return <Alert>{errorText(r.error)}</Alert>;
   if (!d) return <p className="text-sm text-muted">Loading…</p>;
   const manage = can('obe.mapping.manage');
+  const headNames = d.outcomes?.[0]?.heads?.map((h) => h.head) ?? [];
   const save = async (componentId: string, body: { coIds: string[]; fromQuestions?: boolean }) => {
     setBusy(true);
     setError(null);
@@ -139,6 +140,12 @@ export default function SchemeAttainmentPage() {
                     <th className="px-4 py-2">Students</th>
                     <th className="px-4 py-2">Attained</th>
                     <th className="px-4 py-2">Average marks</th>
+                    {headNames.map((h) => (
+                      <th key={h} className="px-4 py-2 capitalize">
+                        {h}
+                        {d.rules?.headWeights?.[h] ? ` (${d.rules.headWeights[h]})` : ' (not weighted)'}
+                      </th>
+                    ))}
                     <th className="px-4 py-2">Level</th>
                   </tr>
                 </thead>
@@ -153,6 +160,14 @@ export default function SchemeAttainmentPage() {
                       <td className="px-4 py-2">{o.students}</td>
                       <td className="px-4 py-2">{o.students ? `${o.attained} (${fmt(o.percent)}%)` : '—'}</td>
                       <td className="px-4 py-2">{o.averagePercent === null ? '—' : `${o.averagePercent}%`}</td>
+                      {headNames.map((h) => {
+                        const x = o.heads?.find((y) => y.head === h);
+                        return (
+                          <td key={h} className="px-4 py-2">
+                            {!x || x.level === null ? '—' : `Level ${x.level} · ${x.attained} of ${x.students}`}
+                          </td>
+                        );
+                      })}
                       <td className="px-4 py-2">
                         <LevelBadge level={o.level} met={o.met} />
                       </td>

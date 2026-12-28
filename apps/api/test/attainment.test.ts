@@ -92,6 +92,9 @@ beforeAll(async () => {
     const type = (
       await c.query(`insert into exm.exam_types (group_id, code, name, head) values ($1, $2, 'Internal', 'internal') returning id`, [w.groups.g1, `IN${w.suffix}`])
     ).rows[0].id;
+    const external = (
+      await c.query(`insert into exm.exam_types (group_id, code, name, head) values ($1, $2, 'External', 'external') returning id`, [w.groups.g1, `EX${w.suffix}`])
+    ).rows[0].id;
     ids.scheme = (
       await c.query(
         `insert into exm.schemes (group_id, institution_id, programme_version_id, subject_id, academic_year_id, heads)
@@ -103,7 +106,7 @@ beforeAll(async () => {
       ids[name] = (
         await c.query(
           `insert into exm.scheme_components (group_id, institution_id, scheme_id, exam_type_id, seq, name, max_marks) values ($1, $2, $3, $4, $5, $6, $7) returning id`,
-          [w.groups.g1, w.institutions.a, ids.scheme, type, seq, name, max],
+          [w.groups.g1, w.institutions.a, ids.scheme, name === 'END' ? external : type, seq, name, max],
         )
       ).rows[0].id;
     }
@@ -222,5 +225,39 @@ describe('programme outcome attainment', () => {
     expect((await view()).PO1).toMatchObject({ indirect: null, final: 0.25 });
 
     expect((await instC.get(`/attainment/programme?programmeVersionId=${ids.pv}&academicYearId=${ids.year}`)).status).toBe(404);
+  });
+});
+
+describe('internal and external attainment', () => {
+  it('works out each head\'s level and blends them by the institution\'s weights', async () => {
+    // The unit test and assignment are internal; the end-semester exam is external.
+    const put = (body: object) => {
+      const r = instA.agent.put('/api/v1/attainment/settings').set('X-CSRF-Token', instA.csrf);
+      return instA.get(`/attainment/settings?institutionId=${w.institutions.a}`).then((cur) =>
+        r.set('If-Match', `"${cur.body.version}"`).send({ institutionId: w.institutions.a, ...rules, ...body }),
+      );
+    };
+    expect((await put({ headWeights: { Internal: 40 } })).status).toBe(422);
+    expect((await put({ headWeights: { internal: 0 } })).status).toBe(422);
+    const ok = await put({ headWeights: { internal: 40, external: 60 } });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.headWeights).toEqual({ internal: 40, external: 60 });
+
+    const c = await cos(faculty);
+    // CO1: the unit test (internal) is attained by 2 of 4, level 1; the end exam (external) by 3 of 5, level 2.
+    // 0.4 × 1 + 0.6 × 2 = 1.6, where pooling all marks gave level 0.
+    expect(c.CO1).toMatchObject({ students: 5, level: 1.6, met: false });
+    expect((c.CO1 as unknown as { heads: unknown[] }).heads).toEqual([
+      { head: 'internal', weight: 40, components: 1, students: 4, attained: 2, percent: 50, level: 1 },
+      { head: 'external', weight: 60, components: 1, students: 5, attained: 3, percent: 60, level: 2 },
+    ]);
+    // A CO assessed in one head only takes that head's level.
+    expect(c.CO2).toMatchObject({ level: 1 });
+    expect(c.CO3).toMatchObject({ level: 2, met: true });
+
+    // Without weights, marks are pooled again.
+    expect((await put({ headWeights: null })).body.headWeights).toBeNull();
+    const pooled = await cos(faculty);
+    expect(pooled.CO1).toMatchObject({ level: 0, heads: null });
   });
 });
